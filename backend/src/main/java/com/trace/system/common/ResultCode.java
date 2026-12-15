@@ -48,6 +48,16 @@ public enum ResultCode {
     METHOD_NOT_ALLOWED(1005, "请求方法不支持"),
 
     /**
+     * 未配置向量模型（Embedding）。
+     */
+    RAG_NOT_CONFIGURED(1006, "未配置向量模型（Embedding）"),
+
+    /**
+     * 向量模型调用失败。
+     */
+    RAG_CALL_FAILED(1007, "向量模型调用失败"),
+
+    /**
      * 未授权访问。
      */
     UNAUTHORIZED(401, "未授权访问"),

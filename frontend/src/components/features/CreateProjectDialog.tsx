@@ -20,6 +20,7 @@ import {
 import { analyzeProjectWithAgent } from '@/lib/archiveEnrich';
 import { isAgentConfigured, loadAgentConfig } from '@/lib/agent';
 import { invalidateKnowledgeIndex } from '@/lib/knowledge';
+import { resolveEmbeddingConfig, syncProjectRag } from '@/lib/rag';
 import type { ArchiveStatus } from '@/types';
 import { cn } from '@/lib/utils';
 
@@ -113,7 +114,7 @@ function splitTags(text: string): string[] {
 function ImportPreviewCard({ preview, enriched }: { preview: ImportPreview; enriched?: boolean }) {
   const metrics: Array<{ label: string; value: number }> = [
     { label: '后端接口', value: preview.interfaces.length },
-    { label: '前端页面', value: preview.frontendPages.length },
+    { label: '前端路由', value: Math.max(preview.frontendPages.length, preview.stats?.routes ?? 0) },
     { label: '业务链路', value: preview.flows.length },
     { label: '运维手册', value: preview.runbooks.length },
     { label: '提交记录', value: preview.changes.length },
@@ -163,10 +164,22 @@ function ImportPreviewCard({ preview, enriched }: { preview: ImportPreview; enri
       </div>
 
       {preview.stats && (
-        <p className="mt-2.5 text-[11px] leading-5 text-muted-foreground">
-          源码扫描：后端 {preview.stats.backendFiles} 个文件 · 前端 {preview.stats.frontendFiles} 个文件 ·
-          {' '}{preview.stats.routes} 条路由 · {preview.stats.apiCalls} 处 API 调用
-        </p>
+        <div className="mt-2.5 space-y-1.5">
+          <p className="text-[11px] leading-5 text-muted-foreground">
+            源码扫描：后端 {preview.stats.backendFiles} 个文件 · 前端 {preview.stats.frontendFiles} 个文件 ·
+            {' '}{preview.stats.routes} 条路由 · {preview.stats.apiCalls} 处 API 调用
+          </p>
+          {preview.stats.backendFiles === 0 && (
+            <p className="rounded-md border border-warning/30 bg-warning/10 px-2.5 py-1.5 text-[11px] leading-5 text-warning">
+              未发现后端源码（Controller），接口档案与前后端关联为空。请选择同时包含后端与前端（或它们上级目录）的文件夹重新导入。
+            </p>
+          )}
+          {preview.stats.frontendFiles === 0 && preview.stats.backendFiles > 0 && (
+            <p className="rounded-md border border-warning/30 bg-warning/10 px-2.5 py-1.5 text-[11px] leading-5 text-warning">
+              未发现前端源码（.vue/.tsx/.js 等），路由页面与前端 API 调用为空。请选择同时包含前端与后端（或它们上级目录）的文件夹重新导入。
+            </p>
+          )}
+        </div>
       )}
 
       {preview.techStack.length > 0 && (
@@ -350,6 +363,12 @@ export function CreateProjectDialog({
     toast.success(`已导入项目：${created.projectName}`, {
       description: `接口 ${p.interfaces.length} 个 · 前端页面 ${p.frontendPages.length} 个 · 链路 ${p.flows.length} 条 · 运维 ${p.runbooks.length} 篇 · 提交 ${p.changes.length} 条`,
     });
+    // 已配置向量模型时，后台自动把新项目档案写入向量库（失败静默，可稍后在设置里手动同步）
+    if (resolveEmbeddingConfig()) {
+      void syncProjectRag(created.projectCode)
+        .then((r) => toast.success(`向量索引已同步：${created.projectName}`, { description: `${r.chunks} 个分块（${r.model}）` }))
+        .catch(() => {});
+    }
     onOpenChange(false);
     onCreated(created.projectCode);
   }

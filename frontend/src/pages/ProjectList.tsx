@@ -16,6 +16,7 @@ import {
   deleteProject, getDeletedBuiltinProjects, restoreBuiltinProjects,
 } from '@/lib/projectStore';
 import { invalidateKnowledgeIndex } from '@/lib/knowledge';
+import { removeProjectRag } from '@/lib/rag';
 import { CreateProjectDialog } from '@/components/features/CreateProjectDialog';
 import { formatDateTime, cn } from '@/lib/utils';
 import type { ArchiveStatus } from '@/types';
@@ -87,6 +88,7 @@ export default function ProjectList() {
     const builtin = !deleting.custom;
     deleteProject(code);
     invalidateKnowledgeIndex();
+    void removeProjectRag(code);
     setDeleting(null);
     setVersion((v) => v + 1);
     toast.success(`已删除项目：${name}`, {

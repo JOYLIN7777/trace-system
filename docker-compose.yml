@@ -38,6 +38,11 @@ services:
       DB_USERNAME: postgres
       DB_PASSWORD: postgres
       TZ: Asia/Shanghai
+      # 向量 RAG：Embedding 模型（可选；不配时可在页面智能体设置的「向量检索」里填写）
+      EMBEDDING_API_KEY: ${EMBEDDING_API_KEY:-}
+      EMBEDDING_BASE_URL: ${EMBEDDING_BASE_URL:-https://dashscope.aliyuncs.com/compatible-mode/v1}
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-text-embedding-v3}
+      EMBEDDING_DIMENSIONS: ${EMBEDDING_DIMENSIONS:-1024}
     depends_on:
       trace-db:
         condition: service_healthy

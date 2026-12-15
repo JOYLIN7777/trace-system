@@ -864,3 +864,14 @@ export function traceQuestion(query: string, projectCode?: string): TraceResult 
 export function firstAvailableProjectCode(): string | undefined {
   return getAllProjects()[0]?.projectCode ?? DEFAULT_PROJECT_CODE;
 }
+
+/** 导出当前知识单元（供向量 RAG 分块使用） */
+export function getKnowledgeItems(projectCode?: string): KnowledgeItem[] {
+  const items = getBundle().items;
+  return projectCode ? items.filter((i) => i.projectCode === projectCode) : items;
+}
+
+/** 按单个知识单元生成抽取式回答（供向量语义检索命中后复用） */
+export function answerFromKnowledgeItem(item: KnowledgeItem): AnswerResult {
+  return answerFromItem(item);
+}

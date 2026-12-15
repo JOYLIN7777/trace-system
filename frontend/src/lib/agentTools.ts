@@ -4,8 +4,9 @@
  * 所有查询都基于「动态多项目知识索引」，因此本地导入 / GitHub 导入的项目同样可查。
  */
 import {
-  searchKnowledge, traceQuestion, runInspection, normalizeApiPath, type KnowledgeType,
+  traceQuestion, runInspection, normalizeApiPath, type KnowledgeType,
 } from '@/lib/knowledge';
+import { hybridSearch } from '@/lib/rag';
 import {
   getAllProjects, getProjectScope, getProject, DEFAULT_PROJECT_CODE, type ProjectScope,
 } from '@/lib/project';
@@ -86,7 +87,7 @@ export const AGENT_TOOLS = [
     function: {
       name: 'search_knowledge',
       description:
-        '在项目知识库中检索（接口/变更/业务链路/前端页面/术语/模块/ADR/运维/字段），支持按接口路径（如 /engineerScheduleRecord/list）、接口名、功能名、编号检索。' +
+        '在项目知识库中检索（接口/变更/业务链路/前端页面/术语/模块/ADR/运维/字段），关键词 + 向量语义混合检索，支持按接口路径（如 /engineerScheduleRecord/list）、接口名、功能名、编号以及自然语言描述检索。' +
         '返回命中列表：类型、所属项目、编号、标题、摘要、可直接打开的页面地址。回答任何与项目业务相关的问题前，先用它查证据。当前项目查不到时会自动跨项目检索。',
       parameters: {
         type: 'object',
@@ -347,8 +348,8 @@ function findChange(scope: ProjectScope, key: string) {
   );
 }
 
-/** 执行一个工具调用 */
-export function executeTool(name: string, rawArgs: Record<string, unknown>, ctx: ToolContext): ToolExecutionResult {
+/** 执行一个工具调用（search_knowledge 会做向量语义召回，因此为异步） */
+export async function executeTool(name: string, rawArgs: Record<string, unknown>, ctx: ToolContext): Promise<ToolExecutionResult> {
   const args = rawArgs ?? {};
 
   switch (name) {
@@ -413,10 +414,12 @@ export function executeTool(name: string, rawArgs: Record<string, unknown>, ctx:
       const project = explicit ?? ctx.currentProjectCode ?? undefined;
       const type = (args.type as KnowledgeType | 'all' | undefined) ?? 'all';
       const limit = typeof args.limit === 'number' ? Math.min(Math.max(args.limit, 1), 20) : 10;
-      let hits = searchKnowledge(query, { type, limit, project });
+      let res = await hybridSearch(query, { type, limit, project });
+      let hits = res.hits;
       let searchedAll = false;
       if (hits.length === 0 && !explicit) {
-        hits = searchKnowledge(query, { type, limit });
+        res = await hybridSearch(query, { type, limit });
+        hits = res.hits;
         searchedAll = true;
       }
       const items = hits.map((h) => ({
@@ -429,10 +432,18 @@ export function executeTool(name: string, rawArgs: Record<string, unknown>, ctx:
         snippet: h.snippet,
         route: h.route,
       }));
+      const semanticTag = res.semantic ? '（关键词+向量语义）' : '';
       return {
         ok: true,
-        summary: `检索「${query}」命中 ${items.length} 条${searchedAll ? '（跨项目）' : ''}`,
-        content: JSON.stringify({ query, project: explicit ?? (searchedAll ? '全部项目' : project ?? '全部'), total: items.length, hits: items }),
+        summary: `检索「${query}」命中 ${items.length} 条${semanticTag}${searchedAll ? '（跨项目）' : ''}`,
+        content: JSON.stringify({
+          query,
+          project: explicit ?? (searchedAll ? '全部项目' : project ?? '全部'),
+          semantic: res.semantic,
+          semanticError: res.error,
+          total: items.length,
+          hits: items,
+        }),
         link: hits[0] && hits[0].type === 'interface'
           ? { label: `查看接口 ${hits[0].code}`, to: hits[0].route }
           : undefined,

@@ -300,7 +300,7 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
 
         let result: ToolExecutionResult;
         try {
-          result = executeTool(name, args, context);
+          result = await executeTool(name, args, context);
         } catch (e) {
           result = { ok: false, summary: `工具 ${TOOL_LABELS[name] ?? name} 执行出错`, content: JSON.stringify({ error: String(e) }) };
         }

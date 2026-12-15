@@ -22,6 +22,16 @@ springdoc:
     path: /v3/api-docs
   default-flat-param-object: true
 
+# 向量知识库（RAG）：Embedding 模型配置（OpenAI 兼容 /embeddings 协议）
+# 默认读取环境变量；前端请求里携带 embedding 时优先使用请求级配置
+trace:
+  rag:
+    embedding:
+      api-key: ${EMBEDDING_API_KEY:}
+      base-url: ${EMBEDDING_BASE_URL:https://dashscope.aliyuncs.com/compatible-mode/v1}
+      model: ${EMBEDDING_MODEL:text-embedding-v3}
+      dimensions: ${EMBEDDING_DIMENSIONS:1024}
+
 mybatis-plus:
   configuration:
     map-underscore-to-camel-case: true

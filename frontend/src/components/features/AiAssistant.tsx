@@ -4,16 +4,17 @@ import {
   Sparkles, Send, Bot, User, AlertTriangle, Info, ShieldCheck, ArrowRight,
   MessageCircleQuestion, ScanSearch, Settings2, Square, Loader2, CheckCircle2,
   XCircle, MapPin, Wrench, KeyRound, MessageSquarePlus, Copy, Check,
-  Globe, GripHorizontal, X,
+  Globe, GripHorizontal, X, Database,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { useUIStore } from '@/stores/ui';
 import {
-  answerQuestion, runInspection, KNOWLEDGE_TYPE_META, knowledgeStats,
+  runInspection, KNOWLEDGE_TYPE_META, knowledgeStats,
   type AnswerCitation,
 } from '@/lib/knowledge';
+import { answerQuestionRag, describeEmbeddingSource } from '@/lib/rag';
 import {
   loadAgentConfig, isAgentConfigured, runAgent, PROVIDERS, TOOL_LABELS,
   type AgentConfig, type ToolStep,
@@ -35,6 +36,8 @@ interface UiMessage {
   /** 本轮落地页（open_page / 检索命中的详情页） */
   links?: Array<{ label: string; to: string }>;
   mode?: 'agent' | 'local' | 'navigate';
+  /** 本地模式回答方式说明（如"关键词 + 向量语义混合检索"） */
+  note?: string;
   error?: string;
   createdAt?: number;
 }
@@ -58,9 +61,14 @@ interface WinRect {
   h: number;
 }
 
-function loadChat(): StoredChat {
+/** 对话记录按项目分桶：项目内用 trace-ai-chat-v1:<projectCode>，项目列表页用 trace-ai-chat-v1:global */
+function chatKeyFor(code: string | null): string {
+  return `${CHAT_KEY}:${code ?? 'global'}`;
+}
+
+function loadChat(key: string): StoredChat {
   try {
-    const raw = localStorage.getItem(CHAT_KEY);
+    const raw = localStorage.getItem(key);
     if (!raw) return { messages: [], tab: 'ask' };
     const d = JSON.parse(raw) as Partial<StoredChat>;
     return {
@@ -70,6 +78,21 @@ function loadChat(): StoredChat {
   } catch {
     return { messages: [], tab: 'ask' };
   }
+}
+
+/** 按当前项目生成欢迎语（切换项目 / 新对话 / 首次打开时使用） */
+function makeWelcome(code: string | null): UiMessage {
+  const cfg = loadAgentConfig();
+  const configured = isAgentConfigured(cfg);
+  const pname = code ? getProject(code)?.projectName ?? code : null;
+  const total = knowledgeStats(code ?? undefined).total;
+  return {
+    id: 'welcome',
+    role: 'assistant',
+    text: configured
+      ? `我是项目知识助手，已接入 ${PROVIDERS[cfg.provider].label}（${cfg.model}）。\n\n可以调用工具查档案、读接口/变更/运维手册，也能直接把你带到目标页面。对话记录按项目分别保存，切换项目会自动切到该项目的记录。\n\n直接问，或点下面的示例问题。`
+      : `我是项目知识助手，已索引${pname ? `「${pname}」` : '全部项目'}的 ${total} 条追溯档案（接口/变更/业务链路/术语/架构决策/运维/前端页面/字段）。\n\n当前是**本地检索模式**：回答抽取自档案原文并附出处，也支持说"打开 XX 页面"直接跳转。对话记录按项目分别保存。\n\n点右上角齿轮接入大模型后，可升级为会调用工具的智能体。`,
+  };
 }
 
 /** 把窗口坐标限制在当前视口内，避免拖出屏幕后找不回来 */
@@ -197,21 +220,6 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
   const navigate = useNavigate();
   const { pathname } = useLocation();
 
-  const initial = useMemo(loadChat, []);
-  const [tab, setTab] = useState<'ask' | 'inspect'>(initial.tab);
-  const [input, setInput] = useState('');
-  const [thinking, setThinking] = useState(false);
-  const [messages, setMessages] = useState<UiMessage[]>(initial.messages);
-  const [config, setConfig] = useState<AgentConfig>(() => loadAgentConfig());
-  const [settingsOpen, setSettingsOpen] = useState(false);
-  const [win, setWin] = useState<WinRect>(loadWindow);
-  const [copiedId, setCopiedId] = useState<string | null>(null);
-  const abortRef = useRef<AbortController | null>(null);
-  const listRef = useRef<HTMLDivElement>(null);
-  const textareaRef = useRef<HTMLTextAreaElement>(null);
-
-  const configured = isAgentConfigured(config);
-
   /** 当前路由里的项目编码（不在项目内为 null） */
   const projectCode = useMemo(() => {
     const m = pathname.match(/^\/projects\/([^/]+)/);
@@ -220,6 +228,27 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
   const projectName = projectCode ? getProject(projectCode)?.projectName ?? projectCode : null;
   const pageLabel = pageLabelOf(pathname, projectCode);
   const quickQuestions = useMemo(() => quickQuestionsFor(pageLabel, projectName), [pageLabel, projectName]);
+  const chatKey = chatKeyFor(projectCode);
+
+  const [tab, setTab] = useState<'ask' | 'inspect'>(() => loadChat(chatKey).tab);
+  const [input, setInput] = useState('');
+  const [thinking, setThinking] = useState(false);
+  const [messages, setMessages] = useState<UiMessage[]>(() => {
+    const c = loadChat(chatKey);
+    return c.messages.length > 0 ? c.messages : [makeWelcome(projectCode)];
+  });
+  const [config, setConfig] = useState<AgentConfig>(() => loadAgentConfig());
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [win, setWin] = useState<WinRect>(loadWindow);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  /** 当前 messages 属于哪个项目的存储 key（用于切换项目时加载对应记录、避免把旧记录写到新项目） */
+  const loadedKeyRef = useRef(chatKey);
+
+  const configured = isAgentConfigured(config);
+  const embeddingInfo = describeEmbeddingSource();
 
   // 知识索引按当前项目统计；对话推进后重新计算（智能体可能写入了档案）
   const stats = useMemo(
@@ -231,36 +260,32 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
     [projectCode, tab, messages.length, aiOpen],
   );
 
-  // 首次打开（无历史对话）时展示欢迎语
+  // 切换项目：中止当前回答，加载该项目的对话记录（没有记录则显示该项目的欢迎语）
   useEffect(() => {
-    if (aiOpen && messages.length === 0) {
-      setMessages([
-        {
-          id: 'welcome',
-          role: 'assistant',
-          text: configured
-            ? `我是项目知识助手，已接入 ${PROVIDERS[config.provider].label}（${config.model}）。\n\n可以调用工具查档案、读接口/变更/运维手册，也能直接把你带到目标页面。窗口按住顶部可拖到任意位置。\n\n直接问，或点下面的示例问题。`
-            : `我是项目知识助手，已索引${projectName ? `「${projectName}」` : '全部项目'}的 ${stats.total} 条追溯档案（接口/变更/业务链路/术语/架构决策/运维/前端页面/字段）。\n\n当前是**本地检索模式**：回答抽取自档案原文并附出处，也支持说"打开 XX 页面"直接跳转。\n\n点右上角齿轮接入大模型后，可升级为会调用工具的智能体。`,
-        },
-      ]);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [aiOpen, messages.length]);
+    if (loadedKeyRef.current === chatKey) return;
+    loadedKeyRef.current = chatKey;
+    abortRef.current?.abort();
+    setThinking(false);
+    const c = loadChat(chatKey);
+    setTab(c.tab);
+    setMessages(c.messages.length > 0 ? c.messages : [makeWelcome(projectCode)]);
+  }, [chatKey, projectCode]);
 
   // 新消息滚动到底部
   useEffect(() => {
     listRef.current?.scrollTo({ top: listRef.current.scrollHeight, behavior: 'smooth' });
   }, [messages, thinking]);
 
-  // 持久化对话
+  // 持久化对话（按项目分桶；切换项目的首帧不写入，避免把上一个项目的记录写进新项目）
   useEffect(() => {
+    if (loadedKeyRef.current !== chatKey) return;
     try {
       const trimmed = messages.slice(-40).map((m) => ({ ...m, text: m.text.slice(0, 6000) }));
-      localStorage.setItem(CHAT_KEY, JSON.stringify({ messages: trimmed, tab }));
+      localStorage.setItem(chatKey, JSON.stringify({ messages: trimmed, tab }));
     } catch {
       // 存储不可用时忽略
     }
-  }, [messages, tab]);
+  }, [messages, tab, chatKey]);
 
   // 持久化窗口位置与大小（拖动结束后防抖写入）
   useEffect(() => {
@@ -320,7 +345,7 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
 
   function newChat() {
     abortRef.current?.abort();
-    setMessages([]);
+    setMessages([makeWelcome(projectCode)]);
     setInput('');
     setThinking(false);
   }
@@ -361,8 +386,8 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
         toast.success(`已为你打开：${nav.label}`, { description: '助手窗口保持打开，可继续追问' });
         return;
       }
-      window.setTimeout(() => {
-        const result = answerQuestion(q, projectCode ?? undefined);
+      try {
+        const result = await answerQuestionRag(q, projectCode ?? undefined);
         setMessages((m) => [
           ...m,
           {
@@ -372,11 +397,25 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
             bullets: result.bullets,
             citations: result.citations,
             mode: 'local',
+            note: result.note,
             createdAt: Date.now(),
           },
         ]);
+      } catch (e) {
+        setMessages((m) => [
+          ...m,
+          {
+            id: `a-${Date.now()}`,
+            role: 'assistant',
+            text: '',
+            mode: 'local',
+            error: (e as Error).message || '本地检索失败',
+            createdAt: Date.now(),
+          },
+        ]);
+      } finally {
         setThinking(false);
-      }, 300);
+      }
       return;
     }
 
@@ -507,7 +546,7 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
       <button
         onClick={() => setAiOpen(true)}
         title="打开知识助手"
-        className="fixed bottom-5 right-5 z-40 inline-flex items-center gap-2 rounded-full border border-primary/30 bg-card px-4 py-2.5 text-[13px] font-medium text-primary shadow-popover transition-all hover:-translate-y-0.5 hover:border-primary/60 hover:shadow-card"
+        className="fixed bottom-5 right-5 z-[60] inline-flex items-center gap-2 rounded-full border border-primary/30 bg-card px-4 py-2.5 text-[13px] font-medium text-primary shadow-popover transition-all hover:-translate-y-0.5 hover:border-primary/60 hover:shadow-card"
       >
         <Sparkles className="h-4 w-4" /> 问助手
       </button>
@@ -521,7 +560,7 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
     <>
       <section
         style={{ left: win.x, top: win.y, width: win.w, height: win.h }}
-        className="fixed z-40 flex flex-col overflow-hidden rounded-2xl border bg-card shadow-popover"
+        className="fixed z-[60] flex flex-col overflow-hidden rounded-2xl border bg-card shadow-popover"
       >
         {/* 头部（可按住拖动） */}
         <header
@@ -548,7 +587,7 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
               <GripHorizontal className="mr-0.5 hidden h-3.5 w-3.5 text-muted-foreground/40 sm:block" />
               <button
                 onClick={newChat}
-                title="新对话"
+                title="新对话（只清空当前项目的记录）"
                 className="flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
               >
                 <MessageSquarePlus className="h-3.5 w-3.5" />
@@ -579,6 +618,12 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
                 {pageLabel}
               </span>
             </span>
+            {embeddingInfo.configured && (
+              <span className="inline-flex items-center gap-1" title={`向量 RAG 已启用：${embeddingInfo.label}`}>
+                <Database className="h-3 w-3 text-primary" />
+                向量 RAG
+              </span>
+            )}
             {configured && (
               <span className="ml-auto inline-flex items-center gap-1">
                 <MapPin className="h-3 w-3" />
@@ -758,7 +803,7 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
                             {copiedId === m.id ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
                             {copiedId === m.id ? '已复制' : '复制'}
                           </button>
-                          {m.mode === 'local' && <span>本地检索模式</span>}
+                          {m.mode === 'local' && <span>{m.note ?? '本地检索模式'}</span>}
                           {m.mode === 'agent' && <span>智能体回答 · 基于档案与工具结果</span>}
                         </div>
                       )}
@@ -903,6 +948,7 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
         open={settingsOpen}
         onOpenChange={setSettingsOpen}
         config={config}
+        projectCode={projectCode}
         onChange={(c) => {
           setConfig(c);
           // 如果对话里只有欢迎语，切换配置后同步刷新欢迎语
@@ -913,8 +959,8 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
                   id: 'welcome',
                   role: 'assistant',
                   text: isAgentConfigured(c)
-                    ? `已接入 ${PROVIDERS[c.provider].label}（${c.model}），可以调用工具查档案、读变更/接口/运维手册，也能直接把你带到目标页面。窗口按住顶部可拖到任意位置。\n\n直接问，或点下面的示例问题。`
-                    : `已切回本地检索模式，已索引 ${stats.total} 条追溯档案。可以直接问业务逻辑/接口规则，或说"打开 XX 页面"跳转。`,
+                    ? `已接入 ${PROVIDERS[c.provider].label}（${c.model}），可以调用工具查档案、读变更/接口/运维手册，也能直接把你带到目标页面。对话记录按项目分别保存。\n\n直接问，或点下面的示例问题。`
+                    : `已切回本地检索模式，${projectName ? `「${projectName}」` : '全部项目'}已索引 ${stats.total} 条追溯档案。可以直接问业务逻辑/接口规则，或说"打开 XX 页面"跳转。`,
                 },
               ];
             }

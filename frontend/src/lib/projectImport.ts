@@ -212,6 +212,124 @@ function splitTop(s: string): string[] {
   return out;
 }
 
+/** 读取成对括号内的内容（支持单/双引号、模板字符串与注释），返回 [内容, 右括号下标] */
+function readBalanced(text: string, openIdx: number, open = '(', close = ')'): [string, number] {
+  let depth = 0;
+  let quote = '';
+  let esc = false;
+  for (let i = openIdx; i < text.length; i++) {
+    const ch = text[i];
+    if (quote) {
+      if (esc) esc = false;
+      else if (ch === '\\') esc = true;
+      else if (ch === quote) quote = '';
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === '`') {
+      quote = ch;
+      continue;
+    }
+    if (ch === '/' && text[i + 1] === '/') {
+      const nl = text.indexOf('\n', i);
+      if (nl < 0) break;
+      i = nl;
+      continue;
+    }
+    if (ch === '/' && text[i + 1] === '*') {
+      const end = text.indexOf('*/', i + 2);
+      if (end < 0) break;
+      i = end + 1;
+      continue;
+    }
+    if (ch === open) depth++;
+    else if (ch === close) {
+      depth--;
+      if (depth === 0) return [text.slice(openIdx + 1, i), i];
+    }
+  }
+  return [text.slice(openIdx + 1), text.length - 1];
+}
+
+/** 顶层逗号拆分（引号/模板字符串与括号嵌套内的逗号不拆） */
+function splitTopArgs(s: string): string[] {
+  const out: string[] = [];
+  let depth = 0;
+  let cur = '';
+  let quote = '';
+  let esc = false;
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if (quote) {
+      cur += ch;
+      if (esc) esc = false;
+      else if (ch === '\\') esc = true;
+      else if (ch === quote) quote = '';
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === '`') {
+      quote = ch;
+      cur += ch;
+      continue;
+    }
+    if (ch === '(' || ch === '[' || ch === '{' || ch === '<') depth++;
+    else if (ch === ')' || ch === ']' || ch === '}' || ch === '>') depth = Math.max(0, depth - 1);
+    if (ch === ',' && depth === 0) {
+      if (cur.trim()) out.push(cur.trim());
+      cur = '';
+      continue;
+    }
+    cur += ch;
+  }
+  if (cur.trim()) out.push(cur.trim());
+  return out;
+}
+
+/** 去掉 JS/TS 行注释与块注释（保留字符串/模板字符串内容），避免注释掉的示例代码被当成真实调用/路由 */
+function stripJsComments(src: string): string {
+  let out = '';
+  let quote = '';
+  let esc = false;
+  for (let i = 0; i < src.length; i++) {
+    const ch = src[i];
+    if (quote) {
+      out += ch;
+      if (esc) esc = false;
+      else if (ch === '\\') esc = true;
+      else if (ch === quote) quote = '';
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === '`') {
+      quote = ch;
+      out += ch;
+      continue;
+    }
+    if (ch === '/' && src[i + 1] === '/') {
+      const nl = src.indexOf('\n', i);
+      if (nl < 0) break;
+      i = nl - 1;
+      continue;
+    }
+    if (ch === '/' && src[i + 1] === '*') {
+      const end = src.indexOf('*/', i + 2);
+      if (end < 0) break;
+      i = end + 1;
+      continue;
+    }
+    out += ch;
+  }
+  return out;
+}
+
+/** 解析表达式里的字符串/模板字面量：整体是字面量时取整段；拼接表达式（如 defaultPort + `/x`）取第一个字面量 */
+function firstLiteralInExpr(expr: string): string | null {
+  const e = (expr ?? '').trim();
+  if (!e) return null;
+  const direct = /^(["'`])([\s\S]*)\1$/.exec(e);
+  if (direct) return direct[2];
+  const any = /(["'`])((?:\\.|(?!\1)[^\\])*?)\1/.exec(e);
+  return any ? any[2] : null;
+}
+
 /** 从 Java 类（DTO / Entity / VO）中提取字段，用于展开 @RequestBody 参数 */
 function parseJavaFields(src: string): FieldDictItem[] {
   const out: FieldDictItem[] = [];
@@ -571,6 +689,7 @@ function normalizeFrontPath(raw: string): string | null {
 
 /** 从单个前端源码文件提取 API 调用 */
 export function extractFrontendApiCalls(src: string, sourceFile: string): RawApiCall[] {
+  src = stripJsComments(src);
   const out: RawApiCall[] = [];
   const seen = new Set<string>();
   const add = (method: string, rawPath: string, name?: string) => {
@@ -584,9 +703,35 @@ export function extractFrontendApiCalls(src: string, sourceFile: string): RawApi
     out.push({ method: m, path: p, sourceFile, name });
   };
 
-  // 1) axios.get('/api/x') / request.post(`/api/x/${id}`) / api.put(...)
-  for (const m of src.matchAll(/\b(?:axios|request|http|api|service|client)\s*\.\s*(get|post|put|delete|patch)\s*(?:<[^>]*>)?\s*\(\s*([`'"])([^`'"]+)\2/gi)) {
-    add(m[1], m[3]);
+  // 1) 实例方法调用：axios.get('/api/x') / http.post<T>(prefix + `/api/x`, data) / request.put(...)
+  //    用括号配对扫描代替正则，支持嵌套泛型、多行参数、常量拼接与模板字符串
+  const callRe = /\b(?:axios|request|http|api|service|client)\s*\.\s*(get|post|put|delete|patch)\b/g;
+  let cm: RegExpExecArray | null;
+  while ((cm = callRe.exec(src))) {
+    let i = cm.index + cm[0].length;
+    while (i < src.length && /\s/.test(src[i])) i++;
+    // 跳过可选泛型参数 <T>（支持 Omit<A, B>[] 这类嵌套）
+    if (src[i] === '<') {
+      let depth = 0;
+      for (; i < src.length; i++) {
+        if (src[i] === '<') depth++;
+        else if (src[i] === '>') {
+          depth--;
+          if (depth === 0) {
+            i++;
+            break;
+          }
+        }
+      }
+      while (i < src.length && /\s/.test(src[i])) i++;
+    }
+    if (src[i] !== '(') continue;
+    const [argsText, end] = readBalanced(src, i);
+    callRe.lastIndex = Math.max(callRe.lastIndex, end + 1);
+    const args = splitTopArgs(argsText);
+    if (args.length === 0) continue;
+    const lit = firstLiteralInExpr(args[0]);
+    if (lit != null) add(cm[1], lit);
   }
   // 2) axios({ url: '/api/x', method: 'post' }) / request({ ... })
   for (const m of src.matchAll(/\b(?:axios|request|http|api|service)\s*\(\s*\{([\s\S]{0,400}?)\}\s*\)/gi)) {
@@ -611,38 +756,142 @@ export function extractFrontendApiCalls(src: string, sourceFile: string): RawApi
   return out;
 }
 
-/** 从单个前端源码文件提取路由路径 */
-export function extractFrontendRoutes(src: string, rel: string): string[] {
-  const routes = new Set<string>();
-  const add = (raw: string) => {
-    let r = raw.trim();
-    if (!r || r === '*' || r === '/*' || /^https?:/i.test(r) || r.startsWith('#')) return;
-    if (!r.startsWith('/')) r = `/${r}`;
-    r = r.replace(/\/+/g, '/');
-    if (r.length > 1) r = r.replace(/\/+$/, '');
-    routes.add(r);
+/** 路由条目：路径 + 可选名称/标题 + 组件文件（用于把页面和它的 API 调用准确关联起来） */
+export interface RouteEntry {
+  path: string;
+  name?: string;
+  title?: string;
+  componentImport?: string;
+}
+
+function normalizeRoutePath(raw: string): string | null {
+  let r = raw.trim();
+  if (!r || r === '*' || r === '/*' || /^https?:/i.test(r) || r.startsWith('#')) return null;
+  if (!r.startsWith('/')) r = `/${r}`;
+  r = r.replace(/\/+/g, '/');
+  if (r.length > 1) r = r.replace(/\/+$/, '');
+  return r;
+}
+
+/**
+ * 提取路由条目（路径 + 组件文件映射）：
+ * 1) 路由辅助函数 route("/path", "Name", () => import("@/views/x.vue"), "标题", meta)；
+ * 2) 对象配置 { path: "/x" | CONST, component: () => import("@/views/x.vue") }；
+ * 3) React Router <Route path="/x"> / Next.js 约定式路由（无组件映射，由调用方按文件归属）。
+ */
+export function extractFrontendRouteEntries(
+  src: string,
+  rel: string,
+  constMap: Map<string, string> = new Map(),
+): RouteEntry[] {
+  src = stripJsComments(src);
+  const entries: RouteEntry[] = [];
+  const seen = new Set<string>();
+
+  const resolvePathExpr = (expr: string): string | null => {
+    const e = expr.trim();
+    const lit = firstLiteralInExpr(e);
+    if (lit != null) return lit;
+    const ident = /^([A-Za-z_$][\w$]*)$/.exec(e)?.[1];
+    if (ident && constMap.has(ident)) return constMap.get(ident)!;
+    return null;
+  };
+  const addEntry = (rawPath: string | null, opts: Omit<RouteEntry, 'path'> = {}) => {
+    if (!rawPath) return;
+    const p = normalizeRoutePath(rawPath);
+    if (!p) return;
+    const key = `${p}::${opts.componentImport ?? ''}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    entries.push({ path: p, ...opts });
   };
 
-  // React Router: <Route path="/x" ...>
-  for (const m of src.matchAll(/<Route\b[^>]*\bpath\s*=\s*["'`]([^"'`]+)["'`]/g)) add(m[1]);
+  // a) 路由辅助函数 route("/path", "Name", () => import("@/views/x.vue"), "标题", meta)
+  const routeRe = /(^|[^.\w$])route\s*\(/g;
+  let m: RegExpExecArray | null;
+  while ((m = routeRe.exec(src))) {
+    const openIdx = m.index + m[0].length - 1;
+    const [argsText, end] = readBalanced(src, openIdx);
+    routeRe.lastIndex = Math.max(routeRe.lastIndex, end + 1);
+    const args = splitTopArgs(argsText);
+    if (args.length < 2) continue;
+    const rawPath = resolvePathExpr(args[0]);
+    if (!rawPath) continue;
+    const name = args[1] ? firstLiteralInExpr(args[1]) ?? undefined : undefined;
+    const componentImport = /import\s*\(\s*["'`]([^"'`]+)["'`]\s*\)/.exec(args[2] ?? '')?.[1];
+    const title = args[3] ? firstLiteralInExpr(args[3]) ?? undefined : undefined;
+    addEntry(rawPath, { name, title, componentImport });
+  }
 
-  // 路由配置对象：只在路由相关文件里提取 path: '...'
+  // b) 对象配置：path: "/x" 或 path: CONST，配合 component: () => import("@/views/x.vue")
+  const objRe = /\bpath\s*:\s*([^,\n}]+)[\s\S]{0,260}?\bcomponent\s*:\s*(?:\(\)\s*=>\s*)?import\s*\(\s*["'`]([^"'`]+)["'`]\s*\)/g;
+  while ((m = objRe.exec(src))) {
+    const seg = m[0];
+    // 跨越了对象边界（在 component 之前遇到 }）说明不是同一个路由对象，跳过
+    const brace = seg.indexOf('}');
+    if (brace >= 0) {
+      objRe.lastIndex = m.index + brace;
+      continue;
+    }
+    const rawPath = resolvePathExpr(m[1]);
+    if (!rawPath) continue;
+    const name = /\bname\s*:\s*["'`]([^"'`]+)["'`]/.exec(seg.slice(0, seg.indexOf('component')))?.[1];
+    // 标题取同一对象内 component 之后的第一个 title（遇到下一个 path: 即停止）
+    let title: string | undefined;
+    const tail = src.slice(m.index + seg.length, m.index + seg.length + 420);
+    const nextPath = tail.search(/\bpath\s*:/);
+    const titleSeg = nextPath >= 0 ? tail.slice(0, nextPath) : tail;
+    const tm = /\btitle\s*:\s*["'`]([^"'`]+)["'`]/.exec(titleSeg);
+    if (tm) title = tm[1];
+    addEntry(rawPath, { name, title, componentImport: m[2] });
+  }
+
+  // c) React Router <Route path="/x">（组件在元素内，无法静态映射，仅记录路径）
+  for (const r of src.matchAll(/<Route\b[^>]*\bpath\s*=\s*["'`]([^"'`]+)["'`]/g)) addEntry(r[1]);
+
+  // d) Next.js / Nuxt 约定式路由（只在项目根或 src 下的 pages / app 目录生效，避免误判 Vite 的 frontend/src/pages）
+  const nextPages = /^(?:src\/)?pages\/(.+)\.(tsx|jsx|ts|js)$/i.exec(rel);
+  if (nextPages && !nextPages[1].startsWith('_') && !nextPages[1].startsWith('api/')) {
+    addEntry(`/${nextPages[1].replace(/\/index$/, '')}`);
+  }
+  const nextApp = /^(?:src\/)?app\/(.+)\/page\.(tsx|jsx|ts|js)$/i.exec(rel);
+  if (nextApp) addEntry(`/${nextApp[1]}`);
+
+  return entries;
+}
+
+/** 从单个前端源码文件提取路由路径 */
+export function extractFrontendRoutes(
+  src: string,
+  rel: string,
+  constMap: Map<string, string> = new Map(),
+): string[] {
+  src = stripJsComments(src);
+  const routes = new Set<string>();
+  const add = (raw: string) => {
+    const r = normalizeRoutePath(raw);
+    if (r) routes.add(r);
+  };
+
+  // 路由条目（route() 辅助函数 / 对象配置 / <Route> / 约定式路由）
+  for (const e of extractFrontendRouteEntries(src, rel, constMap)) add(e.path);
+
+  // 路由文件里剩余的 path: 写法（含常量 path: LOGIN_URL、嵌套 children 相对路径）
   const isRouteFile =
     /(router|routes|route|menu|nav|sidebar)/i.test(rel) ||
     /createBrowserRouter|createRoutesFromElements|<Routes\b|RouterView|createRouter|routes\s*[:=]\s*\[/.test(src);
   if (isRouteFile) {
-    for (const m of src.matchAll(/\bpath\s*:\s*["'`]([^"'`]+)["'`]/g)) add(m[1]);
-    // 嵌套路由的 children 相对路径（没有前导 /）也接受
-    for (const m of src.matchAll(/\bpath\s*:\s*["'`]([a-z][a-z0-9_\-/]*)["'`]/gi)) add(`/${m[1]}`);
+    for (const m of src.matchAll(/\bpath\s*:\s*([^,\n}]+)/g)) {
+      const expr = m[1].trim();
+      const lit = firstLiteralInExpr(expr);
+      if (lit) {
+        add(lit);
+        continue;
+      }
+      const ident = /^([A-Za-z_$][\w$]*)/.exec(expr)?.[1];
+      if (ident && constMap.has(ident)) add(constMap.get(ident)!);
+    }
   }
-
-  // Next.js / Nuxt 约定式路由（只在项目根或 src 下的 pages / app 目录生效，避免误判 Vite 的 frontend/src/pages）
-  const nextPages = /^(?:src\/)?pages\/(.+)\.(tsx|jsx|ts|js)$/i.exec(rel);
-  if (nextPages && !nextPages[1].startsWith('_') && !nextPages[1].startsWith('api/')) {
-    add(`/${nextPages[1].replace(/\/index$/, '')}`);
-  }
-  const nextApp = /^(?:src\/)?app\/(.+)\/page\.(tsx|jsx|ts|js)$/i.exec(rel);
-  if (nextApp) add(`/${nextApp[1]}`);
 
   return [...routes];
 }
@@ -663,7 +912,7 @@ function resolveImportPath(spec: string, fromRel: string, allPaths: Set<string>)
     parts.push(seg);
   }
   const base = parts.join('/');
-  const exts = ['', '.ts', '.tsx', '.js', '.jsx', '.vue', '/index.ts', '/index.tsx', '/index.js'];
+  const exts = ['', '.ts', '.tsx', '.js', '.jsx', '.vue', '/index.ts', '/index.tsx', '/index.js', '/index.vue', '/index.jsx'];
   for (const e of exts) {
     const cand = base + e;
     if (allPaths.has(cand)) return cand;
@@ -679,9 +928,10 @@ interface FrontendFileInfo {
   src: string;
   calls: RawApiCall[];
   routes: string[];
+  routeEntries: RouteEntry[];
 }
 
-/** 组装前端页面档案：路由页面 → 页面直接调用 + 通过 import 引入的 API 封装文件里的调用 */
+/** 组装前端页面档案：路由条目（含组件文件）→ 页面自身 + 通过 import 引入的 API 封装文件里的调用 */
 function buildFrontendPages(files: FrontendFileInfo[]): FrontendPageArchive[] {
   const allPaths = new Set(files.map((f) => f.rel));
   const byRel = new Map(files.map((f) => [f.rel, f]));
@@ -690,7 +940,7 @@ function buildFrontendPages(files: FrontendFileInfo[]): FrontendPageArchive[] {
     visited.add(file.rel);
     acc.push(...file.calls);
     if (depth <= 0) return;
-    for (const m of file.src.matchAll(/(?:import\s+[\s\S]{0,120}?from\s+|import\s*\(\s*|require\s*\(\s*)['"]([^'"]+)['"]/g)) {
+    for (const m of file.src.matchAll(/(?:import\s+[\s\S]{0,400}?from\s+|import\s*\(\s*|require\s*\(\s*)['"]([^'"]+)['"]/g)) {
       const resolved = resolveImportPath(m[1], file.rel, allPaths);
       if (!resolved) continue;
       const target = byRel.get(resolved);
@@ -699,27 +949,44 @@ function buildFrontendPages(files: FrontendFileInfo[]): FrontendPageArchive[] {
   };
 
   const pages: FrontendPageArchive[] = [];
-  const seenRoute = new Set<string>();
+  const seenPage = new Set<string>();
+  const addPage = (route: string, name: string, sourceFile: string, calls: RawApiCall[]) => {
+    const key = `${route}::${sourceFile}`;
+    if (seenPage.has(key)) return;
+    seenPage.add(key);
+    const uniq = new Map<string, FrontendApiCall>();
+    calls.forEach((c) => {
+      const k = `${c.method} ${c.path}`;
+      if (!uniq.has(k)) uniq.set(k, { method: c.method, path: c.path, sourceFile: c.sourceFile, name: c.name });
+    });
+    pages.push({ path: route, name, sourceFile, apis: [...uniq.values()] });
+  };
+
+  // 1) 带组件映射的路由条目：页面源码 = 组件文件，API 调用从组件文件沿 import 收集
   for (const f of files) {
-    for (const route of f.routes) {
-      const key = `${route}::${f.rel}`;
-      if (seenRoute.has(key)) continue;
-      seenRoute.add(key);
+    for (const e of f.routeEntries) {
+      if (!e.componentImport) continue;
+      const compRel = resolveImportPath(e.componentImport, f.rel, allPaths);
+      const compFile = compRel ? byRel.get(compRel) : undefined;
+      if (!compFile) continue;
       const calls: RawApiCall[] = [];
-      collectCalls(f, 2, calls, new Set());
-      const uniq = new Map<string, FrontendApiCall>();
-      calls.forEach((c) => {
-        const k = `${c.method} ${c.path}`;
-        if (!uniq.has(k)) uniq.set(k, { method: c.method, path: c.path, sourceFile: c.sourceFile, name: c.name });
-      });
-      pages.push({
-        path: route,
-        name: pageNameFromRoute(route),
-        sourceFile: f.rel,
-        apis: [...uniq.values()],
-      });
+      collectCalls(compFile, 3, calls, new Set());
+      addPage(e.path, e.title || e.name || pageNameFromRoute(e.path), compFile.rel, calls);
     }
   }
+
+  // 2) 其余路由（无组件映射）：归属到声明它的文件
+  for (const f of files) {
+    const mapped = new Set(f.routeEntries.filter((e) => e.componentImport).map((e) => e.path));
+    for (const route of f.routes) {
+      if (mapped.has(route)) continue;
+      const calls: RawApiCall[] = [];
+      collectCalls(f, 3, calls, new Set());
+      const entry = f.routeEntries.find((e) => e.path === route);
+      addPage(route, entry?.title || entry?.name || pageNameFromRoute(route), f.rel, calls);
+    }
+  }
+
   // 没有任何路由定义时：用带 API 调用的文件合成页面
   if (pages.length === 0) {
     for (const f of files) {
@@ -738,7 +1005,7 @@ function buildFrontendPages(files: FrontendFileInfo[]): FrontendPageArchive[] {
       if (pages.length >= 12) break;
     }
   }
-  return pages.slice(0, 40);
+  return pages.slice(0, 60);
 }
 
 function pageNameFromRoute(route: string): string {
@@ -1109,7 +1376,7 @@ interface AnalyzeMeta {
 }
 
 async function analyzeSource(paths: string[], readFile: (rel: string) => Promise<string>, meta: AnalyzeMeta): Promise<ImportPreview> {
-  const limits = { controllers: 30, dtos: 80, frontend: 150, ...(meta.limits ?? {}) };
+  const limits = { controllers: 30, dtos: 80, frontend: 300, ...(meta.limits ?? {}) };
 
   const findPath = (re: RegExp, maxDepth = 3) =>
     paths.find((p) => re.test(p) && p.split('/').length <= maxDepth);
@@ -1169,21 +1436,43 @@ async function analyzeSource(paths: string[], readFile: (rel: string) => Promise
   const interfaces = buildInterfaces(endpoints, sourceFiles, updatedAt, owner);
 
   // 4) 前端：页面路由 + API 调用
-  const frontendPaths = paths.filter(isFrontendSource).slice(0, limits.frontend);
-  const frontendFiles: FrontendFileInfo[] = [];
+  // 优先读取路由文件、API 封装文件与页面组件，避免文件数截断时把路由/接口定义漏掉
+  const frontendPriority = (p: string): number => {
+    if (/(router|routes|route|menu|nav|sidebar)/i.test(p)) return 0;
+    if (/(^|\/)(api|service|services|request|http|axios)(\/|\.|$)|servicePort/i.test(p)) return 1;
+    if (/\.(vue|tsx|jsx)$/i.test(p)) return 2;
+    return 3;
+  };
+  const frontendPaths = paths
+    .filter(isFrontendSource)
+    .map((p, i) => ({ p, i, score: frontendPriority(p) }))
+    .sort((a, b) => a.score - b.score || a.i - b.i)
+    .slice(0, limits.frontend)
+    .map((x) => x.p);
+  const loadedFrontend: Array<{ rel: string; src: string }> = [];
   for (const p of frontendPaths) {
     const src = await readFile(p).catch(() => '');
     if (!src) continue;
     // 跳过明显不是前端业务代码的文件（如纯配置文件）
     if (p.endsWith('.ts') && !/import\s|export\s|require\(/.test(src)) continue;
-    frontendFiles.push({
-      rel: p,
-      src,
-      calls: extractFrontendApiCalls(src, p),
-      routes: extractFrontendRoutes(src, p),
-    });
+    loadedFrontend.push({ rel: p, src });
   }
+  // 跨文件常量表（如 export const LOGIN_URL = "/login"），用于解析 path: LOGIN_URL 这类路由
+  const constMap = new Map<string, string>();
+  for (const f of loadedFrontend) {
+    for (const m of f.src.matchAll(/\b(?:export\s+)?const\s+([A-Za-z_$][\w$]*)\s*(?::\s*string\s*)?=\s*(["'`])([^"'`\n]+)\2/g)) {
+      if (!constMap.has(m[1])) constMap.set(m[1], m[3]);
+    }
+  }
+  const frontendFiles: FrontendFileInfo[] = loadedFrontend.map((f) => ({
+    rel: f.rel,
+    src: f.src,
+    calls: extractFrontendApiCalls(f.src, f.rel),
+    routes: extractFrontendRoutes(f.src, f.rel, constMap),
+    routeEntries: extractFrontendRouteEntries(f.src, f.rel, constMap),
+  }));
   const frontendPages = buildFrontendPages(frontendFiles);
+  const routeTotal = new Set(frontendFiles.flatMap((f) => f.routes)).size;
   const allCalls: RawApiCall[] = [];
   const callSeen = new Set<string>();
   frontendFiles.forEach((f) =>
@@ -1264,7 +1553,7 @@ async function analyzeSource(paths: string[], readFile: (rel: string) => Promise
   const dependencies = [...pomInfo.deps, ...(pkg?.deps ?? [])].slice(0, 32);
   const hasBackend = endpoints.length > 0 || Boolean(pomXml) || Boolean(pomInfo.springBoot);
   const hasFrontend = frontendFiles.length > 0 || Boolean(pkg) || paths.some((p) => /\.(tsx|jsx|vue)$/.test(p));
-  const frontendDir = frontendFiles[0] ? frontendFiles[0].rel.split('/').slice(0, -2).join('/') || undefined : pkgPath ? dirName(pkgPath) || undefined : undefined;
+  const frontendDir = pkgPath ? dirName(pkgPath) || undefined : frontendFiles[0] ? frontendFiles[0].rel.split('/').slice(0, -2).join('/') || undefined : undefined;
   const apiCallCount = allCalls.length;
 
   const setupSteps = deriveSetupSteps({
@@ -1344,7 +1633,7 @@ async function analyzeSource(paths: string[], readFile: (rel: string) => Promise
     stats: {
       backendFiles: controllerPaths.length,
       frontendFiles: frontendFiles.length,
-      routes: frontendPages.length,
+      routes: Math.max(frontendPages.length, routeTotal),
       apiCalls: apiCallCount,
     },
   };

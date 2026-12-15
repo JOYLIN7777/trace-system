@@ -114,7 +114,7 @@ export function ChangeDetail({
   const isAutoCollected = record.source === 'git 提交自动采集';
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={onOpenChange} modal={false}>
       <DialogContent side="right" className="flex h-full w-full max-w-5xl flex-col gap-0 p-0">
         {/* 头部 */}
         <DialogHeader className="border-b p-6 pb-4">

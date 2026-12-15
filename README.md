@@ -49,18 +49,20 @@
   - **② 本地文件夹导入**：`webkitdirectory` 选择本地项目文件夹，浏览器本地扫描（不上传任何代码），识别 `package.json`/`pom.xml`/`application.yml`/`vite.config`/README。
   - **③ 手动填写**：编码、名称、负责人、状态、描述、技术栈、模块、术语、启动步骤、依赖、访问入口；编码实时校验与查重。
   - **④ 导入 JSON**：粘贴或选择 `.json`，必填 `projectCode` / `projectName`，可带 modules / glossary / setupSteps / dependencies / accessEntry / adrs / chains；内置示例模板。
-  - **前后端一起解析**：后端解析 Spring Controller 接口（路径/方法/摘要）+ DTO 字段字典（展开 `@RequestBody` 参数）；前端解析 React/Vue 页面路由（`<Route path>`、路由配置、Next.js 约定）、页面里的 API 调用（axios/request/fetch/url+method 对象）并沿 import 递归收集 API 封装文件；`matchInterface` 把前端调用关联到后端接口（填充 `calledBy` 与 `FrontendApiCall.interfaceId`），未匹配的前端调用单独登记为 `FE-001…` 接口。
+  - **前后端一起解析**：后端解析 Spring Controller 接口（路径/方法/摘要）+ DTO 字段字典（展开 `@RequestBody` 参数）；前端解析 React/Vue 页面路由（`<Route path>`、路由配置、Next.js 约定、**Vue 路由辅助函数 `route("/path", "Name", () => import("@/views/x.vue"), "标题")`**、**常量路径 `path: LOGIN_URL`**）并建立「路由 → 组件文件」映射；API 调用支持 axios/request/fetch/url+method 对象以及 **`http.post<T>(defaultPort + \`/auth/login\`, ...)` 这类常量拼接模板字符串**（括号配对扫描，支持嵌套泛型与多行参数），沿 import 递归收集 API 封装文件（深度 3）；`matchInterface` 把前端调用关联到后端接口（填充 `calledBy` 与 `FrontendApiCall.interfaceId`），未匹配的前端调用单独登记为 `FE-001…` 接口。解析前会剔除注释，避免注释掉的示例代码误判；支持选择同时包含前端与后端的上级目录（如 `Project-SZ-ww/前端/...` + `后端/...`）；预览卡在缺少前端或后端源码时给出明确提示。
   - **自动补全项目档案**：`deriveSetupSteps / deriveAccessEntry / deriveAdrs / deriveArchitecture / deriveChains / deriveFlows / deriveRunbooks / extractGlossary` 从 README/源码/配置自动生成启动步骤、访问入口、依赖、架构说明、架构决策、业务链路、运维手册与术语。
   - **AI 分析补全（自动填入）**：预览卡片下方「AI 分析补全档案」调用已配置大模型（`archiveEnrich.ts` 的 `analyzeProjectWithAgent`），单轮 JSON 输出描述/术语/依赖/启动步骤/访问入口/架构/ADR/业务链路/运维手册，`sanitize` 校验 interfaceId 必须真实存在、枚举兜底、数量上限，严格不编造；未配置大模型时提示去助手设置里接入。
   - 自建/导入项目存 `localStorage`（项目 `trace-user-projects`，档案 `trace-user-archives`：interfaces / changes / runbooks / flows，被删除的内置项目记录在 `trace-deleted-projects`）。
 - **知识助手（真实智能体，可拖拽浮动窗口 + 工具调用 + 页面联动）**：`src/components/features/AiAssistant.tsx` + `src/lib/agent.ts` + `src/lib/agentTools.ts` + `src/components/features/AgentSettingsDialog.tsx`
   - **形态**：可任意拖拽移动的浮动窗口（`fixed` 定位不挤压布局，按住顶部空白处拖动、右下角手柄调宽高，位置与大小持久化 `trace-ai-window`，自动限制在视口内）；默认停在右上角；跳转页面时窗口保持打开可继续追问；底部不再有冗余状态栏与重复的「设置」按钮（设置统一在头部齿轮）；输入框提示语精简为「问业务、接口或变更…」；示例问题只在欢迎语下方以卡片列表展示，不再常驻占位。
-  - **对话体验**：对话持久化 `trace-ai-chat-v1`；消息支持 Markdown（`MarkdownLite.tsx`）；工具步骤条显示「工具调用 · N 步」；回答可一键复制；头部显示当前项目/页面上下文与「可自动跳转 / 仅给链接」；「新对话」与收起按钮；输入框自适应高度，Enter 发送 / Shift+Enter 换行；未打开时右下角悬浮「问助手」。
-  - 右上角齿轮 → 智能体设置：服务商（DeepSeek / 通义千问 DashScope / 腾讯混元 / OpenAI / 自定义 OpenAI 兼容网关）、Base URL、模型、API Key、是否允许自动跳转页面，支持「测试连接」；配置只存本机 `localStorage`（key `trace-agent-config`）。
+  - **对话体验**：对话按项目分桶持久化 `trace-ai-chat-v1:<projectCode>`（项目列表页为 `:global`），切换项目自动加载该项目的对话记录，欢迎语按项目生成，「新对话」只清空当前项目记录；消息支持 Markdown（`MarkdownLite.tsx`）；工具步骤条显示「工具调用 · N 步」；回答可一键复制；头部显示当前项目/页面上下文、向量 RAG 启用状态与「可自动跳转 / 仅给链接」；「新对话」与收起按钮；输入框自适应高度，Enter 发送 / Shift+Enter 换行；未打开时右下角悬浮「问助手」。
+  - **层级**：助手浮动窗口 `z-[60]`，右侧详情抽屉（接口/变更）改为非模态（`modal={false}`、不渲染全屏遮罩、`z-50`），抽屉打开时助手始终可见可交互；居中弹窗（设置/新增项目/删除确认）保持模态并提升到 `z-[70]`。
+  - 右上角齿轮 → 智能体设置：服务商（DeepSeek / 通义千问 DashScope / 腾讯混元 / OpenAI / 自定义 OpenAI 兼容网关）、Base URL、模型、API Key、是否允许自动跳转页面，支持「测试连接」；下方「向量检索（RAG）」区块可单独配置 Embedding 服务商/Key/模型，测试向量模型、同步当前项目/全部项目的向量索引并查看分块统计。配置保存在服务端同步存储（`trace-agent-config` / `trace-rag-config`）。
   - **运行时**：`runAgent` 实现 OpenAI 兼容 function-calling 循环（最多 8 轮）：system prompt（通用 Agent 工作方法：判断项目→查接口/变更→打开页面→分析补全→不编造）→ 模型返回 `tool_calls` → 前端真实执行工具 → `tool` 消息回传 → 最终回答；支持停止（`AbortController`）、错误可读提示（401/403/404/429/400）。
   - **11 个工具**：`list_projects`、`open_page`（9 个页面 + 旧 key 别名兼容）、`search_knowledge`（当前项目无结果自动跨项目）、`list_interfaces`（按模块/关键词列出接口）、`get_interface_detail`（支持编号/路径/名称匹配，返回字段与「被谁调用」）、`get_change_detail`（支持编号/commit/关键词）、`get_runbook`（支持关键词）、`get_project_overview`、`trace_question`、`inspect_archive`（按项目巡检）、`save_project_analysis`（把分析结果写回项目字段与档案：flows/runbooks 替换；内置样例只读）。
   - **页面联动**：自动跳转后助手窗口不收起，仅 toast「已切换到…助手窗口保持打开可继续追问」；回答里的落地页/引用按钮也可点击直达。
-  - **降级模式**：未配置 API Key 时自动走本地检索（`answerQuestion(q, projectCode)` 强制附引用、当前项目优先跨项目兜底）+ 本地跳转意图识别 + 巡检页签，不影响任何页面功能。
+  - **降级模式**：未配置 API Key 时自动走本地检索（`answerQuestionRag(q, projectCode)`：关键词抽取式回答 + 向量语义召回，强制附引用、当前项目优先跨项目兜底）+ 本地跳转意图识别 + 巡检页签，不影响任何页面功能。
+  - **档案巡检说明**：`runInspection` 是确定性的档案缺口检查（接口无变更记录、变更缺评审人/注意事项、字段字典覆盖不足、缺业务链路/运维手册等），类似 lint / 健康检查，不是行业强制标准；定位为可选的档案完善辅助，保留在助手「档案巡检」页签与 `inspect_archive` 工具中，不依赖大模型。
   - **代理**：开发环境与生产 Nginx 统一走同源 `/llm/<provider>/...`（`vite.config.ts` 与 `frontend/nginx.conf` 均已配置），`custom` 直连 `${baseUrl}/chat/completions`。
 - **档案详情与列表打磨**：`InterfaceDetail.tsx` 重写为 4 页签（业务说明 / 关联关系 / 字段字典 / 关联变更），支持源码位置与关联变更直达；`ChangeDetail.tsx` 增加 git 自动采集标识、改动文件清单、受影响接口可点击，无精选 diff 时提示 `git show <hash>`；接口列表默认 40 条、变更列表默认 30 条分页加载（加载更多 / 全部展开）。
 - **代码对比**：`src/components/features/CodeDiff.tsx` 基于 CodeMirror 6 官方 MergeView，`React.lazy` 按需加载（586KB 独立 chunk）。
@@ -124,8 +126,8 @@ docker compose logs -f trace-backend
 
 | 服务 | 容器 | 端口 | 说明 |
 |---|---|---|---|
-| `trace-db` | postgres:16-alpine | 仅内网 5432 | 库 `trace_system`，账号 postgres/postgres，数据卷 `trace_pgdata` |
-| `trace-backend` | eclipse-temurin:17-jre | 8080 | Spring Boot（`prod` profile），启动时 Flyway 自动建表 |
+| `trace-db` | pgvector/pgvector:pg16 | 仅内网 5432 | 库 `trace_system`，账号 postgres/postgres，数据卷 `trace_pgdata`；Flyway V1 档案表 / V2 同步表 / V3 pgvector 向量表 |
+| `trace-backend` | eclipse-temurin:17-jre | 8080 | Spring Boot（`prod` profile），启动时 Flyway 自动建表；`EMBEDDING_API_KEY / EMBEDDING_BASE_URL / EMBEDDING_MODEL / EMBEDDING_DIMENSIONS` 可选配置默认向量模型 |
 | `trace-frontend` | nginx:1.27-alpine | 8088 | 静态站点 + SPA 回退 + `/api/` 反代后端 + `/llm/*` 大模型代理 |
 
 访问：前端 http://localhost:8088 ，后端接口文档 http://localhost:8080/swagger-ui.html
@@ -203,6 +205,8 @@ cd backend && mvn -DskipTests compile   # 已通过
 - `runAgent` function-calling 循环：15 项全部通过（工具调用→结果回传→最终回答、事件顺序、非法参数不崩、401 提示、轮次上限）。
 - 多源导入（`projectImport.ts`）：19 项全部通过；真实调用 GitHub API 导入 water-kb-rag 得到 61 接口 / 100 提交 / 7 模块 / 技术栈 Java+React+TypeScript+Docker+Vite+Spring Boot / 启动步骤 2。
 - 最新一轮（动态索引 + 前后端导入解析 + 智能体工具）：**30 项全部通过** —— 本地文件夹导入（后端接口 / DTO 字段、前端路由与 API 调用、`../` 相对 import 折叠与前后端关联、术语/链路/运维/ADR/启动步骤/依赖自动补全、README 标题作项目名、文件夹名作项目编码）、动态索引按路径 `/api/orders/list` 命中、本地问答能查到导入项目接口、`list_interfaces / get_interface_detail / search_knowledge / save_project_analysis` 工具、内置样例只读保护、项目删除与恢复、项目字段更新。
+- 本轮（Vue 路由/常量拼接 API 解析 + 向量 RAG 接入）：**35 项全部通过**（新增 5 项：Vue `route()` 辅助函数路由与组件映射、常量 `path: LOGIN_URL`、注释掉的 route() 不误判、`defaultPort + \`/auth/login\`` 等常量拼接模板 API 调用、注释里的 API 调用不误判）。
+- 真实项目 digitwater（`D:/Project/Project-SZ-ww`：Vue2 `shenzhen-h5` + Spring Boot `digitwater-msa-hlzhxp`）解析验证：后端 30 个 Controller → 134 个接口，前端 132 条路由 / 60 个页面档案（35 个带 API 调用）/ 211 处 API 调用，前后端关联命中 94 个接口，自动生成 8 条业务链路 / 3 篇运维手册 / 3 条 ADR。
 
 ## 智能体使用说明
 
@@ -216,6 +220,30 @@ cd backend && mvn -DskipTests compile   # 已通过
    - "分析并补全当前项目的档案"（模型调用 `list_interfaces` / `get_project_overview` 后用 `save_project_analysis` 写回；导入项目可在导入预览里点「AI 分析补全档案」）
 4. 不想自动跳转可在设置里关掉「允许智能体自动跳转页面」，此时只在回答里给出链接按钮。
 5. 顶栏搜索框输入问题回车 → 窗口自动打开并发送该问题；未配置大模型时走本地检索 + 本地跳转意图识别。
+
+## 向量 RAG 与数据同步（本轮新增）
+
+### 向量 RAG（pgvector + 混合检索）
+- **数据库**：Flyway `V3__rag_knowledge_chunk.sql` 启用 `vector` 扩展并建 `knowledge_chunk` 表（`embedding vector(1024)` + HNSW 余弦索引 + 项目/类型索引），唯一键 `(project_code, source_type, source_id, chunk_index)`。
+- **后端**：`EmbeddingService`（OpenAI 兼容 `/embeddings`，默认 DashScope `text-embedding-v3`，请求级配置可覆盖服务端 env；批量 10 条/次，强制 1024 维并校验返回维度）、`RagService`（`JdbcTemplate` 读写 pgvector：先删后插按项目重建、`<=>` 余弦相似度 topK 检索、统计、删除）、`RagController`：
+  - `POST /api/v1/rag/ingest` 重建项目向量索引（body：`projectCode` + `chunks[]` + 可选 `embedding`）
+  - `POST /api/v1/rag/search` 语义检索（`query` / `projectCode` / `sourceTypes` / `topK` / 可选 `embedding`）
+  - `GET /api/v1/rag/stats?projectCode=` 索引统计；`DELETE /api/v1/rag/project/{code}` 删除项目索引；`POST /api/v1/rag/test` 测试向量模型连通性
+- **前端**：`src/lib/rag.ts`
+  - 分块：把知识单元（项目/接口/变更/业务链路/术语/ADR/运维/前端页面/模块，字段已含在接口正文中不单独分块）转成 chunk（`sourceId = KnowledgeItem.key`，便于命中后回查本地档案）；内置样例 water-kb-rag 共 550 个分块。
+  - `syncProjectRag / syncAllRag`：调用 ingest 重建索引，状态记录在 `trace-rag-status`；项目导入成功后若已配置 Embedding 自动后台同步，删除项目时同步删除其向量。
+  - `hybridSearch`：关键词检索 + 向量语义检索融合（关键词分数 + 语义相似度加分），供智能体 `search_knowledge` 工具使用。
+  - `answerQuestionRag`：本地模式问答，关键词未命中时用语义 Top1 生成带出处回答；关键词命中时把语义相关条目补充为额外出处/要点；未配置或调用失败自动降级为纯关键词检索。
+  - Embedding 配置：优先 `trace-rag-config` 独立配置；留空则复用智能体模型服务商（DashScope / OpenAI / 混元支持 `/embeddings`，DeepSeek 不支持需单独配置）。
+- **配置方式**：① 页面内：助手右上角齿轮 →「向量检索（RAG）」填服务商/Key/模型 →「测试向量模型」→「同步当前项目 / 同步全部项目」；② 环境变量：`.env` 配置 `EMBEDDING_API_KEY`（可选 `EMBEDDING_BASE_URL / EMBEDDING_MODEL / EMBEDDING_DIMENSIONS`），`docker-compose.yml` 已透传到后端容器。
+
+### 跨端口数据同步（解决 5173 与 8088 数据不一致 / 模型配置丢失）
+- **原因**：项目、档案、模型配置、助手对话此前全部存在浏览器 `localStorage`，而 `localhost:5173`（Vite 开发）与 `localhost:8088`（Docker Nginx）是两个不同 origin，localStorage 互不相通。
+- **方案**：后端新增 `V2__user_data_store.sql` 表 `user_data_store(store_key, payload, update_time)` 与 `/api/v1/user-data`（`GET` 拉全部、`PUT /{key}` 保存、`POST /batch` 批量、`DELETE /{key}`）；前端 `src/lib/sync.ts` 在 `main.tsx` 渲染前执行 `hydrateFromServer()`：
+  - 启动时拉取服务端数据：服务端较新则覆盖本地，本地独有（如 5173 原有的模型配置/项目/对话）则批量推送到服务端完成首次迁移；
+  - 运行期间拦截 `localStorage.setItem/removeItem`，对 `trace-*` 键防抖（350ms）推送到服务端；
+  - 后端不可用时静默降级为纯本地模式，不影响任何功能。
+- 效果：在 5173 配置的模型、导入的项目、对话记录，打开 8088 自动可见；反之亦然（两者都代理到同一个后端 8080）。
 
 ## 已清理的旧文件
 

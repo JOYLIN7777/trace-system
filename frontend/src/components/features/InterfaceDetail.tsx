@@ -66,7 +66,7 @@ export function InterfaceDetail({
     : [];
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={onOpenChange} modal={false}>
       <DialogContent side="right" className="flex h-full w-full max-w-3xl flex-col gap-0 p-0">
         <DialogHeader className="border-b p-6 pb-4">
           <div className="mb-2 flex flex-wrap items-center gap-2 pr-8">

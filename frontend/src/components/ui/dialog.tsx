@@ -19,22 +19,42 @@ const DialogOverlay = React.forwardRef<
 ));
 DialogOverlay.displayName = DialogPrimitive.Overlay.displayName;
 
-/** 详情抽屉：从右侧滑入，用于变更记录/接口档案详情 */
+/**
+ * 详情抽屉：从右侧滑入，用于变更记录/接口档案详情。
+ * 注意：右侧抽屉是非模态的（调用方传 modal={false}）且不渲染全屏遮罩，
+ * 层级 z-50 低于知识助手浮动窗口（z-[60]），保证抽屉打开时助手仍可见、可交互。
+ * 居中弹窗（设置/新增项目/确认框）保持模态并提升到 z-[70]，盖住助手窗口。
+ */
 const DialogContent = React.forwardRef<
   React.ElementRef<typeof DialogPrimitive.Content>,
   React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content> & { side?: 'center' | 'right' }
->(({ className, children, side = 'center', ...props }, ref) => (
+>(({ className, children, side = 'center', onPointerDownOutside, onInteractOutside, ...props }, ref) => (
   <DialogPrimitive.Portal>
-    <DialogOverlay />
+    {side !== 'right' && <DialogOverlay className="z-[70]" />}
     <DialogPrimitive.Content
       ref={ref}
       className={cn(
-        'fixed z-50 bg-card shadow-popover focus:outline-none',
+        'fixed bg-card shadow-popover focus:outline-none',
         side === 'right'
-          ? 'inset-y-0 right-0 h-full w-full max-w-2xl border-l data-[state=open]:slide-in-from-right data-[state=closed]:slide-out-to-right transition ease-in-out duration-300'
-          : 'left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-full max-w-lg rounded-lg border p-6',
+          ? 'z-50 inset-y-0 right-0 h-full w-full max-w-2xl border-l data-[state=open]:slide-in-from-right data-[state=closed]:slide-out-to-right transition ease-in-out duration-300'
+          : 'z-[70] left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-full max-w-lg rounded-lg border p-6',
         className,
       )}
+      // 右侧抽屉：点击抽屉外（比如去操作知识助手）不关闭抽屉，只能点关闭按钮或按 Esc
+      onPointerDownOutside={(e) => {
+        if (side === 'right') {
+          e.preventDefault();
+          return;
+        }
+        onPointerDownOutside?.(e);
+      }}
+      onInteractOutside={(e) => {
+        if (side === 'right') {
+          e.preventDefault();
+          return;
+        }
+        onInteractOutside?.(e);
+      }}
       {...props}
     >
       {children}
