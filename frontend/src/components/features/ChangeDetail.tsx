@@ -1,9 +1,10 @@
 import { lazy, Suspense } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import {
   GitCommitHorizontal, User, CalendarDays, GitBranch, Tag,
-  AlertTriangle, FileCode2, Link2, ShieldAlert, FolderGit2,
+  AlertTriangle, FileCode2, Link2, ShieldAlert, FolderGit2, ArrowLeft,
 } from 'lucide-react';
+import { UnifiedDiffView } from '@/components/features/UnifiedDiffView';
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription,
 } from '@/components/ui/dialog';
@@ -107,17 +108,29 @@ export function ChangeDetail({
   projectCode?: string;
 }) {
   const navigate = useNavigate();
+  const location = useLocation();
   if (!record) return null;
   const curatedDiff = diffByCommit[record.commitHash];
   const diff = curatedDiff ?? fallbackDiff;
+  const unifiedDiff = record.diff?.trim() ?? '';
   const changedFiles = record.changedFiles ?? [];
-  const isAutoCollected = record.source === 'git 提交自动采集';
+  const isAutoCollected = /git|SVN/i.test(record.source);
+  /** 从接口档案等页面跳转过来时带上的返回标签（location.state.backLabel） */
+  const backLabel = (location.state as { backLabel?: string } | null)?.backLabel;
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="flex max-h-[88vh] w-[94vw] max-w-5xl flex-col gap-0 overflow-hidden rounded-2xl p-0">
         {/* 头部 */}
         <DialogHeader className="shrink-0 border-b p-6 pb-4">
+          {backLabel && (
+            <button
+              onClick={() => navigate(-1)}
+              className="mb-3 inline-flex w-fit items-center gap-1.5 rounded-lg border bg-card px-2.5 py-1 text-xs font-medium text-primary transition-colors hover:border-primary/40 hover:bg-primary/5"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" /> {backLabel}
+            </button>
+          )}
           <div className="mb-2 flex flex-wrap items-center gap-2 pr-8">
             <span className="font-mono text-xs font-medium text-primary">{record.changeNo}</span>
             <Badge variant={typeVariant[record.changeType]}>{record.changeType}</Badge>
@@ -165,7 +178,9 @@ export function ChangeDetail({
                 </InfoRow>
                 <InfoRow icon={Tag} label="目标版本">{record.version ?? '未指定'}</InfoRow>
                 <InfoRow icon={Link2} label="代码对比">
-                  <span className="text-primary">MR diff（由 {record.commitHash} 派生）</span>
+                  <span className="text-primary">
+                    {curatedDiff || unifiedDiff ? `已收录逐行 diff（由 ${record.commitHash} 派生，见「代码对比」页签）` : `未收录逐行 diff（见「代码对比」页签的文件清单）`}
+                  </span>
                 </InfoRow>
               </section>
 
@@ -197,10 +212,22 @@ export function ChangeDetail({
                     <CodeDiff before={diff.before} after={diff.after} fileName={diff.file} height={460} />
                   </Suspense>
                 </>
+              ) : unifiedDiff ? (
+                <>
+                  <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-xs text-muted-foreground">
+                      逐行代码对比（改动前 <span className="text-rose-600">-</span> / 改动后 <span className="text-emerald-600">+</span>）· 来自提交 {record.commitHash} 的 diff
+                    </p>
+                    <span className="shrink-0 text-[11px] text-muted-foreground">
+                      {changedFiles.length > 0 ? `${changedFiles.length} 个文件 · ` : ''}点击文件名可折叠
+                    </span>
+                  </div>
+                  <UnifiedDiffView diff={unifiedDiff} />
+                </>
               ) : (
                 <div className="space-y-4">
                   <div className="rounded-md border border-dashed bg-muted/30 p-3 text-xs leading-6 text-muted-foreground">
-                    该记录由 git 历史自动采集，档案库未内嵌完整 diff；可到源码仓库执行{' '}
+                    该记录来自版本库自动采集，但档案里没有保存逐行 diff（本地 git 仅同步了 reflog 提交记录，或 GitHub 拉取 diff 时被限流）；可到源码仓库执行{' '}
                     <code className="rounded bg-muted px-1.5 py-0.5 font-mono">git show {record.commitHash}</code> 查看逐行差异。
                     下方是本次提交改动的文件清单：
                   </div>
@@ -231,7 +258,7 @@ export function ChangeDetail({
                     {record.affectedApis.map((api) => (
                       <button
                         key={api}
-                        onClick={() => projectCode && navigate(`/projects/${projectCode}/interfaces?open=${encodeURIComponent(api)}`)}
+                        onClick={() => projectCode && navigate(`/projects/${projectCode}/interfaces?open=${encodeURIComponent(api)}`, { state: { backLabel: `返回变更 ${record.changeNo}` } })}
                         className="rounded-md bg-primary px-2.5 py-1 font-mono text-[11px] font-medium text-primary-foreground transition-colors hover:bg-primary/90"
                         title="查看接口档案"
                       >

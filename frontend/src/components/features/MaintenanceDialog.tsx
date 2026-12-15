@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import {
   KeyRound, Users, ServerCog, Loader2, Plus, Trash2, RefreshCw, ShieldCheck,
-  Database, RotateCcw, Save, UserCog, CheckCircle2, AlertTriangle,
+  Database, RotateCcw, Save, UserCog, CheckCircle2, AlertTriangle, Bot,
 } from 'lucide-react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
@@ -14,11 +14,13 @@ import {
 } from '@/lib/auth';
 import { getSyncState, hydrateFromServer } from '@/lib/sync';
 import { ragStats, syncAllRag, describeEmbeddingSource, type RagStats } from '@/lib/rag';
+import { loadAgentConfig } from '@/lib/agent';
+import { AgentSettingsForm } from '@/components/features/AgentSettingsDialog';
 import { cn } from '@/lib/utils';
 
-export type MaintenanceTab = 'account' | 'users' | 'system';
+export type MaintenanceTab = 'account' | 'users' | 'agent' | 'system';
 
-/** 系统维护与账号设置：修改密码、用户管理（管理员）、系统状态（同步/向量库） */
+/** 系统维护与账号设置：修改密码、用户管理（管理员）、智能体设置（管理员）、系统状态（管理员） */
 export function MaintenanceDialog({
   open,
   onOpenChange,
@@ -58,6 +60,11 @@ export function MaintenanceDialog({
   const [syncBusy, setSyncBusy] = useState(false);
 
   const isAdmin = me?.role === 'admin';
+
+  // 非管理员不能停留在管理员页签（用户管理/智能体设置/系统状态）
+  useEffect(() => {
+    if (open && !isAdmin && tab !== 'account') setTab('account');
+  }, [open, isAdmin, tab]);
 
   useEffect(() => {
     if (!open) return;
@@ -195,7 +202,8 @@ export function MaintenanceDialog({
     setSyncingAll(true);
     setSyncProgress('准备同步…');
     try {
-      const r = await syncAllRag((done, total, name) => setSyncProgress(`正在同步 ${done + 1}/${total}：${name}`));
+      const r = await syncAllRag((done, total, name, detail) =>
+        setSyncProgress(detail ? `正在同步 ${done + 1}/${total}：${name} · ${detail}` : `正在同步 ${done + 1}/${total}：${name}`));
       toast.success(`向量索引同步完成：${r.projects} 个项目 / ${r.chunks} 个分块`, {
         description: r.failed.length > 0 ? `${r.failed.length} 个项目失败（可能未配置 Embedding 或后端不可用）` : '全部成功',
       });
@@ -224,7 +232,8 @@ export function MaintenanceDialog({
   const tabs: Array<{ key: MaintenanceTab; label: string; icon: typeof KeyRound; hidden?: boolean }> = [
     { key: 'account', label: '账号安全', icon: KeyRound },
     { key: 'users', label: '用户管理', icon: Users, hidden: !isAdmin },
-    { key: 'system', label: '系统状态', icon: ServerCog },
+    { key: 'agent', label: '智能体设置', icon: Bot, hidden: !isAdmin },
+    { key: 'system', label: '系统状态', icon: ServerCog, hidden: !isAdmin },
   ];
 
   return (
@@ -476,8 +485,29 @@ export function MaintenanceDialog({
             </div>
           )}
 
+          {/* 智能体设置（仅管理员） */}
+          {tab === 'agent' && isAdmin && (
+            <div className="space-y-3">
+              <div className="flex items-start gap-2 rounded-lg border border-primary/20 bg-primary/5 px-3 py-2.5 text-[11px] leading-5 text-muted-foreground">
+                <Bot className="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary" />
+                <span>
+                  模型服务商、API Key 与向量检索（RAG）配置由管理员在此统一维护，保存在服务端同步存储，所有登录用户共用；
+                  普通用户无需也无法修改，助手回答与语义检索会直接使用这里的配置。
+                </span>
+              </div>
+              <AgentSettingsForm
+                config={loadAgentConfig()}
+                projectCode={null}
+                saveLabel="保存并生效"
+                onSaved={() => {
+                  toast.success('智能体设置已保存，所有用户立即生效');
+                }}
+              />
+            </div>
+          )}
+
           {/* 系统状态 */}
-          {tab === 'system' && (
+          {tab === 'system' && isAdmin && (
             <div className="space-y-4">
               <div className="grid gap-3 sm:grid-cols-2">
                 <div className="rounded-xl border p-4">
@@ -502,7 +532,7 @@ export function MaintenanceDialog({
                   </div>
                   <div className="mt-2 space-y-1 text-[12px] leading-5 text-muted-foreground">
                     <div>
-                      Embedding：{embeddingInfo.configured ? <span className="text-foreground">{embeddingInfo.label}</span> : '未配置（可在知识助手设置 → 向量检索中填写）'}
+                      Embedding：{embeddingInfo.configured ? <span className="text-foreground">{embeddingInfo.label}</span> : '未配置（请管理员在「智能体设置 → 向量检索」中填写）'}
                     </div>
                     <div>
                       向量库：{statsLoading ? '加载中…' : stats ? `${stats.total} 个分块，覆盖 ${stats.projects.length} 个项目` : '后端不可用'}
@@ -523,8 +553,8 @@ export function MaintenanceDialog({
               <div className="rounded-xl border border-dashed bg-muted/20 p-4 text-[11px] leading-5 text-muted-foreground">
                 维护提示：
                 <br />1. 数据同步把浏览器里的项目、档案、模型配置与助手对话保存到服务端，不同端口/浏览器登录同一账号即可共享；
-                <br />2. 向量索引需要先在「知识助手 → 设置 → 向量检索」配置 Embedding 模型，再点「同步全部项目向量」重建；
-                <br />3. 默认管理员账号 admin 的初始密码由环境变量 AUTH_DEFAULT_ADMIN_PASSWORD 控制（默认 admin123），请登录后尽快修改。
+                <br />2. 向量索引需要先在「智能体设置 → 向量检索」配置 Embedding 模型，再点「同步全部项目向量」；同步为增量模式，内容未变化的分块会复用已有向量；
+                <br />3. 默认管理员账号 admin 的初始密码由部署时的环境变量 AUTH_DEFAULT_ADMIN_PASSWORD 决定（见 docker-compose.yml / 部署文档），请登录后尽快在「账号安全」中修改。
               </div>
             </div>
           )}

@@ -210,6 +210,11 @@ function ImportPreviewCard({ preview, enriched }: { preview: ImportPreview; enri
               未发现前端源码（.vue/.tsx/.js 等），路由页面与前端 API 调用为空。请选择同时包含前端与后端（或它们上级目录）的文件夹重新导入。
             </p>
           )}
+          {preview.vcsNote && (
+            <p className="rounded-md border border-primary/20 bg-primary/5 px-2.5 py-1.5 text-[11px] leading-5 text-primary">
+              {preview.vcsNote}
+            </p>
+          )}
         </div>
       )}
 
@@ -608,7 +613,7 @@ export function CreateProjectDialog({
                 </Button>
               </div>
               <p className="mt-1.5 text-[11px] leading-5 text-muted-foreground">
-                公开仓库无需登录即可解析；会自动读取仓库信息、文件树、README、后端 Spring Controller 与 DTO 字段、前端页面/路由/API 调用，以及最近 100 条提交记录。
+                公开仓库无需登录即可解析；会自动读取仓库信息、文件树、README、后端 Spring Controller 与 DTO 字段、前端页面/路由/API 调用，以及最近 100 条提交记录（并为最近 10 条提交拉取逐行 diff 用于代码对比）。
               </p>
             </div>
 
@@ -660,7 +665,7 @@ export function CreateProjectDialog({
               <div className="mt-2 text-sm font-medium">选择本地项目文件夹</div>
               <p className="mx-auto mt-1 max-w-md text-[11px] leading-5 text-muted-foreground">
                 在浏览器本地扫描（不会上传代码）：自动识别技术栈、顶层模块、README 启动步骤，解析后端 Spring Controller / DTO 字段，
-                以及前端页面、路由与 API 调用，并把前后端关联起来。已自动忽略 node_modules / .git / target / dist 等目录。
+                以及前端页面、路由与 API 调用，并把前后端关联起来；同时读取项目里的 .git / .svn 元数据同步本地提交历史（变更记录）。源码扫描会忽略 node_modules / .git / target / dist 等目录。
               </p>
               <Button variant="outline" className="mt-3" disabled={localLoading} onClick={() => folderRef.current?.click()}>
                 {localLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <FolderOpen className="h-4 w-4" />}

@@ -204,6 +204,7 @@ function buildSystemPrompt(ctx: ToolContext): string {
     '7. 回答用中文，结论先行、分点简洁，可使用标准 Markdown：标题（# 后加空格）、无序/有序列表（每项单独一行，列表前后空一行）、加粗、行内代码、表格（标准 GFM 语法：表头行 + | --- | 分隔行 + 数据行，每个表格独占连续行）；不要输出 HTML 标签（如 <br>），表格单元格内需要换行时用分号或顿号代替；提到具体接口/变更/手册时带上编号；如果调用了 open_page，结尾说一句"已为你打开 XX 页面"。',
     `8. 用户当前位置：${ctx.currentPath}；${projectLine}${projectDetail ? ' ' + projectDetail : ''}。系统共有 ${projects.length} 个项目：${projects.map((p) => `${p.projectCode}（${p.projectName}）`).join('、') || '无'}。`,
     '9. 涉及代码对比但工具没返回 diff 时，直接说明"档案未收录该提交的 diff，可到仓库按 commit 查看"。',
+    '10. 多轮对话：结合历史消息理解指代（它/这个/该/上面/刚才那个）；用户追问省略主语时，沿用上一轮讨论的接口、变更或页面继续查证，不要要求用户重复问题。若系统提供了「更早轮次的压缩摘要」，仅用它理解上下文，关键事实仍以工具实时查询结果为准。',
   ].join('\n');
 }
 
@@ -219,8 +220,10 @@ function describeHttpError(status: number, body: string): string {
 
 export interface RunAgentOptions {
   config: AgentConfig;
-  /** 历史对话（仅 user / assistant 文本轮次） */
+  /** 历史对话（仅 user / assistant 文本轮次，最近若干轮原文） */
   history: Array<{ role: 'user' | 'assistant'; content: string }>;
+  /** 更早轮次的压缩摘要（作为 system 消息注入，帮助理解指代；不参与存储） */
+  contextSummary?: string;
   userText: string;
   context: ToolContext;
   onEvent?: (e: AgentEvent) => void;
@@ -236,11 +239,12 @@ export interface RunAgentResult {
 
 /** 运行智能体：工具调用循环，直到模型给出最终回答或达到最大轮次 */
 export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
-  const { config, history, userText, context, onEvent, maxRounds = 8, signal } = opts;
+  const { config, history, contextSummary, userText, context, onEvent, maxRounds = 8, signal } = opts;
   const endpoint = resolveChatEndpoint(config);
 
   const messages: AgentChatMessage[] = [
     { role: 'system', content: buildSystemPrompt(context) },
+    ...(contextSummary ? [{ role: 'system', content: contextSummary } as AgentChatMessage] : []),
     ...history.map((m) => ({ role: m.role, content: m.content }) as AgentChatMessage),
     { role: 'user', content: userText },
   ];

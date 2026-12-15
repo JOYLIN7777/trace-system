@@ -82,6 +82,37 @@ def git(*args):
     return r.stdout.decode('utf-8', errors='replace')
 
 
+DIFF_MAX_CHARS = 8000
+DIFF_RECENT_LIMIT = 25
+
+
+DIFF_SKIP_FILES = ('package-lock.json', 'pnpm-lock.yaml', 'yarn.lock', '.min.js', '.min.css', 'dist/', 'target/')
+
+
+def commit_diff(short_hash, max_chars=DIFF_MAX_CHARS):
+    """取某个提交的统一 diff 文本（unified=2，过滤锁文件/构建产物，截断到 max_chars），用于变更详情「代码对比」逐行展示。"""
+    d = git('show', '--format=', '--no-color', '--unified=2', short_hash)
+    d = d.strip('\n')
+    if not d:
+        return ''
+    # 按文件拆分，去掉依赖锁文件与构建产物
+    sections = re.split(r'(?m)^(?=diff --git )', d)
+    kept = []
+    for sec in sections:
+        if not sec.strip():
+            continue
+        first = sec.splitlines()[0]
+        if any(x in first for x in DIFF_SKIP_FILES):
+            continue
+        kept.append(sec)
+    d = ''.join(kept).strip('\n')
+    if not d:
+        return ''
+    if len(d) > max_chars:
+        d = d[:max_chars] + '\n...（diff 过长已截断）'
+    return d
+
+
 def balanced(text, open_idx):
     """text[open_idx] == '('，返回括号内内容与右括号下标"""
     depth = 0
@@ -421,6 +452,7 @@ def main():
         commits.append({'full': full, 'short': short, 'author': author, 'date': adate, 'subject': subject, 'body': body})
 
     changes = []
+    scanned_index = 0
     for c in commits:
         if any(c['short'].startswith(h) or h.startswith(c['short']) for h in CURATED_CHANGE_HASHES):
             continue
@@ -473,6 +505,12 @@ def main():
             'publishedAt': c['date'],
             'changedFiles': changed[:40],
         })
+        # 最近若干提交附带逐行 diff（旧提交只保留文件清单，避免前端包体积过大）
+        if scanned_index < DIFF_RECENT_LIMIT:
+            d = commit_diff(c['short'])
+            if d:
+                changes[-1]['diff'] = d
+        scanned_index += 1
 
     os.makedirs(os.path.dirname(OUT), exist_ok=True)
     with io.open(OUT, 'w', encoding='utf-8', newline='\n') as f:
@@ -484,7 +522,14 @@ def main():
         f.write(' */\n')
         f.write("import type { ChangeRecord, InterfaceArchive } from '@/types';\n\n")
         f.write(f'export const scannedInterfaces: InterfaceArchive[] = {json.dumps(interfaces, ensure_ascii=False, indent=2)};\n\n')
-        f.write(f'export const scannedChanges: ChangeRecord[] = {json.dumps(changes, ensure_ascii=False, indent=2)};\n')
+        f.write(f'export const scannedChanges: ChangeRecord[] = {json.dumps(changes, ensure_ascii=False, indent=2)};\n\n')
+        # 人工精选提交的逐行 diff（供 mock.ts 的 curatedChanges 合并）
+        curated_diffs = {}
+        for h in CURATED_CHANGE_HASHES:
+            d = commit_diff(h)
+            if d:
+                curated_diffs[h] = d
+        f.write(f'export const curatedCommitDiffs: Record<string, string> = {json.dumps(curated_diffs, ensure_ascii=False, indent=2)};\n')
 
     print(f'controllers={len(ctrl_files)} scannedInterfaces={len(interfaces)} scannedChanges={len(changes)} commits={len(commits)}')
     print('total interfaces =', len(interfaces) + len(CURATED_APIS), 'total changes =', len(changes) + len(CURATED_CHANGE_HASHES))

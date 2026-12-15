@@ -23,6 +23,7 @@ import { AGENT_PAGES } from '@/lib/agentTools';
 import { DEFAULT_PROJECT_CODE, getAllProjects, getProject } from '@/lib/project';
 import { AgentSettingsDialog } from '@/components/features/AgentSettingsDialog';
 import { MarkdownLite } from '@/components/features/MarkdownLite';
+import { isAdmin } from '@/lib/auth';
 import { cn } from '@/lib/utils';
 
 interface UiMessage {
@@ -81,6 +82,45 @@ function makeWelcome(code: string | null): UiMessage {
       ? `我是项目知识助手，已接入 ${PROVIDERS[cfg.provider].label}（${cfg.model}）。\n\n可以调用工具查档案、读接口/变更/运维手册、检索源码线索，也能直接把你带到目标页面。对话记录按项目分别保存，切换项目会自动切到该项目的记录。\n\n直接问，或点下面的示例问题。`
       : `我是项目知识助手，已索引${pname ? `「${pname}」` : '全部项目'}的 ${total} 条追溯档案（接口/变更/业务链路/术语/架构决策/运维/前端页面/源码线索/字段）。\n\n当前是**本地检索模式**：回答抽取自档案原文并附出处，也支持说"打开 XX 页面"直接跳转。对话记录按项目分别保存。\n\n点右上角齿轮接入大模型后，可升级为会调用工具的智能体。`,
   };
+}
+
+/** 保留最近多少轮对话原文（其余更早轮次压成摘要，避免上下文无限膨胀） */
+const CONTEXT_RECENT_ROUNDS = 4;
+/** 单条历史消息进入上下文时的最大字数 */
+const CONTEXT_MSG_MAX = 1200;
+
+/**
+ * 构建多轮对话上下文（参考 water-kb-rag 的 historyChain：最近几轮保留原文，更早的压成摘要注入 prompt）：
+ *  - history：最近 N 轮（user/assistant 成对）原文，按 OpenAI messages 传入；
+ *  - summary：更早轮次的本地压缩摘要（每条截前 120 字），作为 system 消息注入，帮助模型理解“它/这个/刚才”等指代。
+ * 只影响发送给模型的上下文，不改写本地保存的对话记录。
+ */
+function buildAgentContext(messages: UiMessage[]): {
+  history: Array<{ role: 'user' | 'assistant'; content: string }>;
+  summary: string;
+  rounds: number;
+} {
+  const turns = messages.filter(
+    (m) => m.id !== 'welcome' && (m.role === 'user' || (m.role === 'assistant' && !!m.text && !m.error)),
+  );
+  const keepCount = CONTEXT_RECENT_ROUNDS * 2;
+  const recent = turns.slice(-keepCount);
+  const older = turns.slice(0, Math.max(0, turns.length - keepCount));
+  const history = recent.map((m) => ({ role: m.role as 'user' | 'assistant', content: m.text.slice(0, CONTEXT_MSG_MAX) }));
+  const summaryLines = older.slice(-12).map((m) => {
+    const oneLine = m.text.replace(/\s+/g, ' ').trim().slice(0, 120);
+    return `${m.role === 'user' ? '用户' : '助手'}：${oneLine}${m.text.length > 120 ? '…' : ''}`;
+  });
+  const summary = summaryLines.length > 0
+    ? `以下是本次会话更早轮次的压缩摘要（共 ${older.length} 条，仅用于理解指代与上下文；具体细节请以工具实时查询结果为准）：\n${summaryLines.join('\n')}`
+    : '';
+  return { history, summary, rounds: Math.ceil(recent.length / 2) };
+}
+
+/** 判断是否属于需要结合上一轮的追问（本地检索模式用上一轮问题补充关键词） */
+function isFollowUpQuestion(q: string): boolean {
+  if (q.length <= 14) return true;
+  return /^(它|他|她|这个|那个|该|这|那|上面|刚才|前面|还有|继续|那呢|然后|为什么|怎么|影响|关联)/.test(q) || /[它该]/.test(q);
 }
 
 /** 与顶栏一致的页面名称映射 */
@@ -172,6 +212,8 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
   const consumePendingQuestion = useUIStore((s) => s.consumePendingQuestion);
   const navigate = useNavigate();
   const { pathname } = useLocation();
+  /** 智能体 / 向量模型配置由管理员在「系统维护 → 智能体设置」里统一维护 */
+  const adminUser = isAdmin();
 
   /** 当前路由里的项目编码（不在项目内为 null） */
   const projectCode = useMemo(() => {
@@ -310,7 +352,10 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
         return;
       }
       try {
-        const result = await answerQuestionRag(q, projectCode ?? undefined);
+        // 追问（如“它影响了哪些接口”）时把上一轮用户问题并入检索词，避免本地检索丢失上下文
+        const prevUser = [...messages].reverse().find((m) => m.role === 'user')?.text ?? '';
+        const ragQuery = prevUser && isFollowUpQuestion(q) ? `${prevUser} ${q}` : q;
+        const result = await answerQuestionRag(ragQuery, projectCode ?? undefined);
         setMessages((m) => [
           ...m,
           {
@@ -343,10 +388,8 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
     }
 
     // ---------- 已配置大模型：真实 function-calling 智能体 ----------
-    const history = messages
-      .filter((m) => m.id !== 'welcome' && (m.role === 'user' || (m.role === 'assistant' && !!m.text && !m.error)))
-      .slice(-10)
-      .map((m) => ({ role: m.role as 'user' | 'assistant', content: m.text }));
+    // 多轮上下文：最近 4 轮保留原文 + 更早轮次压缩摘要（作为 system 消息注入）
+    const { history, summary: contextSummary } = buildAgentContext(messages);
 
     const assistantId = `a-${Date.now()}`;
     setMessages((m) => [
@@ -361,6 +404,7 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
       const result = await runAgent({
         config: cfg,
         history,
+        contextSummary,
         userText: q,
         context: {
           currentProjectCode: projectCode,
@@ -413,15 +457,14 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
     abortRef.current?.abort();
   }
 
-  // 未打开时由 AppShell 不渲染助手面板（顶栏有「问助手」入口，不再提供右下角悬浮按钮）
-  if (!aiOpen) return null;
+  // 收起时保持组件挂载（仅用 hidden 隐藏），这样正在进行的回答不会被中断，再次展开可看到完整结果
 
   const waitingLast = thinking && messages[messages.length - 1]?.role === 'user';
   const isFreshChat = messages.length === 1 && messages[0]?.id === 'welcome';
 
   return (
     <>
-      <aside className="flex h-full w-[400px] shrink-0 flex-col overflow-hidden border-l bg-card xl:w-[430px]">
+      <aside className={cn('flex h-full w-[400px] shrink-0 flex-col overflow-hidden border-l bg-card xl:w-[430px]', !aiOpen && 'hidden')}>
         {/* 头部 */}
         <header className="shrink-0 border-b px-4 pb-2.5 pt-3">
           <div className="flex items-center gap-2">
@@ -447,13 +490,15 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
               >
                 <MessageSquarePlus className="h-3.5 w-3.5" />
               </button>
-              <button
-                onClick={() => setSettingsOpen(true)}
-                title="智能体设置"
-                className="flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-              >
-                <Settings2 className="h-3.5 w-3.5" />
-              </button>
+              {adminUser && (
+                <button
+                  onClick={() => setSettingsOpen(true)}
+                  title="智能体设置（管理员）"
+                  className="flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                >
+                  <Settings2 className="h-3.5 w-3.5" />
+                </button>
+              )}
               <button
                 onClick={() => setAiOpen(false)}
                 title="收起助手"
@@ -639,12 +684,16 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
                         <div className="mt-2 w-full rounded-xl border border-destructive/30 bg-destructive/5 p-3 text-xs leading-relaxed text-destructive">
                           <div className="font-medium">调用失败</div>
                           <div className="mt-1 whitespace-pre-wrap">{m.error}</div>
-                          <button
-                            onClick={() => setSettingsOpen(true)}
-                            className="mt-2 inline-flex items-center gap-1 font-medium underline underline-offset-2"
-                          >
-                            <KeyRound className="h-3 w-3" /> 检查智能体设置
-                          </button>
+                          {adminUser ? (
+                            <button
+                              onClick={() => setSettingsOpen(true)}
+                              className="mt-2 inline-flex items-center gap-1 font-medium underline underline-offset-2"
+                            >
+                              <KeyRound className="h-3 w-3" /> 检查智能体设置
+                            </button>
+                          ) : (
+                            <div className="mt-2 text-[11px]">模型配置由管理员在「账号菜单 → 智能体设置」中统一维护，请联系管理员检查。</div>
+                          )}
                         </div>
                       )}
 

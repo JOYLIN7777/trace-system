@@ -23,6 +23,15 @@ export default function ProjectFlows() {
 
   const { flows } = scope;
   const base = `/projects/${code}`;
+  /** 右侧快速跳转栏：每条链路一个锚点（多条/长链路时方便定位） */
+  const toc = useMemo(
+    () =>
+      flows.map((flow, fi) => ({
+        id: `flow-${flow.id}`,
+        label: `${String(fi + 1).padStart(2, '0')} ${flow.name}`,
+      })),
+    [flows],
+  );
 
   return (
     <WikiPage
@@ -30,6 +39,7 @@ export default function ProjectFlows() {
       title="业务链路"
       lead="把分散的接口串成一条完整的业务：每一步做什么、产出什么，点带编号的标签可直达对应接口档案或变更记录。"
       meta={<span>{flows.length} 条链路</span>}
+      toc={toc}
     >
       {flows.length === 0 ? (
         <WikiEmpty
@@ -39,7 +49,7 @@ export default function ProjectFlows() {
       ) : (
       <div className="space-y-5">
         {flows.map((flow, fi) => (
-          <div key={flow.id} className="overflow-hidden rounded-2xl border bg-card">
+          <div key={flow.id} id={`flow-${flow.id}`} className="scroll-mt-24 overflow-hidden rounded-2xl border bg-card">
             {/* 链路头 */}
             <div className="flex flex-wrap items-start gap-x-3 gap-y-1 border-b bg-muted/20 px-5 py-4">
               <span className="mt-0.5 rounded-md bg-primary/10 px-2 py-0.5 font-mono text-[11px] font-semibold text-primary">

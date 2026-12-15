@@ -30,6 +30,8 @@ export interface ChangeRecord {
   publishedAt?: string;
   /** 本次提交改动的文件清单（来自 git 历史，最多 40 个） */
   changedFiles?: string[];
+  /** 统一 diff 文本（来自 git 提交 / GitHub 提交详情，供「代码对比」逐行展示） */
+  diff?: string;
 }
 
 /** 接口档案 */

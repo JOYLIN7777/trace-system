@@ -5,6 +5,7 @@ import { ProjectHeader } from '@/components/layout/ProjectHeader';
 import { AiAssistant } from '@/components/features/AiAssistant';
 import { parseProjectCodeFromPath } from '@/lib/project';
 import { useUIStore } from '@/stores/ui';
+import { cn } from '@/lib/utils';
 
 /**
  * 应用外壳（统一版式）：
@@ -52,11 +53,17 @@ export function AppShell() {
             ref={mainRef}
             className="min-w-0 flex-1 overflow-y-auto overscroll-contain scroll-smooth"
           >
-            <div className="mx-auto w-full max-w-6xl px-5 py-7 sm:px-8">
+            <div
+              className={cn(
+                'mx-auto w-full',
+                aiOpen ? 'max-w-none px-4 py-5 sm:px-5' : 'max-w-6xl px-5 py-7 sm:px-8',
+              )}
+            >
               <Outlet />
             </div>
           </main>
-          {aiOpen && <AiAssistant code={code} />}
+          {/* 助手始终挂载（收起时 hidden），正在进行的回答不会因收起/展开而中断 */}
+          <AiAssistant code={code} />
         </div>
       </div>
     </div>

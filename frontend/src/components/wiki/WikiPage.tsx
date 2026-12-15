@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { cn } from '@/lib/utils';
+import { useUIStore } from '@/stores/ui';
 
 export interface TocItem {
   id: string;
@@ -47,6 +48,8 @@ export function WikiPage({
   children: ReactNode;
 }) {
   const active = useActiveSection(toc.map((t) => t.id));
+  /** 助手打开时主内容区变窄：收紧目录列宽与间距，避免右侧大片空白 */
+  const aiOpen = useUIStore((s) => s.aiOpen);
 
   return (
     <div>
@@ -59,10 +62,10 @@ export function WikiPage({
         {meta && <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">{meta}</div>}
       </header>
 
-      <div className="flex gap-10">
-        <div className="min-w-0 flex-1 space-y-9">{children}</div>
+      <div className={cn('flex', aiOpen ? 'gap-4' : 'gap-10')}>
+        <div className={cn('min-w-0 flex-1', aiOpen ? 'space-y-8' : 'space-y-9')}>{children}</div>
         {toc.length > 0 && (
-          <aside className="hidden w-44 shrink-0 xl:block">
+          <aside className={cn('hidden shrink-0 xl:block', aiOpen ? 'w-32' : 'w-44')}>
             <div className="sticky top-20">
               <div className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground/70">本页目录</div>
               <nav className="border-l">
@@ -76,7 +79,8 @@ export function WikiPage({
                       history.replaceState(null, '', `#${t.id}`);
                     }}
                     className={cn(
-                      '-ml-px block border-l-2 py-1.5 pl-3 text-[13px] leading-5 transition-colors',
+                      '-ml-px block border-l-2 py-1.5 leading-5 transition-colors',
+                      aiOpen ? 'pl-2.5 text-[12px]' : 'pl-3 text-[13px]',
                       active === t.id
                         ? 'border-primary font-medium text-primary'
                         : 'border-transparent text-muted-foreground hover:text-foreground',

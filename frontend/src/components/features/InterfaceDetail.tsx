@@ -1,6 +1,6 @@
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { Panel, PanelGroup, PanelResizeHandle } from 'react-resizable-panels';
-import { ArrowRightLeft, Database, User, FileText, FileCode2, GitCommitHorizontal, ChevronRight, Clock } from 'lucide-react';
+import { ArrowLeft, ArrowRightLeft, Database, User, FileText, FileCode2, GitCommitHorizontal, ChevronRight, Clock } from 'lucide-react';
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription,
 } from '@/components/ui/dialog';
@@ -16,6 +16,20 @@ const statusVariant: Record<ArchiveStatus, 'success' | 'secondary' | 'warning'> 
 const changeTypeVariant: Record<ChangeType, 'default' | 'success' | 'warning' | 'destructive' | 'secondary'> = {
   新增: 'success', 修改: 'default', 删除: 'destructive', 修复: 'warning', 重构: 'secondary', 配置: 'secondary',
 };
+
+/**
+ * 清理字段说明里的冗余前缀：历史导入数据可能带有「请求体（@RequestBody） SwConProjectRecordQueryDTO.id：主键ID」
+ * 这种与字段列重复的前缀，展示时只保留字段自身含义。
+ */
+function cleanFieldDesc(desc: string | undefined): string {
+  const raw = (desc ?? '').trim();
+  if (!raw) return '—';
+  const stripped = raw
+    .replace(/^(?:请求体|查询参数|路径参数|请求头|上传分片|对象参数)（[^）]*）\s*/, '')
+    .replace(/^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)+\s*[：:]\s*/, '')
+    .trim();
+  return stripped || '—';
+}
 
 /** 关联关系展示：调用了谁 / 被谁调用，左侧源 -> 右侧目标 */
 function RelationPanel({ title, items, tone }: { title: string; items: string[]; tone: 'primary' | 'success' }) {
@@ -54,7 +68,10 @@ export function InterfaceDetail({
   projectCode?: string;
 }) {
   const navigate = useNavigate();
+  const location = useLocation();
   if (!record) return null;
+  /** 从变更记录等页面跳转过来时带上的返回标签（location.state.backLabel） */
+  const backLabel = (location.state as { backLabel?: string } | null)?.backLabel;
 
   const fields = fieldDict.length > 0 ? fieldDict : record.fields ?? [];
   const scope = projectCode ? getProjectScope(projectCode) : null;
@@ -69,6 +86,14 @@ export function InterfaceDetail({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="flex max-h-[88vh] w-[94vw] max-w-4xl flex-col gap-0 overflow-hidden rounded-2xl p-0">
         <DialogHeader className="shrink-0 border-b p-6 pb-4">
+          {backLabel && (
+            <button
+              onClick={() => navigate(-1)}
+              className="mb-3 inline-flex w-fit items-center gap-1.5 rounded-lg border bg-card px-2.5 py-1 text-xs font-medium text-primary transition-colors hover:border-primary/40 hover:bg-primary/5"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" /> {backLabel}
+            </button>
+          )}
           <div className="mb-2 flex flex-wrap items-center gap-2 pr-8">
             <span className="font-mono text-xs font-medium text-success">{record.interfaceId}</span>
             <Badge variant={statusVariant[record.status]}>{record.status}</Badge>
@@ -183,7 +208,7 @@ export function InterfaceDetail({
                           <td className="px-3 py-2">
                             <Badge variant={f.required ? 'destructive' : 'secondary'}>{f.required ? '必填' : '选填'}</Badge>
                           </td>
-                          <td className="px-3 py-2 text-xs">{f.description}</td>
+                          <td className="px-3 py-2 text-xs">{cleanFieldDesc(f.description)}</td>
                         </tr>
                       ))}
                     </tbody>
@@ -202,7 +227,7 @@ export function InterfaceDetail({
                   {linkedChanges.slice(0, 20).map((c) => (
                     <button
                       key={c.id}
-                      onClick={() => projectCode && navigate(`${base}/changes?open=${encodeURIComponent(c.changeNo)}`)}
+                      onClick={() => projectCode && navigate(`${base}/changes?open=${encodeURIComponent(c.changeNo)}`, { state: { backLabel: `返回接口 ${record.interfaceId}` } })}
                       className="group flex w-full items-start gap-2.5 rounded-lg border bg-card p-3 text-left transition-colors hover:border-primary/40 hover:bg-primary/[0.03]"
                     >
                       <GitCommitHorizontal className="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary" />

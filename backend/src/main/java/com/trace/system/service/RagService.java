@@ -12,6 +12,7 @@ import com.trace.system.exception.BusinessException;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowCallbackHandler;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
@@ -19,8 +20,11 @@ import org.springframework.util.StringUtils;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * 向量知识库（RAG）服务：项目档案分块写入 pgvector、余弦相似度语义检索、索引统计与删除。
@@ -51,7 +55,13 @@ public class RagService {
     private final EmbeddingService embeddingService;
 
     /**
-     * 重建某个项目的向量索引：先删除该项目旧分块，再批量写入新分块与向量。
+     * 写入某个项目的向量索引（增量）：
+     * <ul>
+     *   <li>按分块键（sourceType|sourceId|chunkIndex）对比已有内容哈希，未变化的分块直接复用已有向量，不调用 Embedding；</li>
+     *   <li>仅对新增/内容变化的分块调用 Embedding 并 upsert；</li>
+     *   <li>默认（append 不为 true）为整体替换语义：删除不在本次提交集合中的旧分块；</li>
+     *   <li>分批提交时后续批次传 append=true 不删除，最后一批传 prune=true + keepKeys 清理旧分块。</li>
+     * </ul>
      *
      * @param req 写入请求
      * @return 写入结果
@@ -80,39 +90,130 @@ public class RagService {
         }
 
         EmbeddingService.ResolvedConfig cfg = embeddingService.resolve(req.getEmbedding());
-        List<String> inputs = new ArrayList<>(chunks.size());
-        for (RagChunkReq c : chunks) {
-            String title = c.getTitle() == null ? "" : c.getTitle().trim();
-            inputs.add((title.isEmpty() ? "" : title + "\n") + c.getContent().trim());
-        }
-        long t0 = System.currentTimeMillis();
-        List<float[]> vectors = embeddingService.embed(inputs, req.getEmbedding());
-        log.info("向量化完成：project={}, chunks={}, model={}, cost={}ms",
-                projectCode, chunks.size(), cfg.model(), System.currentTimeMillis() - t0);
+        boolean append = Boolean.TRUE.equals(req.getAppend());
+        boolean prune = Boolean.TRUE.equals(req.getPrune());
 
-        jdbcTemplate.update("DELETE FROM knowledge_chunk WHERE project_code = ?", projectCode);
+        // 1. 读取已有分块（键 → 主键 + 内容哈希 + 向量文本），用于增量复用
+        Map<String, ExistingChunk> existing = new HashMap<>();
+        jdbcTemplate.query(
+                "SELECT id, source_type, source_id, chunk_index, content_hash, embedding::text AS embedding_text "
+                        + "FROM knowledge_chunk WHERE project_code = ?",
+                ps -> ps.setString(1, projectCode),
+                (RowCallbackHandler) rs -> existing.put(
+                        chunkKey(rs.getString("source_type"), rs.getString("source_id"), rs.getInt("chunk_index")),
+                        new ExistingChunk(rs.getLong("id"), rs.getString("content_hash"), rs.getString("embedding_text"))));
 
-        String sql = "INSERT INTO knowledge_chunk "
-                + "(project_code, source_type, source_id, title, content, route, chunk_index, embedding, content_hash) "
-                + "VALUES (?, ?, ?, ?, ?, ?, ?, CAST(? AS vector), ?)";
-        List<Object[]> args = new ArrayList<>(chunks.size());
+        // 2. 规整分块元数据，按哈希判断哪些分块需要重新向量化
+        List<PreparedChunk> prepared = new ArrayList<>(chunks.size());
+        List<Integer> needEmbedIdx = new ArrayList<>();
+        List<String> needEmbedInputs = new ArrayList<>();
+        int reused = 0;
         for (int i = 0; i < chunks.size(); i++) {
             RagChunkReq c = chunks.get(i);
             String content = truncate(c.getContent().trim(), MAX_CONTENT_CHARS);
-            args.add(new Object[]{
-                    projectCode,
-                    truncate(firstNonBlank(c.getSourceType(), "unknown"), 32),
-                    truncate(firstNonBlank(c.getSourceId(), "chunk-" + i), 255),
-                    truncate(firstNonBlank(c.getTitle(), "未命名"), 300),
-                    content,
-                    c.getRoute() == null ? null : truncate(c.getRoute(), 500),
-                    c.getChunkIndex() == null ? 0 : c.getChunkIndex(),
-                    toVectorLiteral(vectors.get(i)),
-                    sha256(content)
-            });
+            String title = truncate(firstNonBlank(c.getTitle(), "未命名"), 300);
+            String sourceType = truncate(firstNonBlank(c.getSourceType(), "unknown"), 32);
+            String sourceId = truncate(firstNonBlank(c.getSourceId(), "chunk-" + i), 255);
+            int chunkIndex = c.getChunkIndex() == null ? 0 : c.getChunkIndex();
+            String route = c.getRoute() == null ? null : truncate(c.getRoute(), 500);
+            String embedInput = (title.isEmpty() ? "" : title + "\n") + content;
+            String contentHash = sha256(content);
+            String inputHash = sha256(embedInput);
+            String key = chunkKey(sourceType, sourceId, chunkIndex);
+            ExistingChunk old = existing.get(key);
+            // 兼容历史数据：旧记录的 content_hash 是正文哈希（sha256(content)），内容未变时同样可以复用
+            boolean canReuse = old != null
+                    && old.embeddingText() != null && !old.embeddingText().isBlank()
+                    && (inputHash.equals(old.contentHash()) || contentHash.equals(old.contentHash()));
+            if (canReuse) {
+                reused++;
+            } else {
+                needEmbedIdx.add(prepared.size());
+                needEmbedInputs.add(embedInput);
+            }
+            prepared.add(new PreparedChunk(sourceType, sourceId, chunkIndex, title, content, route, inputHash, key));
         }
-        jdbcTemplate.batchUpdate(sql, args);
-        return new RagIngestResp(projectCode, chunks.size(), cfg.model(), cfg.dimensions());
+
+        // 3. 仅对新增/变化的分块调用 Embedding
+        Map<Integer, float[]> vectorByIndex = new HashMap<>();
+        if (!needEmbedInputs.isEmpty()) {
+            long t0 = System.currentTimeMillis();
+            List<float[]> vectors = embeddingService.embed(needEmbedInputs, req.getEmbedding());
+            for (int k = 0; k < needEmbedIdx.size(); k++) {
+                vectorByIndex.put(needEmbedIdx.get(k), vectors.get(k));
+            }
+            log.info("增量向量化完成：project={}, embedded={}, reused={}, model={}, cost={}ms",
+                    projectCode, needEmbedInputs.size(), reused, cfg.model(), System.currentTimeMillis() - t0);
+        } else {
+            log.info("向量索引无变化：project={}, chunks={}，全部复用已有向量", projectCode, prepared.size());
+        }
+
+        // 4. 写入：复用分块只更新元数据（不回写向量），新/变化分块 upsert 向量
+        String upsertSql = "INSERT INTO knowledge_chunk "
+                + "(project_code, source_type, source_id, title, content, route, chunk_index, embedding, content_hash) "
+                + "VALUES (?, ?, ?, ?, ?, ?, ?, CAST(? AS vector), ?) "
+                + "ON CONFLICT (project_code, source_type, source_id, chunk_index) DO UPDATE SET "
+                + "title = EXCLUDED.title, content = EXCLUDED.content, route = EXCLUDED.route, "
+                + "embedding = EXCLUDED.embedding, content_hash = EXCLUDED.content_hash, update_time = CURRENT_TIMESTAMP";
+        String updateSql = "UPDATE knowledge_chunk SET title = ?, content = ?, route = ?, content_hash = ?, "
+                + "update_time = CURRENT_TIMESTAMP "
+                + "WHERE project_code = ? AND source_type = ? AND source_id = ? AND chunk_index = ?";
+        List<Object[]> upserts = new ArrayList<>();
+        List<Object[]> updates = new ArrayList<>();
+        Set<String> submittedKeys = new HashSet<>();
+        for (int i = 0; i < prepared.size(); i++) {
+            PreparedChunk p = prepared.get(i);
+            submittedKeys.add(p.key());
+            float[] vec = vectorByIndex.get(i);
+            if (vec != null) {
+                upserts.add(new Object[]{
+                        projectCode, p.sourceType(), p.sourceId(), p.title(), p.content(),
+                        p.route(), p.chunkIndex(), toVectorLiteral(vec), p.contentHash()
+                });
+            } else {
+                updates.add(new Object[]{
+                        p.title(), p.content(), p.route(), p.contentHash(),
+                        projectCode, p.sourceType(), p.sourceId(), p.chunkIndex()
+                });
+            }
+        }
+        if (!updates.isEmpty()) {
+            jdbcTemplate.batchUpdate(updateSql, updates);
+        }
+        if (!upserts.isEmpty()) {
+            jdbcTemplate.batchUpdate(upsertSql, upserts);
+        }
+
+        // 5. 清理不再存在的旧分块（整体替换模式，或分批提交的最后一批 prune=true）
+        if (!append || prune) {
+            Set<String> keep = new HashSet<>(submittedKeys);
+            if (append && req.getKeepKeys() != null) {
+                keep.addAll(req.getKeepKeys());
+            }
+            List<Object[]> staleIds = new ArrayList<>();
+            for (Map.Entry<String, ExistingChunk> e : existing.entrySet()) {
+                if (!keep.contains(e.getKey())) {
+                    staleIds.add(new Object[]{e.getValue().id()});
+                }
+            }
+            if (!staleIds.isEmpty()) {
+                jdbcTemplate.batchUpdate("DELETE FROM knowledge_chunk WHERE id = ?", staleIds);
+            }
+        }
+
+        return new RagIngestResp(projectCode, prepared.size(), cfg.model(), cfg.dimensions(),
+                reused, prepared.size() - reused);
+    }
+
+    private static String chunkKey(String sourceType, String sourceId, int chunkIndex) {
+        return sourceType + "|" + sourceId + "|" + chunkIndex;
+    }
+
+    private record ExistingChunk(long id, String contentHash, String embeddingText) {
+    }
+
+    private record PreparedChunk(String sourceType, String sourceId, int chunkIndex, String title,
+                                 String content, String route, String contentHash, String key) {
     }
 
     /**

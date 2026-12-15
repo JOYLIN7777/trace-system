@@ -52,6 +52,19 @@ public class EmbeddingService {
      */
     private static final int MAX_INPUT_CHARS = 2000;
 
+    /**
+     * 复用的 HTTP 客户端（RestClient 线程安全）：避免每次批量调用都新建请求工厂与连接，
+     * 让底层 HttpURLConnection 的 keep-alive 连接池生效，显著降低批量向量化的耗时。
+     */
+    private static final RestClient EMBEDDING_CLIENT = buildEmbeddingClient();
+
+    private static RestClient buildEmbeddingClient() {
+        SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
+        factory.setConnectTimeout(15000);
+        factory.setReadTimeout(90000);
+        return RestClient.builder().requestFactory(factory).build();
+    }
+
     private final EmbeddingProperties properties;
     private final ObjectMapper objectMapper;
 
@@ -142,16 +155,9 @@ public class EmbeddingService {
         body.put("dimensions", cfg.dimensions());
         body.put("encoding_format", "float");
 
-        SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
-        factory.setConnectTimeout(15000);
-        factory.setReadTimeout(90000);
-
         String raw;
         try {
-            raw = RestClient.builder()
-                    .requestFactory(factory)
-                    .build()
-                    .post()
+            raw = EMBEDDING_CLIENT.post()
                     .uri(cfg.baseUrl() + "/embeddings")
                     .header("Authorization", "Bearer " + cfg.apiKey())
                     .contentType(MediaType.APPLICATION_JSON)

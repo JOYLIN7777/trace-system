@@ -19,7 +19,7 @@ import type {
   SelfCheckItem,
   DataTableArchive,
 } from '@/types';
-import { scannedInterfaces, scannedChanges } from '@/api/rag-archive.generated';
+import { scannedInterfaces, scannedChanges, curatedCommitDiffs } from '@/api/rag-archive.generated';
 
 export const projectArchives: ProjectArchive[] = [
   {
@@ -374,8 +374,11 @@ const curatedChanges: ChangeRecord[] = [
   },
 ];
 
-/** 变更记录 = 人工精选 5 条（含原因/注意事项/影响范围）+ git 历史自动采集的其余全部提交 */
-export const changeRecords: ChangeRecord[] = [...curatedChanges, ...scannedChanges];
+/** 变更记录 = 人工精选 5 条（含原因/注意事项/影响范围，合并真实 git diff）+ git 历史自动采集的其余全部提交 */
+export const changeRecords: ChangeRecord[] = [
+  ...curatedChanges.map((c) => ({ ...c, diff: c.diff ?? curatedCommitDiffs[c.commitHash] })),
+  ...scannedChanges,
+];
 
 /** 运维手册：取自README真实部署/监控/备份流程 */
 export const opsRunbooks: OpsRunbook[] = [

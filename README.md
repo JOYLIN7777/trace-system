@@ -208,6 +208,7 @@ cd backend && mvn -DskipTests compile   # 已通过
 - 本轮（Vue 路由/常量拼接 API 解析 + 向量 RAG 接入）：**35 项全部通过**（新增 5 项：Vue `route()` 辅助函数路由与组件映射、常量 `path: LOGIN_URL`、注释掉的 route() 不误判、`defaultPort + \`/auth/login\`` 等常量拼接模板 API 调用、注释里的 API 调用不误判）。
 - 真实项目 digitwater（`D:/Project/Project-SZ-ww`：Vue2 `shenzhen-h5` + Spring Boot `digitwater-msa-hlzhxp`）解析验证：后端 30 个 Controller → 134 个接口，前端 132 条路由 / 60 个页面档案（35 个带 API 调用）/ 211 处 API 调用，前后端关联命中 94 个接口，自动生成 11 条业务链路（原 8 条）/ 3 篇运维手册 / 3 条 ADR / 181 条源码线索（国密 37、加密与签名 40、鉴权与安全 40、外部集成 40、数据与中间件 24）/ 6 张数据表。
 - 本轮（第九轮：登录鉴权 + 固定助手 + 源码线索 + 架构图）：**14 项全部通过**（前端路由页面 60 / 接口 134 / 业务链路 ≥ 8 / 国密主题命中含 SM2·SM4·sm-crypto·bouncycastle / `search_code` 检索国密与 SM4 并返回 `/code?topic=` 跳转 / `get_project_overview` 带 `codeEvidenceSummary` / 知识索引生成 `code` 单元 5 个）；原工具层 23 项与 `runAgent` 15 项回归全部通过。
+- 本轮（第十轮：真实 diff + SVN/Git 本地历史 + 上下文摘要 + 向量增量分片）：**26 项全部通过**（真实 `.svn/wc.db` 解析出 100 条版本变更且带改动文件清单、git reflog 解析出提交/作者/分支、统一 diff 解析增删行数与文件名、字段说明无「请求体（@RequestBody） DTO.field：」冗余前缀、`runAgent` 带 `contextSummary` 时插入 system 摘要且保留最近一轮原文、`syncProjectRag` 550 个分块按 120/批分 5 批提交且仅最后一批 `prune=true` + `keepKeys`）；原工具层 23 项、`runAgent` 15 项、真实项目导入 14 项回归全部通过。
 
 ## 智能体使用说明
 
@@ -229,12 +230,12 @@ cd backend && mvn -DskipTests compile   # 已通过
 ### 向量 RAG（pgvector + 混合检索）
 - **数据库**：Flyway `V3__rag_knowledge_chunk.sql` 启用 `vector` 扩展并建 `knowledge_chunk` 表（`embedding vector(1024)` + HNSW 余弦索引 + 项目/类型索引），唯一键 `(project_code, source_type, source_id, chunk_index)`。
 - **后端**：`EmbeddingService`（OpenAI 兼容 `/embeddings`，默认 DashScope `text-embedding-v3`，请求级配置可覆盖服务端 env；批量 10 条/次，强制 1024 维并校验返回维度）、`RagService`（`JdbcTemplate` 读写 pgvector：先删后插按项目重建、`<=>` 余弦相似度 topK 检索、统计、删除）、`RagController`：
-  - `POST /api/v1/rag/ingest` 重建项目向量索引（body：`projectCode` + `chunks[]` + 可选 `embedding`）
+  - `POST /api/v1/rag/ingest` 写入/重建项目向量索引（body：`projectCode` + `chunks[]` + 可选 `embedding`；第十轮起为**增量写入**：按分块键对比内容哈希，未变化分块复用已有向量、只对新增/改动分块调用 Embedding；分批提交时后续批次传 `append=true`，最后一批传 `prune=true` + `keepKeys[]` 清理旧分块；不传 `append` 仍为整体替换语义）
   - `POST /api/v1/rag/search` 语义检索（`query` / `projectCode` / `sourceTypes` / `topK` / 可选 `embedding`）
   - `GET /api/v1/rag/stats?projectCode=` 索引统计；`DELETE /api/v1/rag/project/{code}` 删除项目索引；`POST /api/v1/rag/test` 测试向量模型连通性
 - **前端**：`src/lib/rag.ts`
   - 分块：把知识单元（项目/接口/变更/业务链路/术语/ADR/运维/前端页面/模块，字段已含在接口正文中不单独分块）转成 chunk（`sourceId = KnowledgeItem.key`，便于命中后回查本地档案）；内置样例 water-kb-rag 共 550 个分块。
-  - `syncProjectRag / syncAllRag`：调用 ingest 重建索引，状态记录在 `trace-rag-status`；项目导入成功后若已配置 Embedding 自动后台同步，删除项目时同步删除其向量。
+  - `syncProjectRag / syncAllRag`：调用 ingest 重建索引（第十轮起每 120 个分块一批提交、每批后让出主线程，进度回调显示“分块 x/y（复用 a，新向量化 b）”），状态记录在 `trace-rag-status`；项目导入成功后若已配置 Embedding 自动后台同步，删除项目时同步删除其向量。
   - `hybridSearch`：关键词检索 + 向量语义检索融合（关键词分数 + 语义相似度加分），供智能体 `search_knowledge` 工具使用。
   - `answerQuestionRag`：本地模式问答，关键词未命中时用语义 Top1 生成带出处回答；关键词命中时把语义相关条目补充为额外出处/要点；未配置或调用失败自动降级为纯关键词检索。
   - Embedding 配置：优先 `trace-rag-config` 独立配置；留空则复用智能体模型服务商（DashScope / OpenAI / 混元支持 `/embeddings`，DeepSeek 不支持需单独配置）。
@@ -254,7 +255,7 @@ cd backend && mvn -DskipTests compile   # 已通过
 - **数据库**：Flyway `V4__sys_user.sql` 建 `sys_user` 表（用户名唯一、`role` 为 `admin`/`user`、`status` 为启用/停用）。
 - **密码与令牌**：密码用 PBKDF2-HMAC-SHA256 加盐哈希（12 万次迭代、16 字节盐，格式 `pbkdf2$迭代次数$盐$哈希`）；登录后签发无状态 HMAC-SHA256 令牌（`base64url(payload).base64url(sig)`，payload 含 `uid/username/role/exp`，默认 72 小时）。
 - **后端**：`AuthInterceptor` 拦截 `/api/**`（仅放行 `/api/v1/auth/login`、`/api/v1/auth/status`），未登录返回 HTTP 401 + `Result(code=401)`；令牌校验时回查数据库，停用/删除用户立即失效；`AuthInitializer` 在用户表为空时自动创建 `admin / admin123`（可用 `AUTH_DEFAULT_ADMIN_PASSWORD` 覆盖）；`AuthController`（`/api/v1/auth`：`status/login/me/password/logout`）与 `UserAdminController`（`/api/v1/users`：列表/新增/修改/删除，仅 admin，至少保留一个启用管理员、不能删除自己）。
-- **前端**：`src/lib/auth.ts`（令牌存 `trace-auth-token`，`apiRequest` 自动带 `Authorization: Bearer`，401 自动清登录态并广播 `trace-auth-expired`）；`pages/Login.tsx` 登录页；`App.tsx` 的 `RequireAuth` 路由守卫；顶栏 `UserMenu`（修改密码、用户管理、系统维护、退出登录）；`MaintenanceDialog` 三个页签：账号安全（修改密码）、用户管理（admin 可新增/改角色/停用启用/重置密码/删除）、系统状态（数据同步、RAG 统计、同步全部项目向量）。
+- **前端**：`src/lib/auth.ts`（令牌存 `trace-auth-token`，`apiRequest` 自动带 `Authorization: Bearer`，401 自动清登录态并广播 `trace-auth-expired`）；`pages/Login.tsx` 登录页；`App.tsx` 的 `RequireAuth` 路由守卫；顶栏 `UserMenu`（修改密码、用户管理、智能体设置、系统维护、退出登录）；`MaintenanceDialog` 页签：账号安全（修改密码，所有人可见）、用户管理 / 智能体设置 / 系统状态（仅管理员可见；系统状态含数据同步、RAG 统计、同步全部项目向量）。
 - **配置**：`.env` 可设 `AUTH_SECRET`（生产务必替换）、`AUTH_TOKEN_TTL_HOURS`、`AUTH_DEFAULT_ADMIN_PASSWORD`；`docker-compose.yml` 已透传。
 
 ### 源码线索（解决“项目有国密却检索不到”）
@@ -270,6 +271,41 @@ cd backend && mvn -DskipTests compile   # 已通过
 - **Markdown 渲染重写**（`MarkdownLite.tsx`）：标题、段落保留换行与 `<br>`、粗体/斜体/删除线/行内代码/链接、代码块、可嵌套引用、按缩进嵌套的有序/无序列表（修复“1. 2. 3. 挤在一起”）、GFM 表格（支持转义与代码内 `|`）、分割线；`RunbookContent` 含 Markdown 语法时直接走通用渲染。
 - **项目列表统一**：项目列表页改用 `WikiPage` 版式（eyebrow/标题/lead/meta + 右侧目录），搜索筛选行末尾放“本地文件夹导入 / 新增项目”按钮；项目列表页左侧栏列出全部项目。
 - **AI 补全合并**：导入预览“AI 分析补全档案”改为合并（保留自动生成的术语与链路再追加 AI 的、按名称去重），不再整体覆盖导致链路变少。
+
+## 第十轮新增：真实代码对比、本地 VCS 历史、上下文记忆与向量增量同步
+
+### 真实代码对比（变更详情「代码对比」不再是空文件清单）
+- **数据**：`ChangeRecord.diff` 新增统一 diff 文本字段（`types/index.ts`）。
+- **来源**：
+  - 内置样例 water-kb-rag：`scripts/generate_rag_archive.py` 新增 `commit_diff()`，用 `git show --format= --no-color --unified=2` 生成最近 25 条提交的 diff（过滤 lock 文件 / `.min.js` / `dist/` / `target/`，单条截断 8000 字），输出 `curatedCommitDiffs`；`mock.ts` 合并到变更记录。
+  - GitHub 导入：`importFromGitHub` 对最近 10 条提交拉取 `/commits/{sha}`，把 `files[].patch` 拼成 `diff --git a/x b/y` 格式写入 `diff`（>24000 字截断），同时写入 `changedFiles`。
+  - 本地导入：见下方“本地 Git / SVN 历史同步”。
+- **展示**：新增 `UnifiedDiffView.tsx`（`parseUnifiedDiff` 按文件拆分，逐行红绿高亮 `+/-/@@`，文件头显示增删行数、可折叠，单文件最多 500 行并提示截断）。`ChangeDetail` 代码对比页签优先级：人工精选 diff（CodeMirror 并排）→ `record.diff`（UnifiedDiffView）→ 文件清单兜底。
+
+### 本地 Git / SVN 历史同步（本地文件夹导入自动带出变更记录）
+- **SVN**：新增 `lib/sqliteLite.ts`（纯前端只读 SQLite 解析器：B-tree 遍历、溢出页、varint、记录解码、UTF-8/16 文本；3MB `wc.db` 约 40ms / 2498 行）；`projectImport.ts` 读取 `.svn/wc.db` 的 `NODES` 表，按 `changed_revision` 聚合（`op_depth=0, kind='file'`），生成 `CHG-r<rev>`、`commitHash=r<rev>`、作者、时间（`changed_date` 微秒换算）、改动文件清单（≤40），最多 100 条。
+- **Git**：读取 `.git/logs/HEAD`（reflog）+ `.git/HEAD`，提取 `commit:` 记录生成 `CHG-<sha7>`、作者、时间、提交说明、分支，最多 100 条。
+- 导入预览通过 `preview.vcsType / vcsNote` 明确提示“检测到 SVN 工作副本，已同步 N 个版本变更记录”。SVN 工作副本不保存提交说明与逐行 diff，变更原因里已注明可在服务器/TortoiseSVN 查看。
+
+### 助手不中断 + 上下文提示词（参考 water-kb-rag）
+- **不中断**：`AiAssistant` 收起时由“卸载”改为 `hidden` 隐藏（`AppShell` 始终渲染），最小化再打开仍在继续回答、历史不丢。
+- **上下文压缩**：`AiAssistant.buildAgentContext` 把最近 4 轮对话原文作为 `history`（单条截 1200 字），更早轮次压缩成 `summary`（最近 12 条各截 120 字），作为第二条 `system` 消息传给 `runAgent`；系统提示词新增“多轮指代/追问沿用上文，摘要仅作辅助，以工具结果为准”。
+- 本地检索模式：追问（`isFollowUpQuestion`）时把上一轮用户问题并入检索词，提升“那它呢？”这类追问的命中率。
+
+### 智能体设置归管理员
+- `AgentSettingsDialog.tsx` 拆出可复用 `AgentSettingsForm`；`MaintenanceDialog` 新增「智能体设置」页签（仅管理员可见，与用户管理、系统状态一起仅 admin 可访问），`UserMenu` 管理员菜单直达；助手内齿轮设置按钮与“检查智能体设置”提示仅管理员可见，普通用户看到“模型配置由管理员统一维护”。
+
+### 向量同步卡顿优化（增量 + 连接复用 + 分片）
+- **根因**：每次同步都对项目全量分块调用 Embedding（550 分块 = 55 次串行 HTTP），且 `EmbeddingService` 每次调用都新建 `RestClient` + 请求工厂；前端一次 POST 全部 chunks 并逐项目全量重建，长时间占用主线程。
+- **后端**：`RagService.ingest` 改为增量——查询已有 `(source_type, source_id, chunk_index)` 的 `content_hash` 与 `embedding::text`，哈希一致（兼容旧版正文哈希）直接复用已有向量、只更新元数据不重写向量；仅新增/变化分块调用 Embedding 并 `ON CONFLICT ... DO UPDATE` upsert；支持 `append / prune / keepKeys` 分批协议；`EmbeddingService` 复用静态 `RestClient` 让 keep-alive 连接池生效；`RagIngestResp` 新增 `reused / embedded` 统计。
+- **前端**：`syncProjectRag` 每批 120 个分块提交（首批到末批均 `append=true`，末批 `prune=true` + `keepKeys`），每批后 `setTimeout(0)` 让出主线程并回报进度“分块 x/y（复用 a，新向量化 b）”；`syncAllRag` 项目之间也让出主线程。
+
+### 交互细节修复
+- **用户菜单被遮挡**：`UserMenu` 下拉改用 `createPortal(..., document.body)` + `fixed` 定位（按按钮 `getBoundingClientRect` 计算，`z-index: 200`，监听 resize 与捕获阶段滚动跟随，点外部/Esc 关闭），不再被顶栏层叠上下文或主内容面板裁切。
+- **返回上一层按钮**：`InterfaceDetail` 关联变更 → `ChangeDetail` 带 `state.backLabel`（“返回接口 API-xxx”）；`ChangeDetail` 受影响接口 → `InterfaceDetail` 带 `state.backLabel`（“返回变更 CHG-xxx”）；详情弹框头部显示带箭头的返回按钮，点击 `navigate(-1)` 回到上一层并保持原详情打开。
+- **业务链路右侧快速跳转**：`ProjectFlows` 把每条链路作为 `WikiPage` 的 `toc`（`flow-<id>` 锚点 + `scroll-mt-24`），右侧 sticky 目录列出“序号 + 链路名”，滚动高亮、点击平滑定位。
+- **字段说明去冗余**：`parseParams` 展开 DTO 字段时说明只保留字段自身含义（去掉「请求体（@RequestBody） DTO.field：」前缀，非 DTO 参数去掉注解名）；`InterfaceDetail.cleanFieldDesc()` 兼容清理历史数据。
+- **助手打开时布局收紧**：`AppShell` 主内容容器在 `aiOpen` 时改为 `max-w-none px-4 py-5 sm:px-5`；`WikiPage` 在 `aiOpen` 时 `gap-4`、右侧目录 `w-32`、字号 `12px`、小节间距收紧，避免右侧大片空白同时保证内容显示完整。
 
 ## 已清理的旧文件
 

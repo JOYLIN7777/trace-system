@@ -43,6 +43,9 @@ export interface ImportPreview {
   repoInfo?: { fullName: string; language: string; stars: number; defaultBranch: string; htmlUrl: string };
   /** 解析摘要 */
   stats?: { backendFiles: number; frontendFiles: number; routes: number; apiCalls: number; codeEvidence?: number };
+  /** 本地导入时检测到的版本库类型与同步说明（git / svn） */
+  vcsType?: 'git' | 'svn' | 'none';
+  vcsNote?: string;
 }
 
 /** 把项目名转成合法且不重复的项目编码 */
@@ -62,6 +65,8 @@ export function slugifyProjectCode(name: string): string {
 }
 
 // ---------- 通用工具 ----------
+
+import { readSqliteTable, type SqliteValue } from '@/lib/sqliteLite';
 
 const IGNORED_DIRS = new Set([
   'node_modules', '.git', '.svn', '.hg', 'target', 'dist', 'build', 'out', '.idea', '.vscode',
@@ -391,11 +396,13 @@ function parseParams(paramText: string, dtoFields: Map<string, FieldDictItem[]>)
       const expanded = dtoFields.get(simpleType)!;
       const isBody = kind.startsWith('请求体');
       expanded.forEach((f) => {
+        // 说明只保留字段自身含义（去掉「请求体（@RequestBody） DTO.field:」这类与字段列重复的前缀）
+        const own = f.description && f.description !== '字段' ? f.description.trim() : '';
         fields.push({
           name: f.name,
           type: f.type,
           required: isBody ? f.required : false,
-          description: `${kind || '对象参数'} ${simpleType}.${f.name}${f.description && f.description !== '字段' ? `：${f.description}` : ''}`,
+          description: own || (isBody ? '' : kind ? kind.replace(/（.*?）/g, '') : ''),
         });
       });
       continue;
@@ -404,7 +411,7 @@ function parseParams(paramText: string, dtoFields: Map<string, FieldDictItem[]>)
     let required = !!kind && !kind.startsWith('请求头');
     if (/required\s*=\s*false|defaultValue/.test(p)) required = false;
     if (kind.startsWith('请求体')) required = true;
-    fields.push({ name: pname, type: ptype, required, description: kind || '方法参数' });
+    fields.push({ name: pname, type: ptype, required, description: kind ? kind.replace(/（.*?）/g, '') : '方法参数' });
   }
   return fields;
 }
@@ -1926,7 +1933,7 @@ async function analyzeSource(paths: string[], rawReadFile: (rel: string) => Prom
     architecture,
     chains,
     interfaces: allInterfaces,
-    changes: meta.changes ?? [],
+    changes: (meta.changes ?? []).map((c) => ({ ...c, projectCode })),
     flows,
     runbooks,
     frontendPages,
@@ -2033,6 +2040,43 @@ interface GhContent {
   encoding?: string;
 }
 
+interface GhCommitDetail {
+  sha: string;
+  files?: Array<{
+    filename: string;
+    previous_filename?: string;
+    status?: string;
+    patch?: string;
+  }>;
+}
+
+/** 并发受限的 map（用于拉取提交 diff，避免触发 GitHub 限流） */
+async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T, index: number) => Promise<R>): Promise<R[]> {
+  const out = new Array<R>(items.length);
+  let next = 0;
+  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (next < items.length) {
+      const i = next++;
+      out[i] = await fn(items[i], i);
+    }
+  });
+  await Promise.all(workers);
+  return out;
+}
+
+/** 把 GitHub 提交详情里的 files[].patch 拼成统一 diff 文本 */
+function buildGithubDiff(files: NonNullable<GhCommitDetail['files']>): string {
+  const parts: string[] = [];
+  for (const f of files) {
+    if (!f.filename || !f.patch) continue;
+    const prev = f.previous_filename || f.filename;
+    const a = f.status === 'added' ? '/dev/null' : `a/${prev}`;
+    const b = f.status === 'removed' ? '/dev/null' : `b/${f.filename}`;
+    parts.push(`diff --git a/${prev} b/${f.filename}\n--- ${a}\n+++ ${b}\n${f.patch}`);
+  }
+  return parts.join('\n');
+}
+
 /** 从 GitHub 仓库导入（公开仓库匿名即可，私有仓库需 Token；Token 只用于本次请求不保存） */
 export async function importFromGitHub(input: string, token?: string): Promise<ImportPreview> {
   const parsed = parseGithubInput(input);
@@ -2056,9 +2100,10 @@ export async function importFromGitHub(input: string, token?: string): Promise<I
 
   // 最近提交 → 变更记录（最多 100 条）
   let changes: ChangeRecord[] = [];
+  let commits: GhCommit[] = [];
   const projectCode = slugifyProjectCode(meta.name || repo);
   try {
-    const commits = await ghFetch<GhCommit[]>(`/repos/${owner}/${repo}/commits?per_page=100`, token);
+    commits = await ghFetch<GhCommit[]>(`/repos/${owner}/${repo}/commits?per_page=100`, token);
     changes = commits.map((c, i) => {
       const msg = (c.commit?.message ?? '').trim();
       const [title, ...rest] = msg.split(/\r?\n/);
@@ -2090,6 +2135,31 @@ export async function importFromGitHub(input: string, token?: string): Promise<I
     });
   } catch {
     changes = [];
+  }
+
+  // 拉取最近若干提交的逐行 diff（files[].patch），写入变更记录的 diff 字段供「代码对比」展示
+  if (changes.length > 0) {
+    const shaByHash = new Map(commits.map((c) => [c.sha.slice(0, 7), c.sha]));
+    const targets = changes.slice(0, 10);
+    try {
+      await mapLimit(targets, 3, async (chg) => {
+        const fullSha = shaByHash.get(chg.commitHash);
+        if (!fullSha) return;
+        try {
+          const detail = await ghFetch<GhCommitDetail>(`/repos/${owner}/${repo}/commits/${fullSha}`, token);
+          const files = detail.files ?? [];
+          if (files.length > 0) {
+            chg.changedFiles = files.slice(0, 40).map((f) => f.filename);
+          }
+          const diff = buildGithubDiff(files);
+          if (diff) chg.diff = diff.length > 24000 ? diff.slice(0, 24000) + '\n...（diff 过长已截断）' : diff;
+        } catch {
+          // 单个提交详情拉取失败（限流/网络）忽略，保留提交记录
+        }
+      });
+    } catch {
+      // 忽略 diff 拉取失败
+    }
   }
 
   // 文件读取：公开仓库优先走 raw.githubusercontent（不占 API 限流），私有仓库带 Token 走 contents API
@@ -2136,6 +2206,172 @@ export async function importFromGitHub(input: string, token?: string): Promise<I
   return preview;
 }
 
+// ---------- 本地 VCS 历史（git reflog / svn wc.db） ----------
+
+/** 解析 .git/logs/HEAD（reflog）：提取本地提交记录（作者、时间、说明、commit hash） */
+function parseGitReflog(text: string, headRef: string): ChangeRecord[] {
+  const branch = headRef.startsWith('ref:')
+    ? headRef.replace(/^ref:\s*refs\/heads\//, '').trim()
+    : 'HEAD';
+  const out: ChangeRecord[] = [];
+  const seen = new Set<string>();
+  const lines = text.split(/\r?\n/).filter(Boolean);
+  // reflog 按时间正序写入，从后往前取最新提交
+  for (let i = lines.length - 1; i >= 0 && out.length < 100; i--) {
+    const m = /^([0-9a-f]{40}) ([0-9a-f]{40}) (.+?) <([^>]*)> (\d+) ([+-]\d{4})\t(.*)$/.exec(lines[i]);
+    if (!m) continue;
+    const newSha = m[2];
+    const name = m[3].trim() || 'unknown';
+    const ts = Number(m[5]);
+    const msg = m[7].trim();
+    if (/^0+$/.test(newSha) || seen.has(newSha)) continue;
+    if (!/^commit(\s|:)/.test(msg)) continue;
+    const subject = msg.replace(/^commit(?:\s*\([^)]*\))?:\s*/, '').trim() || '(无提交说明)';
+    seen.add(newSha);
+    const date = new Date(ts * 1000).toISOString();
+    out.push({
+      id: out.length + 1,
+      changeNo: `CHG-${newSha.slice(0, 7)}`,
+      summary: subject.slice(0, 200),
+      changeType: classifyChangeType(subject),
+      reason: subject,
+      source: 'git 本地历史自动采集',
+      requester: name,
+      author: name,
+      reviewer: '',
+      commitHash: newSha.slice(0, 7),
+      branch,
+      affectedApis: [],
+      affectedPages: [],
+      breaking: /BREAKING|不兼容|破坏性/.test(msg),
+      notes: '来自本地 .git/logs/HEAD（reflog）；逐行代码对比可在源码仓库执行 git show 查看',
+      status: '已发布',
+      version: branch,
+      createdAt: date,
+      publishedAt: date,
+    });
+  }
+  return out;
+}
+
+/** 解析 SVN 工作副本 NODES 表：按最后变更版本聚合为变更记录（含改动文件清单） */
+function parseSvnNodes(rows: Array<Record<string, SqliteValue>>): ChangeRecord[] {
+  const byRev = new Map<number, { author: string; date: number; files: string[] }>();
+  for (const r of rows) {
+    if (String(r.kind ?? '') !== 'file') continue;
+    if (Number(r.op_depth ?? 0) !== 0) continue;
+    const rev = Number(r.changed_revision ?? 0);
+    if (!rev) continue;
+    const rel = normalizeSlashes(String(r.local_relpath ?? ''));
+    if (!rel) continue;
+    const g = byRev.get(rev) ?? {
+      author: String(r.changed_author ?? '').trim() || 'unknown',
+      date: Number(r.changed_date ?? 0),
+      files: [],
+    };
+    g.files.push(rel);
+    const d = Number(r.changed_date ?? 0);
+    if (d > g.date) g.date = d;
+    byRev.set(rev, g);
+  }
+  const revs = [...byRev.entries()].sort((a, b) => b[0] - a[0]).slice(0, 100);
+  return revs.map(([rev, g], i) => {
+    const files = [...g.files].sort();
+    const first = files[0] ? baseName(files[0]) : '';
+    const summary = files.length <= 1
+      ? `SVN r${rev}：修改 ${first}`
+      : `SVN r${rev}：${first} 等 ${files.length} 个文件变更`;
+    const date = g.date ? new Date(Math.floor(g.date / 1000)).toISOString() : new Date().toISOString();
+    const preview = files.slice(0, 8).join('、');
+    return {
+      id: i + 1,
+      changeNo: `CHG-r${rev}`,
+      summary: summary.slice(0, 200),
+      changeType: '修改',
+      reason: `由本地 SVN 工作副本（.svn/wc.db）自动采集：该版本共 ${files.length} 个文件变更（${preview}${files.length > 8 ? ' 等' : ''}）。SVN 工作副本不保存提交说明与逐行 diff，可在 SVN 服务器或 TortoiseSVN 查看 r${rev} 日志。`,
+      source: 'SVN 工作副本自动采集',
+      requester: g.author,
+      author: g.author,
+      reviewer: '',
+      commitHash: `r${rev}`,
+      branch: 'svn',
+      affectedApis: [],
+      affectedPages: [],
+      breaking: false,
+      notes: `涉及 ${files.length} 个文件`,
+      status: '已发布',
+      version: `r${rev}`,
+      createdAt: date,
+      publishedAt: date,
+      changedFiles: files.slice(0, 40),
+    } as ChangeRecord;
+  });
+}
+
+/** 从本地文件夹里的 .git / .svn 元数据提取历史记录（找不到时返回空数组） */
+async function collectLocalVcsChanges(
+  vcsFiles: Map<string, File>,
+): Promise<{ changes: ChangeRecord[]; vcs: 'git' | 'svn' | 'none'; note: string }> {
+  const readText = async (key: string): Promise<string> => {
+    const f = vcsFiles.get(key);
+    if (!f) return '';
+    return readTextFile(f, 2_000_000);
+  };
+
+  // 1) SVN：.svn/wc.db（SQLite）
+  const svnDbs = [...vcsFiles.keys()].filter((k) => /(^|\/)\.svn\/wc\.db$/.test(k));
+  if (svnDbs.length > 0) {
+    const all: ChangeRecord[] = [];
+    for (const dbKey of svnDbs.slice(0, 3)) {
+      try {
+        const f = vcsFiles.get(dbKey)!;
+        const buf = new Uint8Array(await f.arrayBuffer());
+        const rows = readSqliteTable(buf, 'NODES');
+        all.push(...parseSvnNodes(rows));
+      } catch {
+        // 单个 wc.db 解析失败不影响导入
+      }
+    }
+    all.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    const uniq: ChangeRecord[] = [];
+    const seen = new Set<string>();
+    for (const c of all) {
+      const key = `${c.commitHash}:${c.changedFiles?.length ?? 0}:${c.createdAt}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      uniq.push(c);
+    }
+    const sliced = uniq.slice(0, 100).map((c, i) => ({ ...c, id: i + 1 }));
+    return {
+      changes: sliced,
+      vcs: 'svn',
+      note: sliced.length > 0 ? `检测到 SVN 工作副本（.svn/wc.db），已同步 ${sliced.length} 个版本变更记录` : '检测到 SVN 工作副本，但未解析到版本记录',
+    };
+  }
+
+  // 2) Git：.git/logs/HEAD（reflog）
+  const reflogs = [...vcsFiles.keys()].filter((k) => /(^|\/)\.git\/logs\/HEAD$/.test(k));
+  if (reflogs.length > 0) {
+    const all: ChangeRecord[] = [];
+    for (const key of reflogs.slice(0, 3)) {
+      const root = key.replace(/logs\/HEAD$/, '');
+      const [reflog, headRef] = await Promise.all([readText(key), readText(`${root}HEAD`)]);
+      all.push(...parseGitReflog(reflog, headRef.trim()));
+    }
+    all.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    const sliced = all.slice(0, 100).map((c, i) => ({ ...c, id: i + 1 }));
+    return {
+      changes: sliced,
+      vcs: 'git',
+      note: sliced.length > 0
+        ? `检测到 Git 仓库（.git），已从 reflog 同步 ${sliced.length} 条本地提交记录`
+        : '检测到 Git 仓库，但 reflog 中没有本地提交记录（新 clone 的仓库历史在 pack 中，建议用 GitHub 地址导入获取完整提交与 diff）',
+    };
+  }
+
+  return { changes: [], vcs: 'none', note: '' };
+}
+
 // ---------- 本地文件夹导入（浏览器本地扫描，不上传代码） ----------
 
 function readTextFile(file: File, maxBytes = 400_000): Promise<string> {
@@ -2160,15 +2396,24 @@ export async function scanLocalFolder(fileList: FileList | File[]): Promise<Impo
   if (all.length === 0) throw new Error('没有读到文件，请重新选择项目文件夹');
 
   // 统一成「相对项目根目录」的路径
-  const entries = all
-    .map((f) => {
-      const rel = normalizeSlashes((f as File & { webkitRelativePath?: string }).webkitRelativePath || f.name);
-      return { file: f, rel };
-    })
-    .filter((e) => {
-      const segs = e.rel.split('/');
-      return !segs.some((s) => IGNORED_DIRS.has(s));
-    });
+  const raw = all.map((f) => {
+    const rel = normalizeSlashes((f as File & { webkitRelativePath?: string }).webkitRelativePath || f.name);
+    return { file: f, rel };
+  });
+
+  // 先收集 VCS 元数据（.git / .svn），它们不参与源码扫描，但用于同步本地提交历史
+  const vcsFiles = new Map<string, File>();
+  raw.forEach((e) => {
+    const segs = e.rel.split('/');
+    const rel = segs.length > 1 ? segs.slice(1).join('/') : segs[0];
+    if (!rel) return;
+    if (rel.split('/').some((seg) => seg === '.git' || seg === '.svn')) vcsFiles.set(rel, e.file);
+  });
+
+  const entries = raw.filter((e) => {
+    const segs = e.rel.split('/');
+    return !segs.some((s) => IGNORED_DIRS.has(s));
+  });
 
   if (entries.length === 0) throw new Error('所选文件夹里没有可识别的源码文件（已忽略 node_modules/.git/target 等目录）');
 
@@ -2189,12 +2434,19 @@ export async function scanLocalFolder(fileList: FileList | File[]): Promise<Impo
     return readTextFile(f);
   };
 
+  // 同步本地 git / svn 历史（变更记录）
+  const vcsResult = await collectLocalVcsChanges(vcsFiles).catch(() => ({ changes: [] as ChangeRecord[], vcs: 'none' as const, note: '' }));
+
   const preview = await analyzeSource(paths, readFile, {
     rootName,
     sourceType: 'local',
     sourceUrl: `本地文件夹：${rootName}`,
     owner: '本地导入',
+    changes: vcsResult.changes,
   });
 
+  // 把 VCS 同步结果挂到预览上，导入预览面板展示
+  preview.vcsNote = vcsResult.note;
+  preview.vcsType = vcsResult.vcs;
   return preview;
 }

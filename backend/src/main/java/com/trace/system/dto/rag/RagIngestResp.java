@@ -34,4 +34,14 @@ public class RagIngestResp {
      * 向量维度。
      */
     private Integer dimensions;
+
+    /**
+     * 复用已有向量的分块数（内容未变化，跳过 Embedding 调用）。
+     */
+    private Integer reused;
+
+    /**
+     * 本次新调用 Embedding 向量化的分块数。
+     */
+    private Integer embedded;
 }

@@ -171,6 +171,24 @@ export interface RagIngestResp {
   chunks: number;
   model: string;
   dimensions: number;
+  /** 复用已有向量的分块数（内容未变化，后端跳过 Embedding） */
+  reused?: number;
+  /** 本次新调用 Embedding 向量化的分块数 */
+  embedded?: number;
+}
+
+/** 单批提交的分块数：分批写入避免超大请求体长时间阻塞页面，同时让每批都能复用前一批落库的向量 */
+const INGEST_BATCH_SIZE = 120;
+
+function ragChunkKey(c: RagChunk): string {
+  return `${c.sourceType}|${c.sourceId}|${c.chunkIndex}`;
+}
+
+export interface RagSyncProgress {
+  done: number;
+  total: number;
+  reused: number;
+  embedded: number;
 }
 
 export interface RagStats {
@@ -264,26 +282,61 @@ function saveRagStatus(map: Record<string, RagProjectStatus>) {
   }
 }
 
-/** 同步单个项目的向量索引（先删除旧分块再写入） */
-export async function syncProjectRag(projectCode: string): Promise<RagIngestResp> {
+/**
+ * 同步单个项目的向量索引（增量 + 分批）：
+ *  - 按每批 INGEST_BATCH_SIZE 个分块提交，后端按内容哈希复用未变化分块的已有向量，只对新增/变化分块调用 Embedding；
+ *  - 每批写入后让出主线程，页面保持可响应；
+ *  - 最后一批携带全量分块键，由后端清理已不存在的旧分块。
+ */
+export async function syncProjectRag(
+  projectCode: string,
+  onProgress?: (p: RagSyncProgress) => void,
+): Promise<RagIngestResp> {
   const embedding = requireEmbedding();
   const chunks = buildRagChunks(projectCode);
   if (chunks.length === 0) {
     throw new Error('该项目暂无可向量化的知识档案');
   }
-  const resp = await ragFetch<RagIngestResp>('/ingest', {
-    method: 'POST',
-    body: JSON.stringify({ projectCode, chunks, embedding }),
-  });
+  const keepKeys = chunks.map(ragChunkKey);
+  const totalBatches = Math.ceil(chunks.length / INGEST_BATCH_SIZE);
+  let reused = 0;
+  let embedded = 0;
+  let done = 0;
+  let model = '';
+  let dimensions = 0;
+  for (let b = 0; b < totalBatches; b++) {
+    const batch = chunks.slice(b * INGEST_BATCH_SIZE, (b + 1) * INGEST_BATCH_SIZE);
+    const isLast = b === totalBatches - 1;
+    const resp = await ragFetch<RagIngestResp>('/ingest', {
+      method: 'POST',
+      body: JSON.stringify({
+        projectCode,
+        chunks: batch,
+        embedding,
+        append: true,
+        prune: isLast,
+        keepKeys: isLast ? keepKeys : undefined,
+      }),
+    });
+    reused += resp.reused ?? 0;
+    embedded += resp.embedded ?? 0;
+    model = resp.model;
+    dimensions = resp.dimensions;
+    done += batch.length;
+    onProgress?.({ done, total: chunks.length, reused: resp.reused ?? 0, embedded: resp.embedded ?? 0 });
+    // 让出主线程，避免连续同步阻塞页面交互
+    await new Promise((r) => setTimeout(r, 0));
+  }
+  const result: RagIngestResp = { projectCode, chunks: chunks.length, model, dimensions, reused, embedded };
   const status = loadRagStatus();
-  status[projectCode] = { chunks: resp.chunks, updatedAt: Date.now(), model: resp.model };
+  status[projectCode] = { chunks: result.chunks, updatedAt: Date.now(), model: result.model };
   saveRagStatus(status);
-  return resp;
+  return result;
 }
 
-/** 同步全部项目的向量索引 */
+/** 同步全部项目的向量索引（逐项目增量同步，项目之间让出主线程） */
 export async function syncAllRag(
-  onProgress?: (done: number, total: number, projectCode: string) => void,
+  onProgress?: (done: number, total: number, projectCode: string, detail?: string) => void,
 ): Promise<{ projects: number; chunks: number; failed: Array<{ projectCode: string; error: string }> }> {
   requireEmbedding();
   const projects = getAllProjects();
@@ -293,11 +346,15 @@ export async function syncAllRag(
     const code = projects[i].projectCode;
     onProgress?.(i, projects.length, code);
     try {
-      const r = await syncProjectRag(code);
+      const r = await syncProjectRag(code, (p) => {
+        onProgress?.(i, projects.length, code, `分块 ${p.done}/${p.total}（复用 ${p.reused}，新向量化 ${p.embedded}）`);
+      });
       chunks += r.chunks;
     } catch (e) {
       failed.push({ projectCode: code, error: (e as Error).message });
     }
+    // 项目之间让出主线程，保持界面可响应
+    await new Promise((r) => setTimeout(r, 0));
   }
   onProgress?.(projects.length, projects.length, '');
   return { projects: projects.length - failed.length, chunks, failed };
