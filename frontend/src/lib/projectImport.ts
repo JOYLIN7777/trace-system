@@ -6,10 +6,14 @@
  * 4) 前后端关联：把前端 API 调用匹配到后端接口（填充「被谁调用」），未匹配的单独登记为前端调用。
  */
 import { getAllProjects } from '@/lib/projectStore';
+import {
+  buildDbConfig, dataTablesFromInspect, inspectDatabase, isDatasourceConfigPath,
+  maskDbUrl, parseDatasourceConfig,
+} from '@/lib/dbInspect';
 import type {
   AdrItem, ArchitectureChain, BusinessFlow, BusinessFlowStep, ChangeRecord, ChangeType, CodeEvidence,
   DataTableArchive, FieldDictItem,
-  FrontendApiCall, FrontendPageArchive, HttpMethod, InterfaceArchive, ModuleItem, OpsRunbook,
+  FrontendApiCall, FrontendPageArchive, HttpMethod, InterfaceArchive, ModuleItem, OpsRunbook, ProjectDbConfig,
 } from '@/types';
 
 export type ImportSourceType = 'github' | 'local';
@@ -37,8 +41,12 @@ export interface ImportPreview {
   frontendPages: FrontendPageArchive[];
   /** 源码线索：导入时扫描源码得到的关键词命中证据（国密/加密/鉴权/数据源等） */
   codeEvidence: CodeEvidence[];
-  /** 数据表：从 Entity / SQL 识别的数据表 */
+  /** 数据表：优先连接代码数据库读取，失败回退 Entity / SQL 识别 */
   dataTables: DataTableArchive[];
+  /** 数据表读取说明（已连接数据库 / 连接失败回退源码推断） */
+  dbNote?: string;
+  /** 解析到的数据库配置（架构页可用于重新同步） */
+  dbConfig?: ProjectDbConfig;
   /** 仓库补充信息（star / 语言 / 默认分支等） */
   repoInfo?: { fullName: string; language: string; stars: number; defaultBranch: string; htmlUrl: string };
   /** 解析摘要 */
@@ -340,11 +348,55 @@ function firstLiteralInExpr(expr: string): string | null {
   return any ? any[2] : null;
 }
 
-/** 从 Java 类（DTO / Entity / VO）中提取字段，用于展开 @RequestBody 参数 */
-function parseJavaFields(src: string): FieldDictItem[] {
+/**
+ * 从 Java 类（DTO / Entity / VO）中提取字段，用于展开 @RequestBody / 查询对象参数。
+ * 支持普通 class（private/protected/public 字段 + Javadoc + @Schema/@ApiModelProperty 注释）
+ * 与 record（构造参数列表），并返回父类名（extends）供调用方合并继承字段。
+ */
+function parseJavaClass(src: string): { fields: FieldDictItem[]; parent?: string } {
   const out: FieldDictItem[] = [];
+  // record XxxDTO(String a, @Schema(description = "b") Integer b) { ... }
+  const recMatch = /\brecord\s+(\w+)\s*\(/.exec(src);
+  if (recMatch) {
+    const openIdx = recMatch.index + recMatch[0].length - 1;
+    let depth = 0;
+    let endIdx = -1;
+    for (let i = openIdx; i < src.length; i++) {
+      if (src[i] === '(') depth++;
+      else if (src[i] === ')') {
+        depth--;
+        if (depth === 0) {
+          endIdx = i;
+          break;
+        }
+      }
+    }
+    if (endIdx > openIdx) {
+      const header = src.slice(openIdx + 1, endIdx);
+      for (const part of splitTop(header)) {
+        const p = part.replace(/\s+/g, ' ').trim();
+        if (!p) continue;
+        const anns = Array.from(p.matchAll(/@\w+(?:\([^)]*\))?/g)).map((m) => m[0]).join(' ');
+        const stripped = p.replace(/@\w+(?:\([^)]*\))?/g, ' ').trim();
+        const tokens = stripped.split(/\s+/);
+        if (tokens.length < 2) continue;
+        const type = tokens.slice(0, -1).join(' ');
+        const name = tokens[tokens.length - 1];
+        if (!/^[A-Za-z_$][\w$]*$/.test(name)) continue;
+        const required = /@NotNull|@NotBlank|@NotEmpty|required\s*=\s*true/.test(anns) || /^(int|long|double|float|boolean)$/.test(type);
+        const descMatch = /@(?:Schema|ApiModelProperty)\(\s*(?:description\s*=\s*)?"([^"]*)"/.exec(anns);
+        out.push({ name, type, required, description: descMatch ? descMatch[1] : '字段' });
+        if (out.length >= 60) break;
+      }
+      return { fields: out };
+    }
+  }
+
   const open = src.indexOf('{');
-  if (open < 0) return out;
+  if (open < 0) return { fields: out };
+  const head = src.slice(0, open);
+  const clsMatch = /\b(?:class|enum)\s+\w+(?:<[^>]*>)?\s+extends\s+([A-Za-z_$][\w$]*)/.exec(head);
+  const parent = clsMatch ? clsMatch[1] : undefined;
   const body = src.slice(open + 1);
   const re = /(?:\/\*\*([\s\S]*?)\*\/\s*)?((?:@\w+(?:\([^)]*\))?\s*)*)(?:private|protected|public)\s+(?!static\b)([\w<>\[\],.?\s]+?)\s+(\w+)\s*(?:=[^;]*)?;/g;
   let m: RegExpExecArray | null;
@@ -360,10 +412,19 @@ function parseJavaFields(src: string): FieldDictItem[] {
       /^(int|long|double|float|boolean|Integer|Long|Double|Boolean|BigDecimal)$/.test(type);
     const descMatch = /@(?:Schema|ApiModelProperty)\(\s*(?:description\s*=\s*)?"([^"]*)"/.exec(anns);
     out.push({ name, type, required, description: descMatch ? descMatch[1] : doc || '字段' });
-    if (out.length >= 40) break;
+    if (out.length >= 60) break;
   }
-  return out;
+  return { fields: out, parent };
 }
+
+/** 自定义对象类型判断（DTO / 实体等，需要展开成字段而不是当成单个普通参数） */
+const SIMPLE_PARAM_TYPES = new Set([
+  'String', 'Object', 'Map', 'List', 'Set', 'Collection', 'MultipartFile', 'HttpServletRequest',
+  'HttpServletResponse', 'HttpSession', 'Principal', 'Authentication', 'Model', 'ModelMap', 'JsonNode',
+  'JSONObject', 'Long', 'Integer', 'Double', 'Float', 'Boolean', 'BigDecimal', 'Date', 'LocalDate',
+  'LocalDateTime', 'int', 'long', 'double', 'float', 'boolean', 'short', 'byte', 'char',
+]);
+const DTO_NAME_RE = /(DTO|Dto|VO|Vo|Req|Request|Query|Param|Command|Body|Entity|Model|DO|PO|Form|Filter|Criteria|Item|Info|View)$/;
 
 function parseParams(paramText: string, dtoFields: Map<string, FieldDictItem[]>): FieldDictItem[] {
   const fields: FieldDictItem[] = [];
@@ -381,7 +442,7 @@ function parseParams(paramText: string, dtoFields: Map<string, FieldDictItem[]>)
     const stripped = p.replace(/@\w+(?:\([^)]*\))?/g, ' ').replace(/\bfinal\b/g, ' ').trim();
     const tokens = stripped.replace(/\.\.\./g, '[]').split(/\s+/);
     if (tokens.length < 2) continue;
-    const ptype = tokens[tokens.length - 2];
+    const ptype = tokens.slice(0, -1).join(' ');
     let pname = tokens[tokens.length - 1];
     if (SKIP_PARAM_TYPES.has(ptype)) continue;
 
@@ -404,6 +465,25 @@ function parseParams(paramText: string, dtoFields: Map<string, FieldDictItem[]>)
           required: isBody ? f.required : false,
           description: own || (isBody ? '' : kind ? kind.replace(/（.*?）/g, '') : ''),
         });
+      });
+      continue;
+    }
+
+    // 自定义对象（DTO / 实体）但未解析到字段定义：不要伪装成普通字段，明确标注为对象
+    const looksLikeDto =
+      /^[A-Z]/.test(simpleType) &&
+      !SIMPLE_PARAM_TYPES.has(simpleType) &&
+      (DTO_NAME_RE.test(simpleType) || !!kind);
+    if (looksLikeDto) {
+      const kindLabel = kind ? kind.replace(/（.*?）/g, '') : '参数';
+      let required = !!kind && !kind.startsWith('请求头');
+      if (/required\s*=\s*false|defaultValue/.test(p)) required = false;
+      if (kind.startsWith('请求体')) required = true;
+      fields.push({
+        name: pname,
+        type: ptype,
+        required,
+        description: `${kindLabel}对象 ${simpleType}（未在源码中找到该类字段定义）`,
       });
       continue;
     }
@@ -1382,7 +1462,13 @@ async function scanDataTables(paths: string[], readSrc: (rel: string) => Promise
       if (t && !names.has(t)) names.set(t, `由 SQL 脚本 ${baseName(p)} 识别`);
     }
   }
-  return Array.from(names.entries()).slice(0, 30).map(([name, desc]) => ({ name, desc, module: '', owner: '' }));
+  return Array.from(names.entries()).slice(0, 60).map(([name, desc]) => ({
+    name,
+    desc,
+    module: '',
+    owner: '',
+    source: desc.startsWith('由 SQL') ? ('sql' as const) : ('entity' as const),
+  }));
 }
 
 /** 由接口所属模块（Controller）归纳模块地图；没有后端模块时回退到目录/前端路由分组 */
@@ -1613,7 +1699,7 @@ interface AnalyzeMeta {
 }
 
 async function analyzeSource(paths: string[], rawReadFile: (rel: string) => Promise<string>, meta: AnalyzeMeta): Promise<ImportPreview> {
-  const limits = { controllers: 30, dtos: 80, frontend: 300, codeFiles: 260, ...(meta.limits ?? {}) };
+  const limits = { controllers: 30, dtos: 240, frontend: 300, codeFiles: 260, ...(meta.limits ?? {}) };
   // 读取缓存：同一文件只读一次（前端解析、源码线索扫描、数据表识别共用）
   const fileCache = new Map<string, string>();
   const readFile = async (rel: string): Promise<string> => {
@@ -1655,24 +1741,89 @@ async function analyzeSource(paths: string[], rawReadFile: (rel: string) => Prom
 
   // 3) 后端：DTO 字段 + Controller 接口
   const controllerPaths = paths.filter((p) => /Controller\.java$/i.test(p) && !IGNORED_DIRS.has(p.split('/')[0])).slice(0, limits.controllers);
-  const dtoPaths = paths
-    .filter((p) => /(Req|Request|DTO|Dto|VO|Vo|Param|Query|Entity|Model)\.java$/.test(p) && !/Controller\.java$/i.test(p) && !IGNORED_DIRS.has(p.split('/')[0]))
-    .slice(0, limits.dtos);
-  const dtoFields = new Map<string, FieldDictItem[]>();
+  // 先读取 Controller 源码，收集其中引用到的自定义参数类型（@RequestBody / 查询对象等）
+  const controllerSources: Array<{ p: string; src: string }> = [];
+  const referencedTypes = new Set<string>();
+  for (const p of controllerPaths) {
+    const src = await readFile(p).catch(() => '');
+    if (!src || !/@RestController|@Controller/.test(src)) continue;
+    controllerSources.push({ p, src });
+    // 方法参数里的自定义类型（大写开头、非 JDK 常见类型）都可能是 DTO / 实体
+    for (const m of src.matchAll(/\(\s*(?:@\w+(?:\([^)]*\))?\s+)*([A-Z][A-Za-z0-9_$]*)\s+\w+\s*[,)]/g)) {
+      const t = m[1];
+      if (!SIMPLE_PARAM_TYPES.has(t)) referencedTypes.add(t);
+    }
+    for (const m of src.matchAll(/@RequestBody\s+(?:@\w+(?:\([^)]*\))?\s+)*([A-Z][A-Za-z0-9_$]*)\s+\w+/g)) {
+      const t = m[1];
+      if (!SIMPLE_PARAM_TYPES.has(t)) referencedTypes.add(t);
+    }
+  }
+  // 候选 DTO 文件：优先读取被 Controller 引用的类型文件，再补充命名以 DTO/VO/Req/Query/Entity 结尾的类
+  const javaPathByName = new Map<string, string>();
+  for (const p of paths) {
+    if (!/\.java$/i.test(p)) continue;
+    const base = baseName(p).replace(/\.java$/i, '');
+    if (!javaPathByName.has(base)) javaPathByName.set(base, p);
+  }
+  const dtoPaths: string[] = [];
+  const seenDtoPaths = new Set<string>();
+  for (const t of referencedTypes) {
+    const p = javaPathByName.get(t);
+    if (p && !seenDtoPaths.has(p)) {
+      seenDtoPaths.add(p);
+      dtoPaths.push(p);
+    }
+  }
+  let extraDtoCount = 0;
+  for (const p of paths) {
+    if (extraDtoCount >= limits.dtos) break;
+    if (!/\.java$/i.test(p)) continue;
+    if (!/(Req|Request|DTO|Dto|VO|Vo|Param|Query|Command|Body|Entity|Model|DO|PO)\.java$/.test(p)) continue;
+    if (seenDtoPaths.has(p)) continue;
+    seenDtoPaths.add(p);
+    dtoPaths.push(p);
+    extraDtoCount++;
+  }
+  const classInfo = new Map<string, { fields: FieldDictItem[]; parent?: string }>();
   for (const p of dtoPaths) {
     const src = await readFile(p).catch(() => '');
     if (!src) continue;
-    const clsName = /(?:class|record)\s+(\w+)/.exec(src)?.[1];
+    const clsName = /(?:class|record|enum)\s+(\w+)/.exec(src)?.[1];
     if (!clsName) continue;
-    const fields = parseJavaFields(src);
-    if (fields.length > 0) dtoFields.set(clsName, fields);
+    classInfo.set(clsName, parseJavaClass(src));
+  }
+  // Controller 内嵌的 record（如 public record MemorySaveDTO(...)）也要纳入字段索引
+  for (const { src } of controllerSources) {
+    const recRe = /\brecord\s+(\w+)\s*\(/g;
+    let rm: RegExpExecArray | null;
+    while ((rm = recRe.exec(src))) {
+      const name = rm[1];
+      if (classInfo.has(name)) continue;
+      const parsed = parseJavaClass(src.slice(rm.index));
+      if (parsed.fields.length > 0) classInfo.set(name, parsed);
+    }
+  }
+  // 继承合并：父类字段在前，子类字段覆盖同名项（如 XxxQueryDTO extends PageQuery）
+  const dtoFields = new Map<string, FieldDictItem[]>();
+  const collectDtoFields = (name: string, seen: Set<string>): FieldDictItem[] => {
+    if (seen.has(name)) return [];
+    seen.add(name);
+    const info = classInfo.get(name);
+    if (!info) return [];
+    const own = info.fields;
+    if (!info.parent) return own;
+    const parentFields = collectDtoFields(info.parent, seen);
+    const ownNames = new Set(own.map((f) => f.name));
+    return [...parentFields.filter((f) => !ownNames.has(f.name)), ...own];
+  };
+  for (const name of classInfo.keys()) {
+    const fields = collectDtoFields(name, new Set());
+    if (fields.length > 0) dtoFields.set(name, fields);
   }
 
   const endpoints: ParsedEndpoint[] = [];
   const sourceFiles = new Map<string, string>();
-  for (const p of controllerPaths) {
-    const src = await readFile(p).catch(() => '');
-    if (!src || !/@RestController|@Controller/.test(src)) continue;
+  for (const { p, src } of controllerSources) {
     const controller = baseName(p).replace(/\.java$/, '');
     sourceFiles.set(controller, p);
     endpoints.push(...parseController(src, controller, dtoFields));
@@ -1784,7 +1935,43 @@ async function analyzeSource(paths: string[], rawReadFile: (rel: string) => Prom
 
   // 5.5) 源码线索扫描 + 数据表识别 + 模块地图（用于回答档案未记录但代码里真实存在的实现）
   const codeEvidence = await scanCodeEvidence(paths, readFile, limits.codeFiles);
-  const dataTables = await scanDataTables(paths, readFile);
+  // 数据表：优先解析配置文件的数据源并连接数据库读取真实表；连接失败或无配置再回退源码实体 / SQL 推断
+  const sourceTables = await scanDataTables(paths, readFile);
+  let dataTables = sourceTables;
+  let dbNote = sourceTables.length > 0
+    ? `未在配置文件（application*.yml / properties）中找到 PostgreSQL / MySQL 数据源，已按源码实体 / SQL 推断 ${sourceTables.length} 张表`
+    : '未在配置文件（application*.yml / properties）中找到数据源配置，源码中也未识别到实体或建表语句';
+  let dbConfig: ProjectDbConfig | undefined;
+  const dsFiles = paths
+    .filter((p) => isDatasourceConfigPath(p) && p.split('/').length <= 9)
+    .slice(0, 12);
+  if (dsFiles.length > 0) {
+    const dsContents = await Promise.all(
+      dsFiles.map(async (p) => ({ path: p, content: await readFile(p).catch(() => '') })),
+    );
+    const parsed = parseDatasourceConfig(dsContents.filter((f) => f.content));
+    if (parsed) {
+      const resp = await inspectDatabase(parsed);
+      if (resp.ok) {
+        const dbTables = dataTablesFromInspect(resp, meta.owner ?? '');
+        if (dbTables.length > 0) {
+          dataTables = dbTables;
+          dbNote = `已连接代码数据库 ${resp.dbName}（${resp.dbType}，${maskDbUrl(parsed.url)}）读取 ${dbTables.length} 张真实表`;
+        } else {
+          dbNote = `已连接代码数据库 ${resp.dbName}，但库中未读取到表，已按源码实体 / SQL 推断 ${sourceTables.length} 张表`;
+        }
+        dbConfig = buildDbConfig(parsed, resp, dbNote);
+      } else {
+        const reason = resp.error || '连接失败';
+        dbNote = `数据库连接失败（${reason}），已回退为按源码实体 / SQL 推断 ${sourceTables.length} 张表`;
+        dbConfig = buildDbConfig(parsed, undefined, dbNote);
+      }
+    } else {
+      dbNote = sourceTables.length > 0
+        ? `配置文件中未解析到 PostgreSQL / MySQL 数据源，已按源码实体 / SQL 推断 ${sourceTables.length} 张表`
+        : '配置文件中未解析到 PostgreSQL / MySQL 数据源，源码中也未识别到实体或建表语句';
+    }
+  }
   const modules = deriveModulesFromData(allInterfaces, frontendPages, dirModules);
 
   // 6) 自动补全项目档案
@@ -1939,6 +2126,8 @@ async function analyzeSource(paths: string[], rawReadFile: (rel: string) => Prom
     frontendPages,
     codeEvidence,
     dataTables,
+    dbNote,
+    dbConfig,
     repoInfo: meta.repoInfo,
     stats: {
       backendFiles: controllerPaths.length,
@@ -2200,7 +2389,7 @@ export async function importFromGitHub(input: string, token?: string): Promise<I
       defaultBranch: branch,
       htmlUrl: meta.html_url,
     },
-    limits: { controllers: 20, dtos: 15, frontend: 60, codeFiles: 90 },
+    limits: { controllers: 40, dtos: 240, frontend: 80, codeFiles: 120 },
   });
 
   return preview;

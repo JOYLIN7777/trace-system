@@ -17,7 +17,7 @@ export default function ProjectCode() {
   const scope = useMemo(() => getProjectScope(code), [code]);
 
   const evidence = scope?.project.codeEvidence ?? [];
-  const dataTables = scope?.project.dataTables ?? [];
+  const dataTables = scope?.tables ?? [];
 
   /** 按主题分组，保持导入时的主题顺序（国密在前） */
   const topicGroups = useMemo(() => {
@@ -166,12 +166,16 @@ export default function ProjectCode() {
       <WikiSection
         id="tables"
         title="识别数据表"
-        hint={dataTables.length > 0 ? `${dataTables.length} 张表 · 由 Entity 注解 / 类名 / SQL 建表语句识别` : '暂未识别到数据表'}
+        hint={
+          dataTables.length > 0
+            ? `${dataTables.length} 张表 · ${dataTables.some((t) => t.source === 'db') ? '已连接代码数据库读取' : '由 Entity 注解 / 类名 / SQL 建表语句识别'}`
+            : '暂未识别到数据表'
+        }
       >
         {dataTables.length === 0 ? (
           <WikiEmpty
             title="还没有识别到数据表"
-            hint="导入项目时若源码里存在 @TableName 注解、Entity 类或 CREATE TABLE 语句，会自动登记在这里。"
+            hint="导入项目时会优先连接代码配置的数据库读取真实表；连接失败时回退按 @TableName 注解、Entity 类或 CREATE TABLE 语句识别。"
           />
         ) : (
           <Card className="overflow-x-auto p-0">
@@ -180,6 +184,7 @@ export default function ProjectCode() {
                 <tr>
                   <th className="px-5 py-2.5 font-medium">表名</th>
                   <th className="px-4 py-2.5 font-medium">说明</th>
+                  <th className="px-4 py-2.5 font-medium">来源</th>
                   <th className="px-4 py-2.5 font-medium">所属模块</th>
                 </tr>
               </thead>
@@ -192,6 +197,9 @@ export default function ProjectCode() {
                       </span>
                     </td>
                     <td className="px-4 py-3 text-[13px] leading-6 text-muted-foreground">{t.desc || '—'}</td>
+                    <td className="whitespace-nowrap px-4 py-3 text-[11px] text-muted-foreground">
+                      {t.source === 'db' ? '数据库' : t.source === 'sql' ? 'SQL 建表' : t.source === 'entity' ? '源码实体' : '人工登记'}
+                    </td>
                     <td className="whitespace-nowrap px-4 py-3 text-[12px]">{t.module || '—'}</td>
                   </tr>
                 ))}

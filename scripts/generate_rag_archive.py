@@ -185,11 +185,162 @@ def split_top(s):
 
 SKIP_PARAM_TYPES = {'HttpServletRequest', 'HttpServletResponse', 'HttpSession', 'Principal', 'Authentication', 'Model', 'ModelMap'}
 
+SIMPLE_PARAM_TYPES = {
+    'String', 'Object', 'Map', 'List', 'Set', 'Collection', 'MultipartFile', 'HttpServletRequest',
+    'HttpServletResponse', 'HttpSession', 'Principal', 'Authentication', 'Model', 'ModelMap', 'JsonNode',
+    'JSONObject', 'Long', 'Integer', 'Double', 'Float', 'Boolean', 'BigDecimal', 'Date', 'LocalDate',
+    'LocalDateTime', 'int', 'long', 'double', 'float', 'boolean', 'short', 'byte', 'char',
+}
+DTO_NAME_RE = re.compile(r'(DTO|Dto|VO|Vo|Req|Request|Query|Param|Command|Body|Entity|Model|DO|PO|Form|Filter|Criteria|Item|Info|View)$')
 
-def parse_params(param_text):
+
+def parse_java_class(src):
+    """从 Java 类（DTO / Entity / VO）中提取字段，返回 (fields, parent)。
+    支持普通 class（private/protected/public 字段 + Javadoc + @Schema/@ApiModelProperty）
+    与 record（构造参数列表），并返回父类名（extends）供调用方合并继承字段。"""
+    out = []
+    m_rec = re.search(r'\brecord\s+(\w+)\s*\(', src)
+    if m_rec:
+        open_idx = m_rec.end() - 1
+        header, _ = balanced(src, open_idx)
+        for part in split_top(header):
+            p = ' '.join(part.split())
+            if not p:
+                continue
+            anns = ' '.join(re.findall(r'@\w+(?:\([^)]*\))?', p))
+            stripped = re.sub(r'@\w+(?:\([^)]*\))?', ' ', p).strip()
+            tokens = stripped.split()
+            if len(tokens) < 2:
+                continue
+            ptype = ' '.join(tokens[:-1])
+            name = tokens[-1]
+            if not re.match(r'^[A-Za-z_$][\w$]*$', name):
+                continue
+            required = bool(re.search(r'@NotNull|@NotBlank|@NotEmpty|required\s*=\s*true', anns)) or ptype in (
+                'int', 'long', 'double', 'float', 'boolean')
+            dm = re.search(r'@(?:Schema|ApiModelProperty)\(\s*(?:description\s*=\s*)?"([^"]*)"', anns)
+            out.append({'name': name, 'type': ptype, 'required': required,
+                        'description': dm.group(1) if dm else '字段'})
+            if len(out) >= 60:
+                break
+        if out:
+            return out, None
+
+    open_idx = src.find('{')
+    if open_idx < 0:
+        return out, None
+    head = src[:open_idx]
+    m_cls = re.search(r'\b(?:class|enum)\s+\w+(?:<[^>]*>)?\s+extends\s+([A-Za-z_$][\w$]*)', head)
+    parent = m_cls.group(1) if m_cls else None
+    body = src[open_idx + 1:]
+    field_re = re.compile(
+        r'(?:/\*\*([\s\S]*?)\*/\s*)?((?:@\w+(?:\([^)]*\))?\s*)*)(?:private|protected|public)\s+(?!static\b)'
+        r'([\w<>\[\],.?\s]+?)\s+(\w+)\s*(?:=[^;]*)?;'
+    )
+    for m in field_re.finditer(body):
+        doc = clean_javadoc('/**' + m.group(1) + '*/') if m.group(1) else ''
+        anns = m.group(2) or ''
+        ptype = ' '.join(m.group(3).split())
+        name = m.group(4)
+        if not name or name == 'serialVersionUID':
+            continue
+        if 'class' in ptype or 'interface' in ptype or len(ptype) > 40:
+            continue
+        required = bool(re.search(r'@NotNull|@NotBlank|@NotEmpty|required\s*=\s*true', anns)) or ptype in (
+            'int', 'long', 'double', 'float', 'boolean', 'Integer', 'Long', 'Double', 'Boolean', 'BigDecimal')
+        dm = re.search(r'@(?:Schema|ApiModelProperty)\(\s*(?:description\s*=\s*)?"([^"]*)"', anns)
+        out.append({'name': name, 'type': ptype, 'required': required,
+                    'description': dm.group(1) if dm else (doc or '字段')})
+        if len(out) >= 60:
+            break
+    return out, parent
+
+
+def extract_type_slices(src):
+    """提取文件中所有类型定义（含 Controller 内嵌的 record/class），返回 [(类名, 源码片段)]。"""
+    out = []
+    for m in re.finditer(r'(?:(?:public|protected|private|static|final|abstract)\s+)*(class|record|enum)\s+(\w+)', src):
+        kind, name = m.group(1), m.group(2)
+        start = m.start()
+        if kind == 'record':
+            open_paren = src.find('(', m.end())
+            if open_paren < 0:
+                continue
+            _, close_paren = balanced(src, open_paren)
+            # record 可能带 { } 方法体
+            rest = src[close_paren + 1:]
+            bm = re.match(r'\s*\{', rest)
+            if bm:
+                brace_open = close_paren + 1 + bm.end() - 1
+                depth, i = 0, brace_open
+                while i < len(src):
+                    if src[i] == '{':
+                        depth += 1
+                    elif src[i] == '}':
+                        depth -= 1
+                        if depth == 0:
+                            break
+                    i += 1
+                out.append((name, src[start:i + 1]))
+            else:
+                out.append((name, src[start:close_paren + 1]))
+        else:
+            brace_open = src.find('{', m.end())
+            if brace_open < 0:
+                continue
+            depth, i = 0, brace_open
+            while i < len(src):
+                if src[i] == '{':
+                    depth += 1
+                elif src[i] == '}':
+                    depth -= 1
+                    if depth == 0:
+                        break
+                i += 1
+            out.append((name, src[start:i + 1]))
+    return out
+
+
+def collect_dto_classes():
+    """扫描 src/main/java 下全部 .java，建立 类名 → {fields, parent} 索引（含内嵌 record/class）。"""
+    classes = {}
+    root = os.path.join(RAG, 'src/main/java')
+    for dirpath, _dirs, files in os.walk(root):
+        for fn in files:
+            if not fn.endswith('.java'):
+                continue
+            src = read(os.path.join(dirpath, fn))
+            for name, seg in extract_type_slices(src):
+                fields, parent = parse_java_class(seg)
+                if fields or parent:
+                    classes[name] = {'fields': fields, 'parent': parent}
+    return classes
+
+
+def expand_dto_fields(type_name, dto_classes, seen=None):
+    """展开 DTO 字段（含继承合并：父类字段在前、子类覆盖同名）。"""
+    if seen is None:
+        seen = set()
+    if type_name in seen:
+        return []
+    seen.add(type_name)
+    info = dto_classes.get(type_name)
+    if not info:
+        return []
+    own = info['fields']
+    parent = info.get('parent')
+    if not parent:
+        return own
+    parent_fields = expand_dto_fields(parent, dto_classes, seen)
+    own_names = {f['name'] for f in own}
+    return [f for f in parent_fields if f['name'] not in own_names] + own
+
+
+def parse_params(param_text, dto_fields=None):
     fields = []
     if not param_text.strip():
         return fields
+    dto_fields = dto_fields or {}
     for raw in split_top(param_text):
         p = ' '.join(raw.split())
         if not p:
@@ -215,7 +366,7 @@ def parse_params(param_text):
         tokens = stripped.replace('...', '[]').split()
         if len(tokens) < 2:
             continue
-        ptype = tokens[-2] if len(tokens) >= 2 else ''
+        ptype = ' '.join(tokens[:-1]) if len(tokens) >= 2 else ''
         pname = tokens[-1]
         if ptype in SKIP_PARAM_TYPES:
             continue
@@ -227,6 +378,35 @@ def parse_params(param_text):
         if m:
             pname = m.group(1)
 
+        # 请求体 / 查询对象是自定义 DTO：展开成字段列表
+        simple_type = re.sub(r'<.*>$', '', ptype)
+        if simple_type in dto_fields:
+            is_body = kind == '请求体'
+            for f in dto_fields[simple_type]:
+                own = f['description'].strip() if f['description'] and f['description'] != '字段' else ''
+                fields.append({
+                    'name': f['name'], 'type': f['type'],
+                    'required': f['required'] if is_body else False,
+                    'description': own or ('' if is_body else kind),
+                })
+            continue
+
+        # 自定义对象（DTO / 实体）但未解析到字段定义：不要伪装成普通字段，明确标注为对象
+        looks_like_dto = bool(re.match(r'^[A-Z]', simple_type)) and simple_type not in SIMPLE_PARAM_TYPES \
+            and (bool(DTO_NAME_RE.search(simple_type)) or bool(kind))
+        if looks_like_dto:
+            kind_label = kind or '参数'
+            required = bool(kind) and kind != '请求头'
+            if re.search(r'required\s*=\s*false|defaultValue', p):
+                required = False
+            if kind == '请求体':
+                required = True
+            fields.append({
+                'name': pname, 'type': ptype, 'required': required,
+                'description': f'{kind_label}对象 {simple_type}（未在源码中找到该类字段定义）',
+            })
+            continue
+
         required = bool(kind) and kind not in ('请求头',)
         if re.search(r'required\s*=\s*false', p) or 'defaultValue' in p:
             required = False
@@ -237,7 +417,7 @@ def parse_params(param_text):
     return fields
 
 
-def parse_controller(path):
+def parse_controller(path, dto_fields=None):
     src = read(path)
     ctrl = os.path.basename(path).replace('.java', '')
     module, prefix = CTRL_META.get(ctrl, ('其他模块', re.sub(r'Controller$', '', ctrl).upper()[:10]))
@@ -331,7 +511,7 @@ def parse_controller(path):
             rule_bits.append(doc)
         if perm:
             rule_bits.append(f'权限：{perm.group(1).strip()}')
-        fields = parse_params(param_text)
+        fields = parse_params(param_text, dto_fields)
         if fields:
             rule_bits.append('参数：' + '、'.join(f"{f['name']}（{'必填' if f['required'] else '选填'}）" for f in fields))
         detail = '；'.join(rule_bits) if rule_bits else '源码未附 Javadoc，规则待补充'
@@ -390,8 +570,16 @@ def main():
     interfaces = []
     prefix_api_map = {}
 
+    dto_classes = collect_dto_classes()
+    dto_fields = {}
+    for cls_name in dto_classes:
+        fs = expand_dto_fields(cls_name, dto_classes, set())
+        if fs:
+            dto_fields[cls_name] = fs
+    print(f'dto_classes={len(dto_classes)} expanded={len(dto_fields)}')
+
     for f in ctrl_files:
-        eps = parse_controller(os.path.join(ctrl_dir, f))
+        eps = parse_controller(os.path.join(ctrl_dir, f), dto_fields)
         for ep in eps:
             key = (ep['method'], ep['path'])
             if key in CURATED_APIS:

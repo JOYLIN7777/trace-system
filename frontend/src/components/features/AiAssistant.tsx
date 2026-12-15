@@ -44,6 +44,45 @@ interface UiMessage {
 }
 
 const CHAT_KEY = 'trace-ai-chat-v1';
+/** 助手面板宽度（可拖动左边框调节，持久化） */
+const AI_WIDTH_KEY = 'trace-ai-width';
+const AI_MIN_WIDTH = 320;
+const AI_MAX_WIDTH = 860;
+const AI_DEFAULT_WIDTH = 420;
+function loadAiWidth(): number {
+  try {
+    const n = Number(localStorage.getItem(AI_WIDTH_KEY));
+    if (Number.isFinite(n) && n >= AI_MIN_WIDTH) return Math.min(Math.round(n), AI_MAX_WIDTH);
+  } catch {
+    // ignore
+  }
+  return AI_DEFAULT_WIDTH;
+}
+
+/** 每个项目对话的滚动位置：默认贴底显示最新消息；用户手动滚动过则记住上次位置 */
+const AI_SCROLL_KEY = 'trace-ai-scroll';
+interface ChatScrollPos {
+  top: number;
+  atBottom: boolean;
+}
+function loadScrollMap(): Record<string, ChatScrollPos> {
+  try {
+    const raw = localStorage.getItem(AI_SCROLL_KEY);
+    const obj = raw ? (JSON.parse(raw) as unknown) : null;
+    return obj && typeof obj === 'object' ? (obj as Record<string, ChatScrollPos>) : {};
+  } catch {
+    return {};
+  }
+}
+function saveScrollPos(key: string, pos: ChatScrollPos) {
+  try {
+    const map = loadScrollMap();
+    map[key] = pos;
+    localStorage.setItem(AI_SCROLL_KEY, JSON.stringify(map));
+  } catch {
+    // ignore
+  }
+}
 
 interface StoredChat {
   messages: UiMessage[];
@@ -240,6 +279,11 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   /** 当前 messages 属于哪个项目的存储 key（用于切换项目时加载对应记录、避免把旧记录写到新项目） */
   const loadedKeyRef = useRef(chatKey);
+  /** 助手宽度（拖动左边框调整） */
+  const [width, setWidth] = useState(loadAiWidth);
+  /** 是否贴底跟随最新消息：新消息到达时仅在贴底状态下自动滚动，用户上翻阅读历史时不打扰 */
+  const stickBottomRef = useRef(true);
+  const scrollSaveTimerRef = useRef<number | null>(null);
 
   const configured = isAgentConfigured(config);
   const embeddingInfo = describeEmbeddingSource();
@@ -260,15 +304,86 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
     loadedKeyRef.current = chatKey;
     abortRef.current?.abort();
     setThinking(false);
+    stickBottomRef.current = true;
     const c = loadChat(chatKey);
     setTab(c.tab);
     setMessages(c.messages.length > 0 ? c.messages : [makeWelcome(projectCode)]);
   }, [chatKey, projectCode]);
 
-  // 新消息滚动到底部
+  // 新消息：仅在用户处于贴底状态时滚动到底部（用户上翻查看历史时不强行拉回）
   useEffect(() => {
-    listRef.current?.scrollTo({ top: listRef.current.scrollHeight, behavior: 'smooth' });
-  }, [messages, thinking]);
+    if (!aiOpen || tab !== 'ask' || !stickBottomRef.current) return;
+    const el = listRef.current;
+    if (el) el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+  }, [messages, thinking, aiOpen, tab]);
+
+  // 打开助手 / 切换项目 / 切回问答页签：恢复上次滚动位置；没有记录或上次在底部则显示最新消息（底部）
+  useEffect(() => {
+    if (!aiOpen || tab !== 'ask') return;
+    let raf2 = 0;
+    const raf1 = requestAnimationFrame(() => {
+      raf2 = requestAnimationFrame(() => {
+        const el = listRef.current;
+        if (!el) return;
+        const saved = loadScrollMap()[chatKey];
+        if (saved && !saved.atBottom && saved.top > 0) {
+          el.scrollTop = Math.min(saved.top, Math.max(0, el.scrollHeight - el.clientHeight));
+          stickBottomRef.current = false;
+        } else {
+          el.scrollTop = el.scrollHeight;
+          stickBottomRef.current = true;
+        }
+      });
+    });
+    return () => {
+      cancelAnimationFrame(raf1);
+      if (raf2) cancelAnimationFrame(raf2);
+    };
+  }, [aiOpen, chatKey, tab]);
+
+  /** 用户滚动消息区：记录是否贴底 + 防抖保存滚动位置（收起状态下不记录，避免把 0 覆盖进去） */
+  function handleListScroll() {
+    if (!aiOpen) return;
+    const el = listRef.current;
+    if (!el || el.clientHeight === 0) return;
+    const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 32;
+    stickBottomRef.current = atBottom;
+    const top = el.scrollTop;
+    if (scrollSaveTimerRef.current) window.clearTimeout(scrollSaveTimerRef.current);
+    scrollSaveTimerRef.current = window.setTimeout(() => {
+      saveScrollPos(chatKey, { top, atBottom });
+    }, 180);
+  }
+
+  /** 拖动助手左边框调整宽度（持久化到 localStorage，双击恢复默认宽度） */
+  function startResize(e: React.MouseEvent) {
+    e.preventDefault();
+    const startX = e.clientX;
+    const startW = width;
+    document.body.style.cursor = 'col-resize';
+    document.body.style.userSelect = 'none';
+    const onMove = (ev: MouseEvent) => {
+      const maxW = Math.min(AI_MAX_WIDTH, Math.max(AI_MIN_WIDTH, window.innerWidth * 0.72));
+      const next = Math.max(AI_MIN_WIDTH, Math.min(maxW, startW - (ev.clientX - startX)));
+      setWidth(Math.round(next));
+    };
+    const onUp = () => {
+      document.body.style.cursor = '';
+      document.body.style.userSelect = '';
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+      setWidth((w) => {
+        try {
+          localStorage.setItem(AI_WIDTH_KEY, String(w));
+        } catch {
+          // ignore
+        }
+        return w;
+      });
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  }
 
   // 持久化对话（按项目分桶；切换项目的首帧不写入，避免把上一个项目的记录写进新项目）
   useEffect(() => {
@@ -310,6 +425,7 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
 
   function newChat() {
     abortRef.current?.abort();
+    stickBottomRef.current = true;
     setMessages([makeWelcome(projectCode)]);
     setInput('');
     setThinking(false);
@@ -318,6 +434,7 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
   async function ask(text: string) {
     const q = text.trim();
     if (!q || thinking) return;
+    stickBottomRef.current = true;
     setMessages((m) => [...m, { id: `u-${Date.now()}`, role: 'user', text: q, createdAt: Date.now() }]);
     setInput('');
     if (textareaRef.current) textareaRef.current.style.height = 'auto';
@@ -464,7 +581,26 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
 
   return (
     <>
-      <aside className={cn('flex h-full w-[400px] shrink-0 flex-col overflow-hidden border-l bg-card xl:w-[430px]', !aiOpen && 'hidden')}>
+      <aside
+        className={cn('relative flex h-full shrink-0 flex-col overflow-hidden border-l bg-card', !aiOpen && 'hidden')}
+        style={{ width }}
+      >
+        {/* 左边框拖动调宽（双击恢复默认） */}
+        <div
+          onMouseDown={startResize}
+          onDoubleClick={() => {
+            setWidth(AI_DEFAULT_WIDTH);
+            try {
+              localStorage.setItem(AI_WIDTH_KEY, String(AI_DEFAULT_WIDTH));
+            } catch {
+              // ignore
+            }
+          }}
+          title="拖动调整助手宽度（双击恢复默认）"
+          className="group absolute inset-y-0 left-0 z-20 w-2 cursor-col-resize"
+        >
+          <div className="mx-auto h-full w-[3px] bg-transparent transition-colors group-hover:bg-primary/50 group-active:bg-primary" />
+        </div>
         {/* 头部 */}
         <header className="shrink-0 border-b px-4 pb-2.5 pt-3">
           <div className="flex items-center gap-2">
@@ -561,7 +697,11 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
         {tab === 'ask' ? (
           <>
             {/* 消息区 */}
-            <div ref={listRef} className="min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-contain px-4 py-4">
+            <div
+              ref={listRef}
+              onScroll={handleListScroll}
+              className="min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-contain px-4 py-4"
+            >
               {messages.map((m) => {
                 const waiting = m.role === 'assistant' && !m.text && !m.error && thinking;
                 return (

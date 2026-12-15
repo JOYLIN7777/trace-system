@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { NavLink, useNavigate } from 'react-router-dom';
 import {
   LayoutDashboard, ListOrdered, BookA, Workflow, Network, GitCommitHorizontal,
@@ -58,7 +58,28 @@ export function Sidebar({ code }: { code: string | null }) {
   const navigate = useNavigate();
   const { sidebarCollapsed, toggleSidebar } = useUIStore();
   const [switching, setSwitching] = useState(false);
+  const switchRef = useRef<HTMLDivElement>(null);
   const collapsed = sidebarCollapsed;
+
+  // 项目切换浮层：点击外部 / Esc / 切换项目后关闭
+  useEffect(() => {
+    if (!switching) return;
+    const onDown = (e: MouseEvent) => {
+      if (switchRef.current && !switchRef.current.contains(e.target as Node)) setSwitching(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setSwitching(false);
+    };
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [switching]);
+  useEffect(() => {
+    setSwitching(false);
+  }, [code]);
 
   const scope = code ? getProjectScope(code) : null;
   const summaries = listProjectSummaries();
@@ -131,51 +152,66 @@ export function Sidebar({ code }: { code: string | null }) {
 
       {code ? (
         <>
-          {/* 当前项目卡片 */}
+          {/* 当前项目卡片（切换项目为右侧浮出浮层，不再把下方导航挤下去） */}
           {!collapsed && project && (
-            <div className="mx-3 mt-3 rounded-xl border bg-background/80 p-3 shadow-soft">
-              <div className="flex items-start gap-2.5">
-                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-sm font-bold text-primary">
-                  {project.projectName.slice(0, 1)}
-                </div>
-                <div className="min-w-0 flex-1">
-                  <div className="truncate text-[13px] font-semibold leading-5">{project.projectName}</div>
-                  <div className="mt-0.5 flex items-center gap-1.5">
-                    <span className="h-1.5 w-1.5 rounded-full bg-success" />
-                    <span className="truncate font-mono text-[10px] text-muted-foreground">{project.projectCode}</span>
+            <div ref={switchRef} className="relative mx-3 mt-3">
+              <div className="rounded-xl border bg-background/80 p-3 shadow-soft">
+                <div className="flex items-start gap-2.5">
+                  <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-sm font-bold text-primary">
+                    {project.projectName.slice(0, 1)}
                   </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-[13px] font-semibold leading-5">{project.projectName}</div>
+                    <div className="mt-0.5 flex items-center gap-1.5">
+                      <span className="h-1.5 w-1.5 rounded-full bg-success" />
+                      <span className="truncate font-mono text-[10px] text-muted-foreground">{project.projectCode}</span>
+                    </div>
+                  </div>
+                  {summaries.length > 1 && (
+                    <button
+                      onClick={() => setSwitching((v) => !v)}
+                      className={cn(
+                        'inline-flex shrink-0 items-center rounded-md border bg-card p-1 transition-colors',
+                        switching ? 'border-primary/50 text-primary' : 'text-muted-foreground hover:text-primary',
+                      )}
+                      title="切换项目"
+                    >
+                      <ChevronDown className={cn('h-3.5 w-3.5 transition-transform', switching && 'rotate-180')} />
+                    </button>
+                  )}
                 </div>
-                {summaries.length > 1 && (
-                  <button
-                    onClick={() => setSwitching((v) => !v)}
-                    className="inline-flex shrink-0 items-center rounded-md border bg-card p-1 text-muted-foreground hover:text-primary"
-                    title="切换项目"
-                  >
-                    <ChevronDown className="h-3.5 w-3.5" />
-                  </button>
-                )}
               </div>
               {switching && (
-                <div className="mt-2 space-y-1 border-t pt-2">
-                  {summaries.map((s) => {
-                    const active = s.project.projectCode === code;
-                    return (
-                      <button
-                        key={s.project.id}
-                        onClick={() => {
-                          setSwitching(false);
-                          navigate(`/projects/${s.project.projectCode}`);
-                        }}
-                        className={cn(
-                          'flex w-full items-center gap-1.5 rounded-md px-1.5 py-1.5 text-left text-[11px] transition-colors',
-                          active ? 'bg-primary/10 text-primary' : 'text-muted-foreground hover:bg-muted hover:text-foreground',
-                        )}
-                      >
-                        {active && <Check className="h-3 w-3 shrink-0" />}
-                        <span className="truncate">{s.project.projectName}</span>
-                      </button>
-                    );
-                  })}
+                <div className="absolute left-full top-0 z-[90] ml-2 w-60 rounded-xl border bg-card p-1.5 shadow-lg">
+                  <div className="px-2 pb-1 pt-1.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground/70">
+                    切换项目（{summaries.length}）
+                  </div>
+                  <div className="max-h-[60vh] space-y-0.5 overflow-y-auto overscroll-contain">
+                    {summaries.map((s) => {
+                      const active = s.project.projectCode === code;
+                      return (
+                        <button
+                          key={s.project.id}
+                          onClick={() => {
+                            setSwitching(false);
+                            navigate(`/projects/${s.project.projectCode}`);
+                          }}
+                          className={cn(
+                            'flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[12px] transition-colors',
+                            active ? 'bg-primary/10 font-medium text-primary' : 'text-muted-foreground hover:bg-muted hover:text-foreground',
+                          )}
+                        >
+                          {active && <Check className="h-3 w-3 shrink-0" />}
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate">{s.project.projectName}</span>
+                            <span className="mt-0.5 block truncate font-mono text-[10px] text-muted-foreground/80">
+                              {s.project.projectCode} · {s.interfaceCount} 接口
+                            </span>
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
               )}
             </div>

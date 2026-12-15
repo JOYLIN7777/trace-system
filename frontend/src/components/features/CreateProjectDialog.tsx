@@ -215,6 +215,17 @@ function ImportPreviewCard({ preview, enriched }: { preview: ImportPreview; enri
               {preview.vcsNote}
             </p>
           )}
+          {preview.dbNote && (
+            <p
+              className={
+                preview.dataTables.some((t) => t.source === 'db')
+                  ? 'rounded-md border border-emerald-500/25 bg-emerald-500/5 px-2.5 py-1.5 text-[11px] leading-5 text-emerald-700'
+                  : 'rounded-md border bg-muted/40 px-2.5 py-1.5 text-[11px] leading-5 text-muted-foreground'
+              }
+            >
+              数据表：{preview.dbNote}
+            </p>
+          )}
         </div>
       )}
 
@@ -384,6 +395,7 @@ export function CreateProjectDialog({
       frontendPages: p.frontendPages,
       codeEvidence: p.codeEvidence,
       dataTables: p.dataTables,
+      dbConfig: p.dbConfig,
       sourceType: p.sourceType,
       sourceUrl: p.sourceUrl,
     });

@@ -420,14 +420,27 @@ export const opsRunbooks: OpsRunbook[] = [
   },
 ];
 
-/** 数据表档案：表名取自各接口档案的 relatedTables，说明按业务语义整理 */
+/** 数据表档案：读取自 water-kb-rag 代码配置的数据库（PostgreSQL waterkb.public），表名与注释来自真实库表 */
 export const dataTables: DataTableArchive[] = [
-  { name: 'app_users', desc: '用户账号、密码哈希、所属租户与用户组', module: '认证模块', owner: 'AI应用组' },
-  { name: 'chat_session', desc: '会话主记录与消息树头指针（消息节点存 Redis）', module: '问答模块', owner: 'AI应用组' },
-  { name: 'audit_log', desc: '全量请求与越权拒绝的审计日志，登录失败也落此表', module: '管理模块', owner: 'AI应用组' },
-  { name: 'model_config', desc: 'CHAT / EMBEDDING 模型配置，API Key 脱敏存储', module: '模型模块', owner: 'AI应用组' },
-  { name: 'model_usage', desc: '模型调用记录与用量统计（百炼官方用量可选接入）', module: '用量模块', owner: 'AI应用组' },
-  { name: 'org_migration_task', desc: '组织删除时的 ES 迁移任务表，失败可重放保证跨存储一致', module: '管理模块', owner: 'AI应用组' },
+  { name: 'app_users', desc: '用户账号、密码哈希、所属租户与用户组', module: '认证模块', owner: 'AI应用组', source: 'db', columns: 10 },
+  { name: 'audit_log', desc: '全量请求与越权拒绝的审计日志，登录失败也落此表', module: '审计模块', owner: 'AI应用组', source: 'db', columns: 12 },
+  { name: 'chat_attachment', desc: '问答会话中的附件记录', module: '问答模块', owner: 'AI应用组', source: 'db', columns: 8 },
+  { name: 'chat_session', desc: '会话主记录与消息树头指针（消息节点存 Redis）', module: '问答模块', owner: 'AI应用组', source: 'db', columns: 6 },
+  { name: 'flyway_schema_history', desc: 'Flyway 数据库版本迁移历史', module: '数据库迁移', owner: 'AI应用组', source: 'db', columns: 10 },
+  { name: 'model_config', desc: 'CHAT / EMBEDDING 模型配置，API Key 脱敏存储', module: '模型模块', owner: 'AI应用组', source: 'db', columns: 14 },
+  { name: 'model_usage', desc: '模型调用记录与用量统计（百炼官方用量可选接入）', module: '用量模块', owner: 'AI应用组', source: 'db', columns: 10 },
+  { name: 'org_migration_task', desc: '组织删除时的 ES 迁移任务表，失败可重放保证跨存储一致', module: '管理模块', owner: 'AI应用组', source: 'db', columns: 9 },
+  { name: 'org_unit', desc: '组织单元（租户 / 部门）定义', module: '管理模块', owner: 'AI应用组', source: 'db', columns: 4 },
+  { name: 'password_reset_request', desc: '密码重置申请记录', module: '认证模块', owner: 'AI应用组', source: 'db', columns: 11 },
+  { name: 'perm_node', desc: '权限节点（菜单 / 操作权限点）定义', module: '管理模块', owner: 'AI应用组', source: 'db', columns: 13 },
+  { name: 'prompt_config', desc: '提示词模板配置', module: '提示词模块', owner: 'AI应用组', source: 'db', columns: 4 },
+  { name: 'role_definitions', desc: '角色定义', module: '管理模块', owner: 'AI应用组', source: 'db', columns: 2 },
+  { name: 'role_permissions', desc: '角色与权限节点的授权关系', module: '管理模块', owner: 'AI应用组', source: 'db', columns: 2 },
+  { name: 'seed_migration', desc: '种子数据迁移记录', module: '数据库迁移', owner: 'AI应用组', source: 'db', columns: 2 },
+  { name: 'sql_datasource', desc: '水文数据源配置，仅一行有效', module: 'SQL工具模块', owner: 'AI应用组', source: 'db', columns: 11 },
+  { name: 'sql_tool', desc: '固定SQL查询工具定义', module: 'SQL工具模块', owner: 'AI应用组', source: 'db', columns: 11 },
+  { name: 'user_memory', desc: '用户个人记忆：问答中要求助手记住的规则，跨会话生效', module: '记忆模块', owner: 'AI应用组', source: 'db', columns: 6 },
+  { name: 'vector_store', desc: '向量存储表（pgvector 向量检索）', module: '检索模块', owner: 'AI应用组', source: 'db', columns: 4 },
 ];
 
 /** 字段字典：RAG流式问答接口（其余接口的字段字典维护在各自 InterfaceArchive.fields 上） */

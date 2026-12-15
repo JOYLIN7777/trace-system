@@ -12,11 +12,32 @@ import {
 } from '@/api/mock';
 import type {
   ProjectArchive, ArchiveStatus, ModuleItem, AdrItem, ArchitectureChain, FrontendPageArchive,
-  InterfaceArchive, ChangeRecord, OpsRunbook, BusinessFlow, CodeEvidence, DataTableArchive,
+  InterfaceArchive, ChangeRecord, OpsRunbook, BusinessFlow, CodeEvidence, DataTableArchive, ProjectDbConfig,
 } from '@/types';
 
 const STORAGE_KEY = 'trace-user-projects';
 const HIDDEN_KEY = 'trace-deleted-projects';
+const OVERRIDE_KEY = 'trace-builtin-overrides';
+
+/** 内置样例项目的本地覆盖（如从数据库同步后的 dataTables / dbConfig），不修改 mock 源数据 */
+function readOverrides(): Record<string, Partial<ProjectArchive>> {
+  try {
+    const raw = localStorage.getItem(OVERRIDE_KEY);
+    if (!raw) return {};
+    const obj = JSON.parse(raw);
+    return obj && typeof obj === 'object' ? (obj as Record<string, Partial<ProjectArchive>>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeOverrides(map: Record<string, Partial<ProjectArchive>>) {
+  try {
+    localStorage.setItem(OVERRIDE_KEY, JSON.stringify(map));
+  } catch {
+    // 忽略
+  }
+}
 
 /** 新建项目表单 */
 export interface CreateProjectInput {
@@ -37,6 +58,7 @@ export interface CreateProjectInput {
   frontendPages?: FrontendPageArchive[];
   codeEvidence?: CodeEvidence[];
   dataTables?: DataTableArchive[];
+  dbConfig?: ProjectDbConfig;
   sourceType?: 'manual' | 'local' | 'github';
   sourceUrl?: string;
 }
@@ -114,11 +136,15 @@ export function getUserProjects(): ProjectArchive[] {
   return readStore();
 }
 
-/** 全部项目：内置样例在前（已删除的内置样例不返回），自建项目按创建时间倒序在后 */
+/** 全部项目：内置样例在前（已删除的内置样例不返回，应用本地覆盖），自建项目按创建时间倒序在后 */
 export function getAllProjects(): ProjectArchive[] {
   const hidden = new Set(readHidden());
+  const overrides = readOverrides();
   const user = getUserProjects().sort((a, b) => (b.createdAt ?? '').localeCompare(a.createdAt ?? ''));
-  return [...projectArchives.filter((p) => !hidden.has(p.projectCode)), ...user];
+  const builtin = projectArchives
+    .filter((p) => !hidden.has(p.projectCode))
+    .map((p) => (overrides[p.projectCode] ? { ...p, ...overrides[p.projectCode], projectCode: p.projectCode, id: p.id } : p));
+  return [...builtin, ...user];
 }
 
 export function isUserProject(code: string): boolean {
@@ -149,6 +175,7 @@ export function createProject(input: CreateProjectInput): ProjectArchive {
     frontendPages: input.frontendPages ?? [],
     codeEvidence: input.codeEvidence ?? [],
     dataTables: input.dataTables ?? [],
+    dbConfig: input.dbConfig,
     sourceType: input.sourceType ?? 'manual',
     sourceUrl: input.sourceUrl,
   };
@@ -158,9 +185,24 @@ export function createProject(input: CreateProjectInput): ProjectArchive {
   return project;
 }
 
-/** 更新自建/导入项目的档案字段（智能体补全档案、人工编辑时使用） */
+/** 更新项目档案字段（智能体补全档案、人工编辑、从数据库同步数据表时使用）；内置样例写入本地覆盖 */
 export function updateProject(code: string, patch: Partial<ProjectArchive>): ProjectArchive | null {
-  if (isBuiltinProject(code)) return null;
+  if (isBuiltinProject(code)) {
+    const base = projectArchives.find((p) => p.projectCode === code);
+    if (!base) return null;
+    const overrides = readOverrides();
+    const merged: ProjectArchive = {
+      ...base,
+      ...(overrides[code] ?? {}),
+      ...patch,
+      projectCode: base.projectCode,
+      id: base.id,
+    };
+    if (patch.modules) merged.moduleCount = patch.modules.length;
+    overrides[code] = merged;
+    writeOverrides(overrides);
+    return merged;
+  }
   const list = readStore();
   const idx = list.findIndex((p) => p.projectCode === code);
   if (idx < 0) return null;
@@ -199,6 +241,7 @@ export function importProject(raw: unknown): ProjectArchive {
     frontendPages: r.frontendPages ?? [],
     codeEvidence: r.codeEvidence ?? [],
     dataTables: r.dataTables ?? [],
+    dbConfig: r.dbConfig,
     sourceType: r.sourceType ?? 'manual',
     sourceUrl: r.sourceUrl,
   };

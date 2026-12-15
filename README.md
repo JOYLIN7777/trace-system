@@ -209,6 +209,7 @@ cd backend && mvn -DskipTests compile   # 已通过
 - 真实项目 digitwater（`D:/Project/Project-SZ-ww`：Vue2 `shenzhen-h5` + Spring Boot `digitwater-msa-hlzhxp`）解析验证：后端 30 个 Controller → 134 个接口，前端 132 条路由 / 60 个页面档案（35 个带 API 调用）/ 211 处 API 调用，前后端关联命中 94 个接口，自动生成 11 条业务链路（原 8 条）/ 3 篇运维手册 / 3 条 ADR / 181 条源码线索（国密 37、加密与签名 40、鉴权与安全 40、外部集成 40、数据与中间件 24）/ 6 张数据表。
 - 本轮（第九轮：登录鉴权 + 固定助手 + 源码线索 + 架构图）：**14 项全部通过**（前端路由页面 60 / 接口 134 / 业务链路 ≥ 8 / 国密主题命中含 SM2·SM4·sm-crypto·bouncycastle / `search_code` 检索国密与 SM4 并返回 `/code?topic=` 跳转 / `get_project_overview` 带 `codeEvidenceSummary` / 知识索引生成 `code` 单元 5 个）；原工具层 23 项与 `runAgent` 15 项回归全部通过。
 - 本轮（第十轮：真实 diff + SVN/Git 本地历史 + 上下文摘要 + 向量增量分片）：**26 项全部通过**（真实 `.svn/wc.db` 解析出 100 条版本变更且带改动文件清单、git reflog 解析出提交/作者/分支、统一 diff 解析增删行数与文件名、字段说明无「请求体（@RequestBody） DTO.field：」冗余前缀、`runAgent` 带 `contextSummary` 时插入 system 摘要且保留最近一轮原文、`syncProjectRag` 550 个分块按 120/批分 5 批提交且仅最后一批 `prune=true` + `keepKeys`）；原工具层 23 项、`runAgent` 15 项、真实项目导入 14 项回归全部通过。
+- 本轮（第十一轮：DTO 字段展开 + 数据库读取数据表 + 链接与交互修复）：**19 项全部通过**（YAML/properties 扁平化、`${VAR:default}` 展开、profile 优先级、dynamic-datasource 取 primary、非 PG/MySQL 数据源忽略、URL 密码脱敏；record DTO 字段展开、DTO 继承父类字段合并、`@Schema` 字段注释、Controller 内嵌 record 展开、缺失 DTO 类标注为对象；数据库不可达时回退源码实体推断并标注 `dbNote`）；原工具层 23 项、`runAgent` 15 项、真实项目导入 14 项、第十轮 26 项回归全部通过。Docker 内实测 `POST /api/v1/db/inspect`：连接 `jdbc:postgresql://localhost:5432/waterkb`（自动回退 `host.docker.internal`）读取 `waterkb.public` 19 张真实表；错误密码 / 非支持协议 / MySQL 驱动路径均返回 `ok=false` 与可读错误，未登录返回 401。
 
 ## 智能体使用说明
 
@@ -306,6 +307,31 @@ cd backend && mvn -DskipTests compile   # 已通过
 - **业务链路右侧快速跳转**：`ProjectFlows` 把每条链路作为 `WikiPage` 的 `toc`（`flow-<id>` 锚点 + `scroll-mt-24`），右侧 sticky 目录列出“序号 + 链路名”，滚动高亮、点击平滑定位。
 - **字段说明去冗余**：`parseParams` 展开 DTO 字段时说明只保留字段自身含义（去掉「请求体（@RequestBody） DTO.field：」前缀，非 DTO 参数去掉注解名）；`InterfaceDetail.cleanFieldDesc()` 兼容清理历史数据。
 - **助手打开时布局收紧**：`AppShell` 主内容容器在 `aiOpen` 时改为 `max-w-none px-4 py-5 sm:px-5`；`WikiPage` 在 `aiOpen` 时 `gap-4`、右侧目录 `w-32`、字号 `12px`、小节间距收紧，避免右侧大片空白同时保证内容显示完整。
+
+## 第十一轮新增：链接与跳转修复、助手交互、DTO 字段展开与数据库读取数据表
+
+### 链接与跳转定位修复
+- **助手回答 / 运维手册里的站内链接可点击**：`MarkdownLite` 原来只识别 `https?://` 外链，改为识别任意 `[文字](非空白)`；新增 `MdLink`（外链 `target="_blank"`，`/` 开头的站内路径走 `useNavigate()` 应用内跳转并保留 ctrl/meta 新开），链接文字支持嵌套 inline（加粗等）。
+- **架构页跳转数据与点击项一致**：
+  - `ProjectInterfaces` 支持 `?module=`（`useState(() => searchParams.get('module') ?? 'all')` + `useEffect` 同步 + 函数式 `setSearchParams` 保留 `open/module` 参数），架构图模块筛选跳转后只显示对应模块接口。
+  - `ProjectArchitecture` 支持 `?open=ADR-xxx` 与 `?open=PAGE-<urlencoded path>`：延迟 150ms 滚动到对应 ADR / 前端页面卡片并短暂高亮 `ring-2 ring-primary/40`（2.8 秒后清除）。
+- **运维手册列表预览格式化**：`ProjectOps` 卡片内容改用 `MarkdownLite` 渲染，`max-h-[76px]` 裁切 + 底部渐隐，不再露出 `###`、`**` 等原始语法。
+
+### 交互与助手面板
+- **切换项目不再挤压导航**：`Sidebar` 当前项目卡片改为 `relative`，项目列表以 `absolute left-full top-0 z-[90] ml-2 w-60` 在右侧弹出浮层（标题“切换项目（N）”、项目名 + `projectCode · N 接口`、`max-h-[60vh]` 可滚动）；点外部 / Esc / 切换项目自动关闭。
+- **问助手按钮可收起**：`ProjectOverview` 的 Hero 按钮与“从这里开始”卡片改为 toggle（文案在“问助手 / 收起助手”间切换），与顶栏按钮一致。
+- **助手面板可拖动调宽**：`AiAssistant` 左侧加 2px 拖柄（hover 高亮、`cursor-col-resize`），宽度范围 320–860（不超过视口 72%），松手写入 `localStorage(trace-ai-width)`，双击拖柄恢复默认 420。
+- **助手滚动位置记忆**：按项目 + 页签记录 `{top, atBottom}`（`trace-ai-scroll`，滚动防抖 180ms 保存）；默认停在最新消息位置；若用户上翻查看历史，再次打开助手 / 切回项目时恢复上次位置；新提问与新会话重置为跟随底部。
+
+### DTO 字段展开识别
+- **前端解析**（`lib/projectImport.ts`）：`parseJavaClass` 支持普通 class 字段与 `record` 构造参数、提取 `extends` 父类；`analyzeSource` 先读全部 Controller 收集参数引用的自定义类型，按类名索引优先读取被引用 DTO 文件（`limits.dtos` 默认 240，GitHub 导入 15→240），递归合并父类字段（父类在前、子类覆盖同名），并纳入 Controller 内嵌 `record`（如 `MemorySaveDTO`）；泛型含空格（`Map<String, String>`）参数类型解析修复；找不到类定义的 DTO 明确标注为「请求体对象 XxxDTO（未在源码中找到该类字段定义）」，不再伪装成普通字段。
+- **内置样例生成脚本**（`scripts/generate_rag_archive.py`）：新增 `extract_type_slices / parse_java_class / collect_dto_classes / expand_dto_fields`，扫描 `src/main/java` 全部类（含 Controller 内嵌 record）展开 DTO 字段，重跑生成 `frontend/src/api/rag-archive.generated.ts`（88 个扫描接口 0 个未展开 DTO，`RolePermissionSaveDTO` 展开为 `permissions` + `roleName`）。
+
+### 数据表改为连接代码数据库读取
+- **后端**：新增 `POST /api/v1/db/inspect`（`DbInspectController` / `DbInspectService`，需登录）——仅接受 `jdbc:postgresql:` / `jdbc:mysql:`，拒绝含本地文件读取/反序列化危险参数的连接串；只执行只读元数据查询（PostgreSQL 查 `pg_class + obj_description`，MySQL 查 `information_schema.TABLES`），返回 `{ ok, dbType, dbName, host, tables[{name, comment, columns}], error, latencyMs }`，总超时 15 秒，不记录密码；Docker 部署下连接串为 `localhost/127.0.0.1` 时自动回退尝试 `host.docker.internal`；`pom.xml` 新增 `mysql-connector-j`（MySQL 8 自动带 `allowPublicKeyRetrieval=true`）。
+- **前端**：新增 `lib/dbInspect.ts`——解析 `application*.yml / yaml / properties`（含 `bootstrap*`、`spring.datasource.*`、`druid`、`master` 与 `dynamic-datasource` 取 `primary`）的 `spring.datasource`，展开 `${VAR:default}` 占位符默认值，按 profile 优先级（激活 profile > dev/local > 其他 > 默认）合并，只接受 PostgreSQL/MySQL；导入时（本地文件夹 / GitHub）先调 `/api/v1/db/inspect`，成功则用真实表清单与表注释生成数据表档案（`source: 'db'` + 字段数），失败或无配置回退 `scanDataTables`（`source: 'entity' | 'sql'`），并在导入预览显示 `dbNote`（成功绿色 / 回退灰色）。
+- **架构页“从数据库同步”**：数据表区块右上角新增按钮，弹框可确认/修改 JDBC 连接串、用户名、密码、schema，连接成功写回 `dataTables` 与 `dbConfig`（含最近同步说明与时间），保留已有表的模块/负责人；内置样例项目通过 `trace-builtin-overrides` 本地覆盖写入，不改 mock 源数据。
+- **内置样例数据表更新**：`mock.ts` 的 `dataTables` 更新为 water-kb-rag 真实数据库 `waterkb.public` 的 19 张表（含 `sql_datasource`、`sql_tool`、`user_memory`、`vector_store` 等，字段数来自真实元数据）。
 
 ## 已清理的旧文件
 

@@ -66,12 +66,38 @@ export interface FieldDictItem {
   description: string;
 }
 
+/** 数据表来源：db=连接代码数据库读取，entity=源码实体推断，sql=SQL 建表语句识别，manual=人工登记 */
+export type DataTableSource = 'db' | 'entity' | 'sql' | 'manual';
+
 /** 数据表档案：把接口、模块与数据库表关联起来 */
 export interface DataTableArchive {
   name: string;
   desc: string;
   module: string;
   owner: string;
+  /** 来源（数据库读取 / 源码实体推断 / SQL 识别 / 人工登记） */
+  source?: DataTableSource;
+  /** 字段数量（来自数据库元数据时可用） */
+  columns?: number;
+}
+
+/** 项目数据库配置（从 application*.yml / properties 解析得到，用于连接数据库读取真实表清单） */
+export interface ProjectDbConfig {
+  /** JDBC 连接串（已展开占位符默认值） */
+  url: string;
+  username: string;
+  password?: string;
+  /** 指定 schema（可选） */
+  schema?: string;
+  /** 解析到的配置文件相对路径 */
+  sourceFile?: string;
+  /** 最近一次连接成功时的数据库名与类型 */
+  dbName?: string;
+  dbType?: string;
+  /** 最近一次同步结果说明 */
+  note?: string;
+  /** 最近一次同步时间 */
+  syncedAt?: string;
 }
 
 /** 架构链路：把项目架构拆成有序步骤，便于新人顺着读 */
@@ -165,8 +191,10 @@ export interface ProjectArchive {
   frontendPages?: FrontendPageArchive[];
   /** 源码线索（导入时扫描源码得到的关键词命中证据） */
   codeEvidence?: CodeEvidence[];
-  /** 数据表档案（导入时从 Entity / SQL 识别的表） */
+  /** 数据表档案（优先连接代码数据库读取，连接失败回退 Entity / SQL 识别） */
   dataTables?: DataTableArchive[];
+  /** 项目数据库配置（导入时从配置文件解析，架构页可据此从数据库同步表清单） */
+  dbConfig?: ProjectDbConfig;
   /** 项目来源：手动填写 / 本地文件夹导入 / GitHub 地址导入 */
   sourceType?: 'manual' | 'local' | 'github';
   /** 来源地址（GitHub 仓库地址或本地文件夹名） */

@@ -27,7 +27,9 @@ const changeStatusVariant: Record<ChangeStatus, 'success' | 'warning' | 'default
 export default function ProjectOverview() {
   const { code } = useParams<{ code: string }>();
   const navigate = useNavigate();
+  const aiOpen = useUIStore((s) => s.aiOpen);
   const setAiOpen = useUIStore((s) => s.setAiOpen);
+  const toggleAi = () => setAiOpen(!aiOpen);
   const scope = useMemo(() => getProjectScope(code), [code]);
 
   if (!scope || !code) {
@@ -89,8 +91,8 @@ export default function ProjectOverview() {
             <Button className="h-9 gap-1.5 rounded-lg px-4 text-[13px]" onClick={() => navigate(`${base}/guide`)}>
               <Compass className="h-4 w-4" /> 开始8步导读
             </Button>
-            <Button variant="outline" className="h-9 gap-1.5 rounded-lg px-4 text-[13px]" onClick={() => setAiOpen(true)}>
-              <MessageCircleQuestion className="h-4 w-4" /> 问助手
+            <Button variant="outline" className="h-9 gap-1.5 rounded-lg px-4 text-[13px]" onClick={toggleAi}>
+              <MessageCircleQuestion className="h-4 w-4" /> {aiOpen ? '收起助手' : '问助手'}
             </Button>
           </div>
         </div>
@@ -214,7 +216,10 @@ export default function ProjectOverview() {
               tone: 'bg-warning/10 text-warning',
             },
             {
-              icon: MessageCircleQuestion, title: '问助手', desc: '打开知识助手，输入疑问句查是否改过、相关业务逻辑', onClick: () => setAiOpen(true),
+              icon: MessageCircleQuestion,
+              title: aiOpen ? '收起助手' : '问助手',
+              desc: aiOpen ? '收起右侧知识助手，恢复完整内容区' : '打开知识助手，输入疑问句查是否改过、相关业务逻辑',
+              onClick: toggleAi,
               tone: 'bg-primary/10 text-primary',
             },
             {

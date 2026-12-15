@@ -22,8 +22,19 @@ export default function ProjectInterfaces() {
   const [searchParams, setSearchParams] = useSearchParams();
   const scope = useMemo(() => getProjectScope(code), [code]);
   const [kw, setKw] = useState('');
-  const [mod, setMod] = useState('all');
+  /** 模块筛选：支持从架构图等处带 ?module=xxx 进入，直接过滤到对应模块 */
+  const [mod, setMod] = useState(() => searchParams.get('module') ?? 'all');
   const [limit, setLimit] = useState(40);
+
+  const modules = useMemo(
+    () => (scope ? Array.from(new Set(scope.interfaces.map((a) => a.module))) : []),
+    [scope],
+  );
+
+  useEffect(() => {
+    const m = searchParams.get('module');
+    if (m !== null) setMod(m);
+  }, [searchParams]);
 
   useEffect(() => {
     setLimit(40);
@@ -43,12 +54,27 @@ export default function ProjectInterfaces() {
     ? scope.interfaces.find((a) => a.interfaceId === open || String(a.id) === open) ?? null
     : null;
 
-  const modules = Array.from(new Set(scope.interfaces.map((a) => a.module)));
+  /** URL 里带了不存在的模块名时回退到"全部"，避免空列表 */
+  const effectiveMod = mod === 'all' || modules.includes(mod) ? mod : 'all';
+
   const q = kw.trim().toLowerCase();
   const list = scope.interfaces.filter((a) => {
     const hay = `${a.interfaceId}${a.name}${a.path}${a.summary}${a.detailRules}${a.module}${a.owner}${a.relatedTables.join(' ')}`.toLowerCase();
-    return (!q || hay.includes(q)) && (mod === 'all' || a.module === mod);
+    return (!q || hay.includes(q)) && (effectiveMod === 'all' || a.module === effectiveMod);
   });
+
+  const selectMod = (m: string) => {
+    setMod(m);
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        if (m === 'all') next.delete('module');
+        else next.set('module', m);
+        return next;
+      },
+      { replace: true },
+    );
+  };
 
   return (
     <WikiPage
@@ -75,10 +101,10 @@ export default function ProjectInterfaces() {
         </div>
         <div className="flex flex-wrap gap-1.5">
           <button
-            onClick={() => setMod('all')}
+            onClick={() => selectMod('all')}
             className={cn(
               'rounded-full px-3 py-1 text-xs transition-colors',
-              mod === 'all' ? 'bg-primary text-primary-foreground' : 'bg-muted text-muted-foreground hover:bg-accent hover:text-foreground',
+              effectiveMod === 'all' ? 'bg-primary text-primary-foreground' : 'bg-muted text-muted-foreground hover:bg-accent hover:text-foreground',
             )}
           >
             全部 {scope.interfaces.length}
@@ -86,10 +112,10 @@ export default function ProjectInterfaces() {
           {modules.map((m) => (
             <button
               key={m}
-              onClick={() => setMod(m)}
+              onClick={() => selectMod(m)}
               className={cn(
                 'rounded-full px-3 py-1 text-xs transition-colors',
-                mod === m ? 'bg-primary text-primary-foreground' : 'bg-muted text-muted-foreground hover:bg-accent hover:text-foreground',
+                effectiveMod === m ? 'bg-primary text-primary-foreground' : 'bg-muted text-muted-foreground hover:bg-accent hover:text-foreground',
               )}
             >
               {m}
@@ -110,7 +136,13 @@ export default function ProjectInterfaces() {
           {list.slice(0, limit).map((a) => (
             <button
               key={a.id}
-              onClick={() => setSearchParams({ open: a.interfaceId })}
+              onClick={() =>
+                setSearchParams((prev) => {
+                  const next = new URLSearchParams(prev);
+                  next.set('open', a.interfaceId);
+                  return next;
+                })
+              }
               className="group flex w-full items-start gap-3.5 px-4 py-3.5 text-left transition-colors hover:bg-muted/30"
             >
               <span className={cn('mt-0.5 w-[46px] shrink-0 rounded-md py-0.5 text-center font-mono text-[10px] font-bold', methodColor[a.method])}>
@@ -152,7 +184,15 @@ export default function ProjectInterfaces() {
         projectCode={code}
         fieldDict={target?.fields ?? []}
         open={!!target}
-        onOpenChange={(v) => { if (!v) setSearchParams({}); }}
+        onOpenChange={(v) => {
+          if (!v) {
+            setSearchParams((prev) => {
+              const next = new URLSearchParams(prev);
+              next.delete('open');
+              return next;
+            });
+          }
+        }}
       />
     </WikiPage>
   );

@@ -1,16 +1,61 @@
-import { useMemo } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
-import { ArrowDown, ArrowRight, Database, Boxes, GitBranch, Globe, Code2, MonitorSmartphone, Server } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { ArrowDown, ArrowRight, Database, Boxes, GitBranch, Globe, Code2, MonitorSmartphone, RefreshCw, Loader2, Server } from 'lucide-react';
+import { toast } from 'sonner';
 import { Card } from '@/components/ui/card';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { WikiPage, WikiSection, WikiEmpty } from '@/components/wiki/WikiPage';
 import { getProjectScope, DEFAULT_PROJECT_CODE } from '@/lib/project';
+import { updateProject } from '@/lib/projectStore';
+import { dataTablesFromInspect, inspectDatabase, maskDbUrl } from '@/lib/dbInspect';
 import { cn } from '@/lib/utils';
 
 /** 系统架构：核心链路 + 技术分层 + 架构决策 + 前端页面 + 模块地图 + 数据表，用右侧目录快速跳转 */
 export default function ProjectArchitecture() {
   const { code } = useParams<{ code: string }>();
   const navigate = useNavigate();
-  const scope = useMemo(() => getProjectScope(code), [code]);
+  const [searchParams] = useSearchParams();
+  const [refreshTick, setRefreshTick] = useState(0);
+  const scope = useMemo(() => getProjectScope(code), [code, refreshTick]);
+  /** 从助手/链接带 ?open=ADR-004 或 ?open=PAGE-%2Fxxx 进入时，滚动定位并短暂高亮对应条目 */
+  const open = searchParams.get('open') ?? '';
+  const [focusId, setFocusId] = useState<string | null>(null);
+  // 从数据库同步数据表弹框
+  const [dbOpen, setDbOpen] = useState(false);
+  const [dbUrl, setDbUrl] = useState('');
+  const [dbUser, setDbUser] = useState('');
+  const [dbPass, setDbPass] = useState('');
+  const [dbSchema, setDbSchema] = useState('');
+  const [dbBusy, setDbBusy] = useState(false);
+  const [dbError, setDbError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!open || !scope) return;
+    let targetId = '';
+    if (open.startsWith('ADR-')) {
+      targetId = `adr-${open}`;
+    } else if (open.startsWith('PAGE-')) {
+      let p = open.slice(5);
+      try {
+        p = decodeURIComponent(p);
+      } catch {
+        // 已是解码后的路径，忽略
+      }
+      const idx = (scope.project.frontendPages ?? []).findIndex((pg) => pg.path === p);
+      if (idx >= 0) targetId = `page-${idx}`;
+    }
+    if (!targetId) return;
+    const timer = window.setTimeout(() => {
+      const el = document.getElementById(targetId);
+      if (!el) return;
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      setFocusId(targetId);
+      window.setTimeout(() => setFocusId((cur) => (cur === targetId ? null : cur)), 2800);
+    }, 150);
+    return () => window.clearTimeout(timer);
+  }, [open, scope, code]);
 
   if (!scope || !code) {
     return (
@@ -73,6 +118,82 @@ export default function ProjectArchitecture() {
     { id: 'tables', label: '数据表' },
     { id: 'code', label: '源码线索' },
   ];
+
+  const dbConfig = project.dbConfig;
+
+  /** 打开「从数据库同步」弹框：默认带入导入时解析到的数据源配置 */
+  const openDbSync = () => {
+    setDbUrl(dbConfig?.url ?? '');
+    setDbUser(dbConfig?.username ?? '');
+    setDbPass(dbConfig?.password ?? '');
+    setDbSchema(dbConfig?.schema ?? '');
+    setDbError(null);
+    setDbOpen(true);
+  };
+
+  /** 连接代码数据库读取真实表清单，并写回项目档案 */
+  const runDbSync = async () => {
+    const url = dbUrl.trim();
+    if (!url) {
+      setDbError('请填写 JDBC 连接串（如 jdbc:postgresql://localhost:5432/waterkb 或 jdbc:mysql://localhost:3306/db）');
+      return;
+    }
+    if (!/^jdbc:(postgresql|mysql):/i.test(url)) {
+      setDbError('仅支持 jdbc:postgresql: 或 jdbc:mysql: 开头的连接串');
+      return;
+    }
+    setDbBusy(true);
+    setDbError(null);
+    const resp = await inspectDatabase({
+      url,
+      username: dbUser.trim(),
+      password: dbPass,
+      schema: dbSchema.trim() || undefined,
+    });
+    setDbBusy(false);
+    if (!resp.ok) {
+      setDbError(resp.error || '连接数据库失败');
+      return;
+    }
+    if (resp.tables.length === 0) {
+      setDbError(`已连接数据库 ${resp.dbName || ''}，但未读取到任何表（请确认库名或 schema 是否正确）`);
+      return;
+    }
+    const oldByName = new Map(tables.map((t) => [t.name, t]));
+    const merged = dataTablesFromInspect(resp, project.owner).map((t) => {
+      const old = oldByName.get(t.name);
+      if (!old) return t;
+      const newDescIsGeneric = !t.desc || t.desc.startsWith('数据库表（');
+      return {
+        ...t,
+        desc: newDescIsGeneric && old.desc ? old.desc : t.desc,
+        module: old.module || t.module,
+        owner: old.owner || t.owner,
+      };
+    });
+    const note = `已连接代码数据库 ${resp.dbName}（${resp.dbType}）读取 ${merged.length} 张真实表`;
+    const saved = updateProject(code, {
+      dataTables: merged,
+      dbConfig: {
+        url,
+        username: dbUser.trim(),
+        password: dbPass,
+        schema: dbSchema.trim() || undefined,
+        sourceFile: dbConfig?.sourceFile,
+        dbName: resp.dbName,
+        dbType: resp.dbType,
+        note,
+        syncedAt: new Date().toISOString(),
+      },
+    });
+    if (!saved) {
+      setDbError('保存失败：项目不存在或已下线');
+      return;
+    }
+    setRefreshTick((n) => n + 1);
+    setDbOpen(false);
+    toast.success(note);
+  };
 
   return (
     <WikiPage
@@ -287,7 +408,14 @@ export default function ProjectArchitecture() {
         ) : (
           <div className="space-y-3">
             {adrs.map((a) => (
-              <article key={a.code} className="rounded-xl border bg-card p-4 sm:p-5">
+              <article
+                key={a.code}
+                id={`adr-${a.code}`}
+                className={cn(
+                  'scroll-mt-24 rounded-xl border bg-card p-4 transition-shadow sm:p-5',
+                  focusId === `adr-${a.code}` && 'border-primary ring-2 ring-primary/40',
+                )}
+              >
                 <div className="flex flex-wrap items-center gap-2.5">
                   <span className="rounded-md bg-violet-500/10 px-2 py-0.5 font-mono text-[11px] font-semibold text-violet-700">
                     {a.code}
@@ -323,8 +451,15 @@ export default function ProjectArchitecture() {
           />
         ) : (
           <div className="grid gap-3 sm:grid-cols-2">
-            {frontendPages.map((pg) => (
-              <div key={pg.path} className="rounded-xl border bg-card p-4">
+            {frontendPages.map((pg, idx) => (
+              <div
+                key={pg.path}
+                id={`page-${idx}`}
+                className={cn(
+                  'scroll-mt-24 rounded-xl border bg-card p-4 transition-shadow',
+                  focusId === `page-${idx}` && 'border-primary ring-2 ring-primary/40',
+                )}
+              >
                 <div className="flex items-start justify-between gap-2">
                   <h3 className="flex min-w-0 items-center gap-2 text-[14px] font-semibold">
                     <Globe className="h-3.5 w-3.5 shrink-0 text-teal-600" />
@@ -408,11 +543,31 @@ export default function ProjectArchitecture() {
       </WikiSection>
 
       {/* 数据表 */}
-      <WikiSection id="tables" title="数据表" hint={`${tables.length} 张表 · 来自导入识别的数据表与接口档案的"关联数据表"`}>
+      <WikiSection
+        id="tables"
+        title="数据表"
+        hint={`${tables.length} 张表 · 优先连接代码数据库读取，连接失败回退源码实体 / SQL 识别`}
+        extra={
+          <Button variant="outline" size="sm" className="h-7 gap-1 px-2 text-[11px]" onClick={openDbSync}>
+            <RefreshCw className="h-3 w-3" /> 从数据库同步
+          </Button>
+        }
+      >
+        {(dbConfig?.note || dbConfig?.url) && (
+          <p className="mb-3 rounded-md border bg-muted/30 px-3 py-2 text-[12px] leading-5 text-muted-foreground">
+            {dbConfig.note || '已解析到数据源配置'}
+            {dbConfig.url ? (
+              <span className="ml-1 font-mono text-[11px]">
+                · {maskDbUrl(dbConfig.url)}
+                {dbConfig.sourceFile ? `（${dbConfig.sourceFile}）` : ''}
+              </span>
+            ) : null}
+          </p>
+        )}
         {tables.length === 0 ? (
           <WikiEmpty
             title="还没有登记数据表"
-            hint="导入项目时若源码里存在 @TableName 注解、Entity 类或 CREATE TABLE 语句会自动识别；也可以在接口档案里登记关联数据表。"
+            hint="导入项目时会优先解析 application*.yml / properties 中的数据源并连接数据库读取真实表；连接失败时回退按源码里的 @TableName 注解、Entity 类或 CREATE TABLE 语句识别。也可以点右上角「从数据库同步」手动填写连接信息。"
           />
         ) : (
         <Card className="overflow-x-auto p-0">
@@ -421,6 +576,7 @@ export default function ProjectArchitecture() {
               <tr>
                 <th className="px-5 py-2.5 font-medium">表名</th>
                 <th className="px-4 py-2.5 font-medium">说明</th>
+                <th className="px-4 py-2.5 font-medium">来源</th>
                 <th className="px-4 py-2.5 font-medium">所属模块</th>
                 <th className="px-4 py-2.5 font-medium">关联接口</th>
               </tr>
@@ -428,6 +584,8 @@ export default function ProjectArchitecture() {
             <tbody className="divide-y">
               {tables.map((t) => {
                 const related = interfaces.filter((a) => a.relatedTables.includes(t.name));
+                const srcLabel =
+                  t.source === 'db' ? '数据库' : t.source === 'sql' ? 'SQL 建表' : t.source === 'entity' ? '源码实体' : '人工登记';
                 return (
                   <tr key={t.name} className="align-top transition-colors hover:bg-muted/20">
                     <td className="whitespace-nowrap px-5 py-3">
@@ -435,8 +593,25 @@ export default function ProjectArchitecture() {
                         <Database className="h-3 w-3 text-warning" /> {t.name}
                       </span>
                     </td>
-                    <td className="px-4 py-3 text-[13px] leading-6 text-muted-foreground">{t.desc}</td>
-                    <td className="whitespace-nowrap px-4 py-3 text-[12px]">{t.module}</td>
+                    <td className="px-4 py-3 text-[13px] leading-6 text-muted-foreground">
+                      {t.desc}
+                      {typeof t.columns === 'number' && t.columns > 0 && (
+                        <span className="ml-1 text-[11px] text-muted-foreground/70">（{t.columns} 个字段）</span>
+                      )}
+                    </td>
+                    <td className="whitespace-nowrap px-4 py-3">
+                      <span
+                        className={cn(
+                          'inline-flex rounded px-1.5 py-0.5 text-[10px] font-medium',
+                          t.source === 'db'
+                            ? 'bg-emerald-500/10 text-emerald-700'
+                            : 'bg-muted text-muted-foreground',
+                        )}
+                      >
+                        {srcLabel}
+                      </span>
+                    </td>
+                    <td className="whitespace-nowrap px-4 py-3 text-[12px]">{t.module || '—'}</td>
                     <td className="px-4 py-3">
                       <div className="flex flex-wrap gap-1.5">
                         {related.map((a) => (
@@ -458,6 +633,73 @@ export default function ProjectArchitecture() {
         </Card>
         )}
       </WikiSection>
+
+      {/* 从数据库同步弹框 */}
+      <Dialog open={dbOpen} onOpenChange={(v) => !dbBusy && setDbOpen(v)}>
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-[16px]">
+              <Database className="h-4 w-4 text-primary" /> 从数据库同步数据表
+            </DialogTitle>
+            <DialogDescription className="text-xs leading-5">
+              连接代码配置的数据库，读取真实表清单与表注释。仅支持 PostgreSQL / MySQL，只执行只读查询；连接失败不会修改现有数据表。
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3">
+            <div className="space-y-1">
+              <label className="text-xs font-medium">JDBC 连接串</label>
+              <Input
+                value={dbUrl}
+                onChange={(e) => setDbUrl(e.target.value)}
+                placeholder="jdbc:postgresql://localhost:5432/waterkb"
+                className="font-mono text-[12px]"
+              />
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <label className="text-xs font-medium">用户名</label>
+                <Input value={dbUser} onChange={(e) => setDbUser(e.target.value)} placeholder="postgres" className="font-mono text-[12px]" />
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs font-medium">密码</label>
+                <Input
+                  type="password"
+                  value={dbPass}
+                  onChange={(e) => setDbPass(e.target.value)}
+                  placeholder="数据库密码"
+                  className="font-mono text-[12px]"
+                />
+              </div>
+            </div>
+            <div className="space-y-1">
+              <label className="text-xs font-medium">Schema（选填）</label>
+              <Input
+                value={dbSchema}
+                onChange={(e) => setDbSchema(e.target.value)}
+                placeholder="PostgreSQL 默认 public；MySQL 默认当前库"
+                className="font-mono text-[12px]"
+              />
+            </div>
+            <p className="text-[11px] leading-5 text-muted-foreground">
+              部署在 Docker 中时，连接串里的 localhost 会自动尝试宿主机地址 host.docker.internal。连接信息只保存在本机浏览器。
+            </p>
+            {dbError && (
+              <p className="rounded-md border border-destructive/30 bg-destructive/5 px-2.5 py-1.5 text-[12px] leading-5 text-destructive">
+                {dbError}
+              </p>
+            )}
+          </div>
+          <div className="flex items-center justify-end gap-2 pt-1">
+            <Button variant="outline" size="sm" onClick={() => setDbOpen(false)} disabled={dbBusy}>
+              取消
+            </Button>
+            <Button size="sm" onClick={runDbSync} disabled={dbBusy} className="gap-1.5">
+              {dbBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
+              {dbBusy ? '正在连接数据库…' : '连接并同步'}
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
 
       {/* 源码线索 */}
       <WikiSection

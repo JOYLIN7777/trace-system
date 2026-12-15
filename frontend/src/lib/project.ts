@@ -189,7 +189,7 @@ export function getProjectScope(code: string | undefined): ProjectScope | null {
     flows: isDefault
       ? businessFlows.filter((f) => (f.projectCode ?? DEFAULT_PROJECT_CODE) === projectCode)
       : userArchive!.flows,
-    tables: isDefault ? dataTables : (project.dataTables ?? []),
+    tables: project.dataTables && project.dataTables.length > 0 ? project.dataTables : isDefault ? dataTables : [],
   };
 
   return {

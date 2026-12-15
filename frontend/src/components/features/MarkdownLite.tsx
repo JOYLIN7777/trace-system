@@ -1,18 +1,47 @@
 import type { ReactNode } from 'react';
+import { useNavigate } from 'react-router-dom';
 
 /**
  * 轻量但完整的 Markdown 渲染（助手回答 / 运维手册 / 详情正文通用）：
- * 支持标题、段落（保留换行与 <br>）、粗体、斜体、删除线、行内代码、链接、
+ * 支持标题、段落（保留换行与 <br>）、粗体、斜体、删除线、行内代码、链接（外链新窗口 / 站内链接应用内跳转）、
  * 代码块、引用块（可嵌套列表）、无序/有序列表（按缩进嵌套）、GFM 表格、分割线。
  * 不引第三方依赖，避免包体积膨胀；全部输出 React 节点，天然防 XSS。
  */
+
+/** 链接：外链新窗口打开；站内路径（/projects/...）走前端路由，不刷新页面 */
+function MdLink({ href, children }: { href: string; children: ReactNode }) {
+  const navigate = useNavigate();
+  const cls = 'text-primary underline underline-offset-2 break-all';
+  const isInternal = href.startsWith('/') && !href.startsWith('//');
+  if (!isInternal) {
+    return (
+      <a href={href} target="_blank" rel="noreferrer noopener" className={cls}>
+        {children}
+      </a>
+    );
+  }
+  return (
+    <a
+      href={href}
+      className={cls}
+      onClick={(e) => {
+        if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+        e.preventDefault();
+        navigate(href);
+      }}
+    >
+      {children}
+    </a>
+  );
+}
 
 /** 行内格式：`code`、**加粗**、*斜体*、~~删除线~~、[文字](链接)、<br> 换行 */
 function inline(text: string, keyPrefix: string, depth = 0): ReactNode[] {
   const out: ReactNode[] = [];
   // 先统一换行标签，便于后面按行拆分
   const normalized = text.replace(/<br\s*\/?>/gi, '\n');
-  const re = /(`[^`]+`|\*\*[^*]+\*\*|__[^_]+__|~~[^~]+~~|\[[^\]]+\]\((https?:\/\/[^\s)]+)\))/g;
+  // 链接同时支持 http(s) 外链与站内相对路径（/projects/...、/api/... 等）
+  const re = /(`[^`]+`|\*\*[^*]+\*\*|__[^_]+__|~~[^~]+~~|\[[^\]]+\]\([^)\s]+\))/g;
   let last = 0;
   let m: RegExpExecArray | null;
   let k = 0;
@@ -49,19 +78,13 @@ function inline(text: string, keyPrefix: string, depth = 0): ReactNode[] {
         </del>,
       );
     } else {
-      // 链接 [文字](url)
-      const lm = /^\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)$/.exec(tok);
+      // 链接 [文字](url)：外链新窗口，站内相对路径走应用内路由
+      const lm = /^\[([^\]]+)\]\(([^)\s]+)\)$/.exec(tok);
       if (lm) {
         out.push(
-          <a
-            key={`${keyPrefix}-a${k++}`}
-            href={lm[2]}
-            target="_blank"
-            rel="noreferrer noopener"
-            className="text-primary underline underline-offset-2 break-all"
-          >
-            {lm[1]}
-          </a>,
+          <MdLink key={`${keyPrefix}-a${k++}`} href={lm[2]}>
+            {depth < 2 ? inline(lm[1], `${keyPrefix}-li${k}`, depth + 1) : lm[1]}
+          </MdLink>,
         );
       } else {
         out.push(tok);

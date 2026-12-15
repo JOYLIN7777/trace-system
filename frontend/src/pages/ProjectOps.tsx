@@ -7,6 +7,7 @@ import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription,
 } from '@/components/ui/dialog';
 import { RunbookContent } from '@/components/features/RunbookContent';
+import { MarkdownLite } from '@/components/features/MarkdownLite';
 import { WikiPage } from '@/components/wiki/WikiPage';
 import { getProjectScope } from '@/lib/project';
 import { cn, relativeTime } from '@/lib/utils';
@@ -86,7 +87,13 @@ export default function ProjectOps() {
                       <Badge variant="outline" className="text-[10px] font-normal">{r.category}</Badge>
                       <Badge variant={severityVariant[r.severity]} className="text-[10px]">严重度 {r.severity}</Badge>
                     </div>
-                    <p className="mt-1.5 line-clamp-2 text-[13px] leading-6 text-muted-foreground">{r.content}</p>
+                    {/* 预览按 Markdown 格式化渲染（标题/列表/粗体/表格），超出高度裁切并渐隐，避免把 ###、** 这类原始语法直接露出来 */}
+                    <div className="relative mt-2 max-h-[76px] overflow-hidden text-[13px] leading-6 text-muted-foreground">
+                      <div className="pointer-events-none">
+                        <MarkdownLite text={r.content} className="space-y-1 text-[13px] leading-6 text-muted-foreground" />
+                      </div>
+                      <div className="pointer-events-none absolute inset-x-0 bottom-0 h-6 bg-gradient-to-t from-card to-transparent" />
+                    </div>
                     <div className="mt-2 text-[11px] text-muted-foreground">
                       负责人 {r.owner} · 更新于 {relativeTime(r.updatedAt)}
                     </div>
