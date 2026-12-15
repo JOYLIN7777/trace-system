@@ -1,0 +1,29 @@
+# 依赖与构建产物
+node_modules/
+dist/
+target/
+*.class
+*.jar
+!.mvn/wrapper/maven-wrapper.jar
+
+# 环境与本地配置
+.env
+.env.local
+*.local
+
+# IDE
+.idea/
+.vscode/
+*.iml
+
+# 日志与系统文件
+*.log
+.DS_Store
+Thumbs.db
+
+# 工作区临时数据
+.workbuddy/
+.workbuddy-ai/
+
+# 构建缓存
+*.tsbuildinfo

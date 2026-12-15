@@ -1,0 +1,227 @@
+/**
+ * 项目仓库：内置样例项目（mock）+ 用户在浏览器里新建/导入的项目（localStorage 持久化）。
+ * 后端就绪后，这一层替换为 /api/projects 的读写即可，页面组件不用改。
+ */
+import {
+  projectArchives,
+  interfaceArchives,
+  changeRecords,
+  opsRunbooks,
+  businessFlows,
+  dataTables,
+} from '@/api/mock';
+import type {
+  ProjectArchive, ArchiveStatus, ModuleItem, AdrItem,
+  InterfaceArchive, ChangeRecord, OpsRunbook, BusinessFlow,
+} from '@/types';
+
+const STORAGE_KEY = 'trace-user-projects';
+
+/** 新建项目表单 */
+export interface CreateProjectInput {
+  projectCode: string;
+  projectName: string;
+  description: string;
+  owner: string;
+  status?: ArchiveStatus;
+  techStack: string[];
+  modules?: ModuleItem[];
+  glossary?: Array<{ term: string; meaning: string }>;
+  setupSteps?: string[];
+  dependencies?: string[];
+  accessEntry?: string;
+  adrs?: AdrItem[];
+  sourceType?: 'manual' | 'local' | 'github';
+  sourceUrl?: string;
+}
+
+/** 校验项目编码：小写字母、数字、短横线，2-40位 */
+export function validateProjectCode(code: string): string | null {
+  const c = code.trim();
+  if (!c) return '项目编码不能为空';
+  if (!/^[a-z0-9][a-z0-9-]{1,39}$/.test(c)) return '项目编码只能用小写字母、数字、短横线，2-40位，且以字母或数字开头';
+  if (getAllProjects().some((p) => p.projectCode === c)) return `项目编码「${c}」已存在，换一个`;
+  return null;
+}
+
+function readStore(): ProjectArchive[] {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return [];
+    const list = JSON.parse(raw);
+    return Array.isArray(list) ? (list as ProjectArchive[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeStore(list: ProjectArchive[]) {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(list));
+  } catch {
+    // 存储不可用（隐私模式等）时静默降级为仅本次会话有效
+  }
+}
+
+/** 用户自建/导入的项目 */
+export function getUserProjects(): ProjectArchive[] {
+  return readStore();
+}
+
+/** 全部项目：内置样例在前，自建项目按创建时间倒序在后 */
+export function getAllProjects(): ProjectArchive[] {
+  const user = getUserProjects().sort((a, b) => (b.createdAt ?? '').localeCompare(a.createdAt ?? ''));
+  return [...projectArchives, ...user];
+}
+
+export function isUserProject(code: string): boolean {
+  return readStore().some((p) => p.projectCode === code);
+}
+
+/** 新建项目：写入 localStorage 并返回项目档案 */
+export function createProject(input: CreateProjectInput): ProjectArchive {
+  const now = new Date().toISOString();
+  const project: ProjectArchive = {
+    id: Date.now(),
+    projectCode: input.projectCode.trim(),
+    projectName: input.projectName.trim(),
+    description: input.description.trim(),
+    owner: input.owner.trim() || '未指定',
+    status: input.status ?? '使用中',
+    techStack: input.techStack.map((t) => t.trim()).filter(Boolean),
+    moduleCount: input.modules?.length ?? 0,
+    createdAt: now,
+    modules: input.modules?.filter((m) => m.name.trim()) ?? [],
+    glossary: input.glossary?.filter((g) => g.term.trim()) ?? [],
+    setupSteps: input.setupSteps?.filter(Boolean) ?? [],
+    dependencies: input.dependencies?.filter(Boolean) ?? [],
+    accessEntry: input.accessEntry?.trim() || undefined,
+    adrs: input.adrs?.filter((a) => a.code.trim() || a.title.trim()) ?? [],
+    sourceType: input.sourceType ?? 'manual',
+    sourceUrl: input.sourceUrl,
+  };
+  const list = readStore();
+  list.push(project);
+  writeStore(list);
+  return project;
+}
+
+/** 导入 JSON 项目档案（结构同 ProjectArchive，至少要有 projectCode / projectName） */
+export function importProject(raw: unknown): ProjectArchive {
+  if (!raw || typeof raw !== 'object') throw new Error('不是合法的 JSON 对象');
+  const r = raw as Partial<ProjectArchive>;
+  if (!r.projectCode || !r.projectName) throw new Error('缺少必填字段：projectCode / projectName');
+  const err = validateProjectCode(r.projectCode);
+  if (err) throw new Error(err);
+  const project: ProjectArchive = {
+    id: Date.now(),
+    projectCode: r.projectCode.trim(),
+    projectName: r.projectName.trim(),
+    description: r.description ?? '',
+    owner: r.owner ?? '未指定',
+    status: r.status ?? '使用中',
+    techStack: Array.isArray(r.techStack) ? r.techStack : [],
+    moduleCount: r.modules?.length ?? r.moduleCount ?? 0,
+    createdAt: r.createdAt ?? new Date().toISOString(),
+    architecture: r.architecture,
+    chains: r.chains ?? [],
+    modules: r.modules ?? [],
+    setupSteps: r.setupSteps ?? [],
+    glossary: r.glossary ?? [],
+    dependencies: r.dependencies ?? [],
+    accessEntry: r.accessEntry,
+    adrs: r.adrs ?? [],
+    sourceType: r.sourceType ?? 'manual',
+    sourceUrl: r.sourceUrl,
+  };
+  const list = readStore();
+  list.push(project);
+  writeStore(list);
+  return project;
+}
+
+// ---------- 自建项目的档案（接口/变更/运维/链路），按项目编码分桶存储 ----------
+
+export interface UserArchive {
+  interfaces: InterfaceArchive[];
+  changes: ChangeRecord[];
+  runbooks: OpsRunbook[];
+  flows: BusinessFlow[];
+}
+
+const ARCHIVE_KEY = 'trace-user-archives';
+
+function readArchives(): Record<string, UserArchive> {
+  try {
+    const raw = localStorage.getItem(ARCHIVE_KEY);
+    if (!raw) return {};
+    const obj = JSON.parse(raw);
+    return obj && typeof obj === 'object' ? (obj as Record<string, UserArchive>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeArchives(map: Record<string, UserArchive>) {
+  try {
+    localStorage.setItem(ARCHIVE_KEY, JSON.stringify(map));
+  } catch {
+    // 存储不可用时忽略
+  }
+}
+
+/** 读取自建项目/导入项目的档案（内置样例不从这里读） */
+export function getUserArchive(code: string): UserArchive {
+  const a = readArchives()[code];
+  return {
+    interfaces: Array.isArray(a?.interfaces) ? a!.interfaces : [],
+    changes: Array.isArray(a?.changes) ? a!.changes : [],
+    runbooks: Array.isArray(a?.runbooks) ? a!.runbooks : [],
+    flows: Array.isArray(a?.flows) ? a!.flows : [],
+  };
+}
+
+/** 写入/合并自建项目的档案 */
+export function saveUserArchive(code: string, archive: Partial<UserArchive>) {
+  const map = readArchives();
+  const cur = map[code] ?? { interfaces: [], changes: [], runbooks: [], flows: [] };
+  map[code] = {
+    interfaces: archive.interfaces ?? cur.interfaces,
+    changes: archive.changes ?? cur.changes,
+    runbooks: archive.runbooks ?? cur.runbooks,
+    flows: archive.flows ?? cur.flows,
+  };
+  writeArchives(map);
+}
+
+/** 删除自建项目（内置样例不可删），同时清理其档案 */
+export function deleteUserProject(code: string) {
+  writeStore(readStore().filter((p) => p.projectCode !== code));
+  const map = readArchives();
+  if (map[code]) {
+    delete map[code];
+    writeArchives(map);
+  }
+}
+
+/** 项目规模统计（与 lib/project.ts 的 listProjectSummaries 同口径） */
+export function scopeCounts(code: string) {
+  const def = projectArchives[0].projectCode;
+  if (code !== def) {
+    const a = getUserArchive(code);
+    return {
+      interfaces: a.interfaces.length,
+      changes: a.changes.length,
+      runbooks: a.runbooks.length,
+      flows: a.flows.length,
+      tables: 0,
+    };
+  }
+  return {
+    interfaces: interfaceArchives.filter((a) => (a.projectCode ?? def) === code).length,
+    changes: changeRecords.filter((c) => (c.projectCode ?? def) === code).length,
+    runbooks: opsRunbooks.filter((r) => (r.projectCode ?? def) === code).length,
+    flows: businessFlows.filter((f) => (f.projectCode ?? def) === code).length,
+    tables: dataTables.length,
+  };
+}

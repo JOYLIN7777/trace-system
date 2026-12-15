@@ -1,0 +1,62 @@
+# 代码与业务全链路追溯系统 · 本地一键部署（Docker Desktop）
+# 用法：
+#   docker compose up -d --build
+#   前端 http://localhost:8088    后端 http://localhost:8080/swagger-ui.html
+# 镜像默认来自 Docker Hub；国内网络可在同目录 .env 里覆盖为镜像站（见 .env.example）
+name: trace-system
+
+services:
+  trace-db:
+    image: ${POSTGRES_IMAGE:-postgres:16-alpine}
+    container_name: trace-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: trace_system
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      TZ: Asia/Shanghai
+    volumes:
+      - trace_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d trace_system"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    # 默认不映射宿主机 5432，避免与已有 PostgreSQL / 其他容器冲突；需要外部连接可改为 "15432:5432"
+
+  trace-backend:
+    build:
+      context: ./backend
+      args:
+        MAVEN_IMAGE: ${MAVEN_IMAGE:-maven:3.9-eclipse-temurin-17}
+        JRE_IMAGE: ${JRE_IMAGE:-eclipse-temurin:17-jre}
+    container_name: trace-backend
+    restart: unless-stopped
+    environment:
+      SPRING_PROFILES_ACTIVE: prod
+      DB_URL: jdbc:postgresql://trace-db:5432/trace_system
+      DB_USERNAME: postgres
+      DB_PASSWORD: postgres
+      TZ: Asia/Shanghai
+    depends_on:
+      trace-db:
+        condition: service_healthy
+    ports:
+      - "8080:8080"
+
+  trace-frontend:
+    build:
+      context: ./frontend
+      args:
+        NODE_IMAGE: ${NODE_IMAGE:-node:20-alpine}
+        NGINX_IMAGE: ${NGINX_IMAGE:-nginx:1.27-alpine}
+        NPM_REGISTRY: ${NPM_REGISTRY:-https://registry.npmjs.org}
+    container_name: trace-frontend
+    restart: unless-stopped
+    depends_on:
+      - trace-backend
+    ports:
+      - "8088:80"
+
+volumes:
+  trace_pgdata:

@@ -1,0 +1,243 @@
+import { useMemo } from 'react';
+import { useNavigate, useParams } from 'react-router-dom';
+import {
+  ArrowRight, Network, GitCommitHorizontal, Workflow, Boxes, BookOpenText, BookA,
+  Compass, Search, ChevronRight, Layers,
+} from 'lucide-react';
+import { Card } from '@/components/ui/card';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { WikiSection } from '@/components/wiki/WikiPage';
+import { getProjectScope } from '@/lib/project';
+import { cn, formatDateTime } from '@/lib/utils';
+import type { ArchiveStatus, ChangeStatus, ChangeType } from '@/types';
+
+const statusVariant: Record<ArchiveStatus, 'success' | 'secondary' | 'warning'> = {
+  使用中: 'success', 废弃: 'secondary', 待下线: 'warning',
+};
+const changeTypeVariant: Record<ChangeType, 'default' | 'success' | 'warning' | 'destructive' | 'secondary'> = {
+  新增: 'success', 修改: 'default', 删除: 'destructive', 修复: 'warning', 重构: 'secondary', 配置: 'secondary',
+};
+const changeStatusVariant: Record<ChangeStatus, 'success' | 'warning' | 'default' | 'secondary'> = {
+  已发布: 'success', 待评审: 'warning', 草稿: 'secondary', 废弃: 'default',
+};
+
+/** 项目概览：一屏看懂"这是什么、规模多大、业务怎么跑、最近改了什么、从哪开始" */
+export default function ProjectOverview() {
+  const { code } = useParams<{ code: string }>();
+  const navigate = useNavigate();
+  const scope = useMemo(() => getProjectScope(code), [code]);
+
+  if (!scope || !code) {
+    return (
+      <Card className="flex flex-col items-center justify-center gap-3 p-12 text-center">
+        <div className="text-base font-semibold">项目不存在或已下线</div>
+        <p className="text-sm text-muted-foreground">项目编码：{code}</p>
+        <Button variant="outline" size="sm" className="gap-1" onClick={() => navigate('/')}>
+          <ArrowRight className="h-3.5 w-3.5" /> 返回项目列表
+        </Button>
+      </Card>
+    );
+  }
+
+  const { project, interfaces, changes, runbooks, flows, guideSteps, tables } = scope;
+  const base = `/projects/${code}`;
+  const recentChanges = [...changes].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 3);
+  const mainFlows = flows.slice(0, 2);
+  const totalMinutes = guideSteps.reduce((sum, s) => sum + s.minutes, 0);
+
+  const stats: Array<{ label: string; value: number; icon: typeof Network; to: string; tone: string }> = [
+    { label: '接口档案', value: interfaces.length, icon: Network, to: `${base}/interfaces`, tone: 'bg-sky-500/10 text-sky-600' },
+    { label: '变更记录', value: changes.length, icon: GitCommitHorizontal, to: `${base}/changes`, tone: 'bg-primary/10 text-primary' },
+    { label: '业务链路', value: flows.length, icon: Workflow, to: `${base}/flows`, tone: 'bg-emerald-500/10 text-emerald-600' },
+    { label: '模块', value: project.modules?.length ?? 0, icon: Boxes, to: `${base}/architecture`, tone: 'bg-violet-500/10 text-violet-600' },
+    { label: '术语', value: project.glossary?.length ?? 0, icon: BookA, to: `${base}/glossary`, tone: 'bg-amber-500/10 text-amber-600' },
+    { label: '运维手册', value: runbooks.length, icon: BookOpenText, to: `${base}/ops`, tone: 'bg-rose-500/10 text-rose-600' },
+  ];
+
+  return (
+    <div className="space-y-9">
+      {/* Hero：是什么 */}
+      <section className="relative overflow-hidden rounded-2xl border bg-card p-6 shadow-soft sm:p-8">
+        <div className="pointer-events-none absolute -right-20 -top-24 h-64 w-64 rounded-full bg-primary/10 blur-3xl" />
+        <div className="pointer-events-none absolute -bottom-24 right-40 h-48 w-48 rounded-full bg-violet-500/10 blur-3xl" />
+        <div className="relative">
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <span className="rounded-md bg-primary/10 px-2 py-0.5 font-mono text-[11px] font-medium text-primary">
+              {project.projectCode}
+            </span>
+            <Badge variant={statusVariant[project.status]} className="text-[10px]">{project.status}</Badge>
+            <span className="text-muted-foreground">负责人 {project.owner}</span>
+            <span className="text-muted-foreground/60">·</span>
+            <span className="text-muted-foreground">{project.moduleCount} 个模块</span>
+          </div>
+
+          <h1 className="mt-3 text-[28px] font-bold leading-tight tracking-tight sm:text-[32px]">{project.projectName}</h1>
+          <p className="mt-3 max-w-3xl text-[15px] leading-7 text-muted-foreground">{project.description}</p>
+
+          <div className="mt-5 flex flex-wrap gap-1.5">
+            {project.techStack.map((t) => (
+              <Badge key={t} variant="secondary" className="text-[11px] font-normal">{t}</Badge>
+            ))}
+          </div>
+
+          <div className="mt-6 flex flex-wrap gap-2.5">
+            <Button className="h-9 gap-1.5 rounded-lg px-4 text-[13px]" onClick={() => navigate(`${base}/guide`)}>
+              <Compass className="h-4 w-4" /> 开始8步导读
+            </Button>
+            <Button variant="outline" className="h-9 gap-1.5 rounded-lg px-4 text-[13px]" onClick={() => navigate(`${base}/search`)}>
+              <Search className="h-4 w-4" /> 搜一个问题
+            </Button>
+          </div>
+        </div>
+      </section>
+
+      {/* 关键数字 */}
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+        {stats.map((s) => {
+          const Icon = s.icon;
+          return (
+            <button
+              key={s.label}
+              onClick={() => navigate(s.to)}
+              className="group rounded-xl border bg-card p-3.5 text-left transition-all hover:-translate-y-0.5 hover:border-primary/40 hover:shadow-card"
+            >
+              <div className="flex items-center justify-between">
+                <span className={cn('flex h-7 w-7 items-center justify-center rounded-lg', s.tone)}>
+                  <Icon className="h-3.5 w-3.5" />
+                </span>
+                <ArrowRight className="h-3.5 w-3.5 text-muted-foreground/40 transition-all group-hover:translate-x-0.5 group-hover:text-primary" />
+              </div>
+              <div className="mt-2.5 text-[22px] font-bold leading-none tabular-nums">{s.value}</div>
+              <div className="mt-1.5 text-[11px] text-muted-foreground">{s.label}</div>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* 核心业务链路 */}
+      <WikiSection
+        id="flows"
+        title="核心业务链路"
+        hint="一条业务怎么跑通：按步骤纵向排列"
+        extra={
+          <button onClick={() => navigate(`${base}/flows`)} className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline">
+            全部 {flows.length} 条链路 <ArrowRight className="h-3 w-3" />
+          </button>
+        }
+      >
+        {mainFlows.length === 0 ? (
+          <div className="rounded-xl border border-dashed bg-muted/20 px-6 py-8 text-center text-xs leading-5 text-muted-foreground">
+            还没有登记业务链路，后续补充后这里会展示核心链路预览。
+          </div>
+        ) : (
+        <div className="grid gap-4 lg:grid-cols-2">
+          {mainFlows.map((flow) => (
+            <div key={flow.id} className="rounded-xl border bg-card p-5">
+              <div className="flex items-baseline gap-2">
+                <h3 className="text-[15px] font-semibold">{flow.name}</h3>
+                <span className="text-[11px] text-muted-foreground">{flow.steps.length} 个环节</span>
+              </div>
+              <p className="mt-1 text-xs leading-5 text-muted-foreground">{flow.summary}</p>
+              <ol className="mt-4 space-y-3">
+                {flow.steps.map((step, i) => (
+                  <li key={i} className="flex gap-3">
+                    <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-primary/10 text-[11px] font-semibold text-primary">
+                      {i + 1}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <div className="text-[13px] font-medium leading-5">{step.label}</div>
+                      <div className="mt-0.5 text-xs leading-5 text-muted-foreground">{step.desc}</div>
+                    </div>
+                  </li>
+                ))}
+              </ol>
+            </div>
+          ))}
+        </div>
+        )}
+      </WikiSection>
+
+      {/* 最近变更 */}
+      <WikiSection
+        id="changes"
+        title="最近变更"
+        hint="每条都记录：为什么改、谁提的、谁改的、注意事项"
+        extra={
+          <button onClick={() => navigate(`${base}/changes`)} className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline">
+            全部 {changes.length} 条变更 <ArrowRight className="h-3 w-3" />
+          </button>
+        }
+      >
+        {recentChanges.length === 0 ? (
+          <div className="rounded-xl border border-dashed bg-muted/20 px-6 py-8 text-center text-xs leading-5 text-muted-foreground">
+            还没有登记变更记录，后续每次改动都会记录"为什么改、谁提的、谁改的、注意事项"。
+          </div>
+        ) : (
+        <Card className="divide-y overflow-hidden p-0">
+          {recentChanges.map((c) => (
+            <button
+              key={c.id}
+              onClick={() => navigate(`${base}/changes?open=${encodeURIComponent(c.changeNo)}`)}
+              className="group flex w-full items-center gap-3 px-4 py-3.5 text-left transition-colors hover:bg-muted/40"
+            >
+              <span className="hidden shrink-0 font-mono text-[11px] font-medium text-primary sm:block">{c.changeNo}</span>
+              <span className="min-w-0 flex-1">
+                <span className="flex flex-wrap items-center gap-2">
+                  <span className="text-[13px] font-medium leading-5">{c.summary}</span>
+                  <Badge variant={changeTypeVariant[c.changeType]} className="text-[10px]">{c.changeType}</Badge>
+                  <Badge variant={changeStatusVariant[c.status]} className="text-[10px]">{c.status}</Badge>
+                </span>
+                <span className="mt-1 block truncate text-xs text-muted-foreground">{c.reason}</span>
+              </span>
+              <span className="hidden shrink-0 text-right text-[11px] text-muted-foreground md:block">
+                <span className="block">{c.author}</span>
+                <span className="block">{formatDateTime(c.createdAt).split(' ')[0]}</span>
+              </span>
+              <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground/40 transition-transform group-hover:translate-x-0.5 group-hover:text-primary" />
+            </button>
+          ))}
+        </Card>
+        )}
+      </WikiSection>
+
+      {/* 从这里开始 */}
+      <WikiSection id="start" title="从这里开始" hint="三条最常用的路径">
+        <div className="grid gap-3 sm:grid-cols-3">
+          {[
+            {
+              icon: Compass, title: '8步导读', desc: `约${totalMinutes}分钟，按顺序把项目从全貌读到验收`, to: `${base}/guide`,
+              tone: 'bg-warning/10 text-warning',
+            },
+            {
+              icon: Search, title: '问题搜索', desc: '输入一个疑问句，先看是否改过，再看相关业务逻辑', to: `${base}/search`,
+              tone: 'bg-primary/10 text-primary',
+            },
+            {
+              icon: Layers, title: '系统架构', desc: `${project.modules?.length ?? 0}个模块、${tables.length}张数据表、${project.chains?.length ?? 0}条核心链路`, to: `${base}/architecture`,
+              tone: 'bg-emerald-500/10 text-emerald-600',
+            },
+          ].map((item) => {
+            const Icon = item.icon;
+            return (
+              <button
+                key={item.title}
+                onClick={() => navigate(item.to)}
+                className="group rounded-xl border bg-card p-4 text-left transition-all hover:-translate-y-0.5 hover:border-primary/40 hover:shadow-card"
+              >
+                <div className="flex items-center gap-2.5">
+                  <span className={cn('flex h-8 w-8 items-center justify-center rounded-lg', item.tone)}>
+                    <Icon className="h-4 w-4" />
+                  </span>
+                  <span className="text-[14px] font-semibold">{item.title}</span>
+                  <ArrowRight className="ml-auto h-4 w-4 text-muted-foreground/40 transition-all group-hover:translate-x-0.5 group-hover:text-primary" />
+                </div>
+                <p className="mt-2.5 text-xs leading-5 text-muted-foreground">{item.desc}</p>
+              </button>
+            );
+          })}
+        </div>
+      </WikiSection>
+    </div>
+  );
+}

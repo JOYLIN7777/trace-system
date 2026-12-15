@@ -1,0 +1,103 @@
+package com.trace.system.controller;
+
+import com.baomidou.mybatisplus.core.metadata.IPage;
+import com.trace.system.common.Result;
+import com.trace.system.dto.req.ProjectArchiveQueryReq;
+import com.trace.system.dto.req.ProjectArchiveReq;
+import com.trace.system.dto.resp.ProjectArchiveResp;
+import com.trace.system.service.ProjectArchiveService;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.validation.Valid;
+import lombok.RequiredArgsConstructor;
+import org.springframework.validation.annotation.Validated;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+/**
+ * 项目档案接口控制器。
+ * <p>
+ * 对外提供项目档案的分页列表、详情、新增、修改与删除接口。
+ * </p>
+ *
+ * @author 追溯系统研发组
+ * @since 1.0.0
+ */
+@RestController
+@RequestMapping("/api/v1/projects")
+@RequiredArgsConstructor
+@Validated
+@Tag(name = "项目档案管理", description = "项目档案的分页查询、详情、新增、修改与删除")
+public class ProjectArchiveController {
+
+    private final ProjectArchiveService projectArchiveService;
+
+    /**
+     * 分页查询项目档案列表。
+     *
+     * @param query 分页与筛选条件
+     * @return 项目档案分页结果
+     */
+    @GetMapping("/page")
+    @Operation(summary = "分页查询项目档案列表")
+    public Result<IPage<ProjectArchiveResp>> page(@Valid ProjectArchiveQueryReq query) {
+        return Result.success(projectArchiveService.pageList(query));
+    }
+
+    /**
+     * 根据主键查询项目档案详情。
+     *
+     * @param id 项目档案主键
+     * @return 项目档案详情
+     */
+    @GetMapping("/{id}")
+    @Operation(summary = "查询项目档案详情")
+    public Result<ProjectArchiveResp> detail(@PathVariable("id") Long id) {
+        return Result.success(projectArchiveService.getDetail(id));
+    }
+
+    /**
+     * 新增项目档案。
+     *
+     * @param req 项目档案新增请求
+     * @return 新增记录主键
+     */
+    @PostMapping
+    @Operation(summary = "新增项目档案")
+    public Result<Long> create(@Valid @RequestBody ProjectArchiveReq req) {
+        return Result.success(projectArchiveService.create(req));
+    }
+
+    /**
+     * 修改项目档案。
+     *
+     * @param id  项目档案主键
+     * @param req 项目档案修改请求
+     * @return 操作结果
+     */
+    @PutMapping("/{id}")
+    @Operation(summary = "修改项目档案")
+    public Result<Void> update(@PathVariable("id") Long id, @Valid @RequestBody ProjectArchiveReq req) {
+        projectArchiveService.update(id, req);
+        return Result.success();
+    }
+
+    /**
+     * 删除项目档案。
+     *
+     * @param id 项目档案主键
+     * @return 操作结果
+     */
+    @DeleteMapping("/{id}")
+    @Operation(summary = "删除项目档案")
+    public Result<Void> delete(@PathVariable("id") Long id) {
+        projectArchiveService.delete(id);
+        return Result.success();
+    }
+}
