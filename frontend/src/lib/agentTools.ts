@@ -40,6 +40,7 @@ export const AGENT_PAGES: Array<{ key: string; label: string; suffix: string }> 
   { key: 'interfaces', label: '接口档案', suffix: '/interfaces' },
   { key: 'changes', label: '变更记录', suffix: '/changes' },
   { key: 'architecture', label: '系统架构', suffix: '/architecture' },
+  { key: 'code', label: '源码线索', suffix: '/code' },
   { key: 'setup', label: '本地启动', suffix: '/setup' },
   { key: 'ops', label: '运维手册', suffix: '/ops' },
 ];
@@ -69,7 +70,7 @@ export const AGENT_TOOLS = [
       description:
         '在界面上打开指定项目的指定页面并自动跳转浏览器（用户不知道页面在哪时直接用这个带过去）。' +
         'page 取值：overview 项目概览 / guide 8步导读 / glossary 术语表 / flows 业务链路 / interfaces 接口档案 / changes 变更记录 / ' +
-        'architecture 系统架构（含架构决策与前端页面）/ setup 本地启动（含依赖与账号）/ ops 运维手册。' +
+        'architecture 系统架构（含架构决策与前端页面）/ code 源码线索 / setup 本地启动（含依赖与账号）/ ops 运维手册。' +
         '要直接打开某条详情：interfaces 页传 open=接口ID（如 API-CHAT-001 或 FE-001）；changes 页传 open=变更编号（如 CHG-20261214-002）；ops 页传 open=手册ID（如 1）。',
       parameters: {
         type: 'object',
@@ -96,10 +97,29 @@ export const AGENT_TOOLS = [
           projectCode: { type: 'string', description: '限定项目编码，不传用当前项目（当前项目无结果会自动查全部项目）' },
           type: {
             type: 'string',
-            enum: ['all', 'interface', 'change', 'term', 'module', 'adr', 'runbook', 'field', 'flow', 'page', 'project'],
+            enum: ['all', 'interface', 'change', 'term', 'module', 'adr', 'runbook', 'field', 'flow', 'page', 'code', 'project'],
             description: '限定知识类型，默认 all',
           },
           limit: { type: 'integer', description: '返回条数，默认 10' },
+        },
+        required: ['query'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'search_code',
+      description:
+        '在项目导入时扫描的源码线索中检索（命中的源码文件、行号与代码片段）。覆盖主题：国密（SM2/SM3/SM4/商用密码/密评等）、加密与签名、鉴权与安全、数据与中间件、外部集成；也支持按类名、文件路径、配置项、业务关键词匹配。' +
+        '回答"项目是否涉及国密/加密/某技术/某中间件/安全实现"这类问题时，必须调用本工具（并配合 search_knowledge），禁止只看项目概览就断言"没有"。',
+      parameters: {
+        type: 'object',
+        properties: {
+          query: { type: 'string', description: '检索关键词，如 国密、SM2、SM4、加密、鉴权、Redis、deepwater 等' },
+          projectCode: { type: 'string', description: '项目编码，不传用当前项目（当前项目无结果会自动查全部项目）' },
+          topic: { type: 'string', description: '限定主题（国密 / 加密与签名 / 鉴权与安全 / 数据与中间件 / 外部集成），可不传' },
+          limit: { type: 'integer', description: '返回条数，默认 12，最大 30' },
         },
         required: ['query'],
       },
@@ -450,6 +470,95 @@ export async function executeTool(name: string, rawArgs: Record<string, unknown>
       };
     }
 
+    case 'search_code': {
+      const query = String(args.query ?? '').trim();
+      const topicFilter = args.topic ? String(args.topic).trim() : '';
+      if (!query && !topicFilter) {
+        return { ok: false, summary: '源码检索失败：缺少关键词', content: JSON.stringify({ error: 'query 不能为空' }) };
+      }
+      const explicit = args.projectCode ? String(args.projectCode) : undefined;
+      const limit = typeof args.limit === 'number' ? Math.min(Math.max(args.limit, 1), 30) : 12;
+      const qLower = query.toLowerCase();
+      const tokens = Array.from(new Set(qLower.split(/[\s,，、/|]+/).filter((t) => t.length >= 1)));
+
+      const searchIn = (code: string) => {
+        const proj = getProject(code);
+        const evidence = proj?.codeEvidence ?? [];
+        const scored = evidence
+          .map((ev) => {
+            const hay = `${ev.topic} ${ev.term} ${ev.file} ${ev.snippet}`.toLowerCase();
+            let score = 0;
+            if (qLower && hay.includes(qLower)) score += 10;
+            tokens.forEach((t) => {
+              if (hay.includes(t)) score += 3;
+              if (ev.term.toLowerCase() === t || ev.topic.toLowerCase() === t) score += 6;
+            });
+            if (topicFilter && ev.topic === topicFilter) score += 8;
+            return { ev, score };
+          })
+          .filter((x) => x.score > 0)
+          .sort((a, b) => b.score - a.score);
+        return { proj, scored };
+      };
+
+      const target = explicit ?? ctx.currentProjectCode ?? getAllProjects()[0]?.projectCode ?? DEFAULT_PROJECT_CODE;
+      let code = target;
+      let { proj, scored } = searchIn(target);
+      let searchedAll = false;
+      if (scored.length === 0 && !explicit) {
+        for (const p of getAllProjects()) {
+          if (p.projectCode === target) continue;
+          const r = searchIn(p.projectCode);
+          if (r.scored.length > 0) {
+            code = p.projectCode;
+            proj = r.proj;
+            scored = r.scored;
+            searchedAll = true;
+            break;
+          }
+        }
+      }
+      const hits = scored.slice(0, limit).map(({ ev }) => ({
+        topic: ev.topic,
+        term: ev.term,
+        file: ev.file,
+        line: ev.line,
+        snippet: ev.snippet,
+      }));
+      const files = Array.from(new Set(hits.map((h) => h.file)));
+      const topics = Array.from(new Set(hits.map((h) => h.topic)));
+      if ((proj?.codeEvidence ?? []).length === 0) {
+        return {
+          ok: true,
+          summary: `项目 ${code} 没有源码线索（需重新导入以扫描源码）`,
+          content: JSON.stringify({
+            projectCode: code,
+            query,
+            hits: [],
+            note: '该项目档案里没有源码线索（可能是旧版本导入或内置示例）；请重新导入本地文件夹/GitHub 项目以扫描源码关键词。',
+          }),
+        };
+      }
+      return {
+        ok: true,
+        summary: `源码检索「${query || topicFilter}」命中 ${hits.length} 处（${files.length} 个文件${searchedAll ? '，跨项目' : ''}）`,
+        link: { label: `查看源码线索${topics[0] ? `：${topics[0]}` : ''}`, to: `/projects/${code}/code${topics[0] ? `?topic=${encodeURIComponent(topics[0])}` : ''}` },
+        content: JSON.stringify({
+          projectCode: code,
+          projectName: proj?.projectName,
+          query,
+          topic: topicFilter || undefined,
+          searchedAll,
+          totalHits: scored.length,
+          returned: hits.length,
+          files,
+          topics,
+          hits,
+          note: hits.length === 0 ? '未命中：可换更具体的关键词（SM2/SM4/国密/加密/鉴权/Redis 等），或确认项目已重新导入以生成源码线索。' : undefined,
+        }),
+      };
+    }
+
     case 'list_interfaces': {
       const code = resolveProject(ctx, args.projectCode as string | undefined);
       const scope = getProjectScope(code);
@@ -627,6 +736,27 @@ export async function executeTool(name: string, rawArgs: Record<string, unknown>
             apis: pg.apis.slice(0, 8).map((a) => `${a.method} ${a.path}${a.interfaceId ? ` → ${a.interfaceId}` : ''}`),
           })),
           tables: s.tables,
+          codeEvidenceSummary: (() => {
+            const ev = p.codeEvidence ?? [];
+            if (ev.length === 0) return [];
+            const map = new Map<string, { count: number; terms: Set<string>; files: Set<string> }>();
+            ev.forEach((e) => {
+              const st = map.get(e.topic) ?? { count: 0, terms: new Set<string>(), files: new Set<string>() };
+              st.count++;
+              st.terms.add(e.term);
+              st.files.add(e.file);
+              map.set(e.topic, st);
+            });
+            return Array.from(map.entries()).map(([topic, st]) => ({
+              topic,
+              count: st.count,
+              terms: Array.from(st.terms).slice(0, 10),
+              files: Array.from(st.files).slice(0, 6),
+            }));
+          })(),
+          codeEvidenceNote: (p.codeEvidence ?? []).length > 0
+            ? '以上为导入时源码扫描命中的线索摘要；查看具体文件/行号/片段请调用 search_code。'
+            : '该项目没有源码线索（需重新导入本地文件夹/GitHub 项目以扫描源码）。',
           counts: {
             interfaces: s.interfaces.length,
             changes: s.changes.length,

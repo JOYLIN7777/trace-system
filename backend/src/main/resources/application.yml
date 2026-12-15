@@ -31,6 +31,11 @@ trace:
       base-url: ${EMBEDDING_BASE_URL:https://dashscope.aliyuncs.com/compatible-mode/v1}
       model: ${EMBEDDING_MODEL:text-embedding-v3}
       dimensions: ${EMBEDDING_DIMENSIONS:1024}
+  # 登录鉴权：令牌签名密钥、有效期、首次初始化管理员密码
+  auth:
+    secret: ${AUTH_SECRET:trace-system-default-secret-change-me-in-prod-2026}
+    token-ttl-hours: ${AUTH_TOKEN_TTL_HOURS:72}
+    default-admin-password: ${AUTH_DEFAULT_ADMIN_PASSWORD:admin123}
 
 mybatis-plus:
   configuration:

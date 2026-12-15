@@ -37,7 +37,9 @@ function buildProjectDigest(p: ImportPreview): string {
     `术语（解析）：${p.glossary.map((g) => `${g.term}：${g.meaning}`).join('；') || '无'}`,
     `后端接口（共 ${p.interfaces.length} 个，最多列 60 个）：\n${ifaceLines.join('\n') || '无'}`,
     `前端页面（共 ${p.frontendPages.length} 个，最多列 30 个）：\n${pageLines.join('\n') || '无'}`,
-    `已有业务链路：${p.flows.map((f) => f.name).join('；') || '无'}`,
+    `源码线索（导入时扫描命中）：${p.codeEvidence.length > 0 ? Array.from(new Set(p.codeEvidence.map((e) => `${e.topic}(${e.term})`))).slice(0, 24).join('、') : '无'}`,
+    `数据表（源码识别）：${p.dataTables.map((t) => t.name).join('、') || '无'}`,
+    `已有业务链路（共 ${p.flows.length} 条）：${p.flows.map((f) => f.name).join('；') || '无'}`,
     `已有运维手册：${p.runbooks.map((r) => r.title).join('；') || '无'}`,
     `已有架构决策：${p.adrs.map((a) => `${a.code} ${a.title}`).join('；') || '无'}`,
     `近期提交（最多 10 条）：${p.changes.slice(0, 10).map((c) => `${c.changeNo} ${c.summary}`).join('；') || '无'}`,
@@ -63,7 +65,7 @@ JSON 结构：
 硬性要求：
 1. 只能基于摘要中出现的事实推断，禁止编造不存在的接口、命令、端口、人名；不确定的内容标注「待确认」。
 2. interfaceId 必须来自摘要里真实存在的接口编号，不要新造。
-3. glossary 至少 3 条（从接口/模块/技术栈里提炼的业务或技术名词）；flows 至少 2 条（优先按前端页面调用链路组织，没有前端页面就按后端模块组织）。
+3. glossary 至少 3 条（从接口/模块/技术栈/源码线索里提炼的业务或技术名词）；flows 给出 4~8 条，按业务域/前端路由分组或后端模块组织，覆盖项目主要业务，不要只写 2 条；已有的自动生成链路可作为参考，不要丢弃。
 4. runbooks 至少 2 条（部署/本地启动、故障排查或发布回滚）。
 5. adrs 2~4 条。`;
 
@@ -148,7 +150,7 @@ function sanitize(raw: unknown, preview: ImportPreview): EnrichPatch {
         };
       })
       .filter((f) => f.name && f.steps.length > 0)
-      .slice(0, 8);
+      .slice(0, 10);
     if (flows.length > 0) patch.flows = flows;
   }
 

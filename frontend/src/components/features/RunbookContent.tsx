@@ -1,4 +1,5 @@
 import { ListOrdered, CircleDot, Info } from 'lucide-react';
+import { MarkdownLite } from '@/components/features/MarkdownLite';
 
 /**
  * 运维手册内容格式化：把长文本智能拆成结构化展示。
@@ -10,6 +11,11 @@ import { ListOrdered, CircleDot, Info } from 'lucide-react';
  */
 export function RunbookContent({ content }: { content: string }) {
   if (!content) return <p className="text-sm text-muted-foreground">暂无内容</p>;
+
+  // 含 Markdown 语法（标题 / 表格 / 引用 / 粗体 / 代码块）时直接用通用 Markdown 渲染，避免被拆句规则打乱
+  if (/(^|\n)\s*(#{1,4}\s|```|>|\|.+\|)|(\*\*[^*]+\*\*)/.test(content)) {
+    return <MarkdownLite text={content} className="space-y-2.5 text-[13px] leading-7" />;
+  }
 
   // 规则1：识别"1.xxx 2.xxx"编号步骤（支持中文/英文句点）
   const stepMatches = content.match(/\d+[.、．]\s*[^；;。]+/g);

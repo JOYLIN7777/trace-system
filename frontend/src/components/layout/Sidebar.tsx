@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { NavLink, useNavigate } from 'react-router-dom';
 import {
   LayoutDashboard, ListOrdered, BookA, Workflow, Network, GitCommitHorizontal,
-  Layers, Rocket, BookOpenText, Layers3,
+  Layers, Rocket, BookOpenText, Layers3, Code2,
   PanelLeftClose, PanelLeftOpen, FolderKanban, ChevronDown, Check,
   type LucideIcon,
 } from 'lucide-react';
@@ -16,7 +16,7 @@ interface NavItem {
   label: string;
   icon: LucideIcon;
   /** 右侧数量角标来源 */
-  count?: 'interfaces' | 'changes' | 'runbooks' | 'glossary';
+  count?: 'interfaces' | 'changes' | 'runbooks' | 'glossary' | 'code';
 }
 
 const NAV_GROUPS: Array<{ label: string; items: NavItem[] }> = [
@@ -38,7 +38,10 @@ const NAV_GROUPS: Array<{ label: string; items: NavItem[] }> = [
   },
   {
     label: '架构',
-    items: [{ suffix: '/architecture', label: '系统架构', icon: Layers }],
+    items: [
+      { suffix: '/architecture', label: '系统架构', icon: Layers },
+      { suffix: '/code', label: '源码线索', icon: Code2, count: 'code' },
+    ],
   },
   {
     label: '上手',
@@ -50,30 +53,31 @@ const NAV_GROUPS: Array<{ label: string; items: NavItem[] }> = [
   },
 ];
 
-/** 侧栏：项目内页面树（分组罗列全部主题，一次只进一个主题页） */
-export function Sidebar({ code }: { code: string }) {
+/** 侧栏：项目内页面树（分组罗列全部主题，一次只进一个主题页）；项目列表页展示全部项目导航 */
+export function Sidebar({ code }: { code: string | null }) {
   const navigate = useNavigate();
   const { sidebarCollapsed, toggleSidebar } = useUIStore();
   const [switching, setSwitching] = useState(false);
   const collapsed = sidebarCollapsed;
 
-  const scope = getProjectScope(code);
+  const scope = code ? getProjectScope(code) : null;
   const summaries = listProjectSummaries();
   const project = scope?.project;
-  const base = `/projects/${code}`;
+  const base = code ? `/projects/${code}` : '';
 
   const countOf = (key?: NavItem['count']): number | undefined => {
     if (!key || !scope) return undefined;
     if (key === 'interfaces') return scope.interfaces.length;
     if (key === 'changes') return scope.changes.length;
     if (key === 'runbooks') return scope.runbooks.length;
+    if (key === 'code') return project?.codeEvidence?.length ?? 0;
     return project?.glossary?.length ?? 0;
   };
 
   return (
     <aside
       className={cn(
-        'sticky top-0 z-30 flex h-screen shrink-0 flex-col border-r bg-card/60 transition-[width] duration-200',
+        'flex h-full shrink-0 flex-col border-r bg-card/60 transition-[width] duration-200',
         collapsed ? 'w-[64px]' : 'w-[248px]',
       )}
     >
@@ -125,98 +129,136 @@ export function Sidebar({ code }: { code: string }) {
         </NavLink>
       </div>
 
-      {/* 当前项目卡片 */}
-      {!collapsed && project && (
-        <div className="mx-3 mt-3 rounded-xl border bg-background/80 p-3 shadow-soft">
-          <div className="flex items-start gap-2.5">
-            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-sm font-bold text-primary">
-              {project.projectName.slice(0, 1)}
-            </div>
-            <div className="min-w-0 flex-1">
-              <div className="truncate text-[13px] font-semibold leading-5">{project.projectName}</div>
-              <div className="mt-0.5 flex items-center gap-1.5">
-                <span className="h-1.5 w-1.5 rounded-full bg-success" />
-                <span className="truncate font-mono text-[10px] text-muted-foreground">{project.projectCode}</span>
-              </div>
-            </div>
-            {summaries.length > 1 && (
-              <button
-                onClick={() => setSwitching((v) => !v)}
-                className="inline-flex shrink-0 items-center rounded-md border bg-card p-1 text-muted-foreground hover:text-primary"
-                title="切换项目"
-              >
-                <ChevronDown className="h-3.5 w-3.5" />
-              </button>
-            )}
-          </div>
-          {switching && (
-            <div className="mt-2 space-y-0.5 border-t pt-2">
-              {summaries.map((s) => {
-                const active = s.project.projectCode === code;
-                return (
+      {code ? (
+        <>
+          {/* 当前项目卡片 */}
+          {!collapsed && project && (
+            <div className="mx-3 mt-3 rounded-xl border bg-background/80 p-3 shadow-soft">
+              <div className="flex items-start gap-2.5">
+                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-sm font-bold text-primary">
+                  {project.projectName.slice(0, 1)}
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="truncate text-[13px] font-semibold leading-5">{project.projectName}</div>
+                  <div className="mt-0.5 flex items-center gap-1.5">
+                    <span className="h-1.5 w-1.5 rounded-full bg-success" />
+                    <span className="truncate font-mono text-[10px] text-muted-foreground">{project.projectCode}</span>
+                  </div>
+                </div>
+                {summaries.length > 1 && (
                   <button
-                    key={s.project.id}
-                    onClick={() => {
-                      setSwitching(false);
-                      navigate(`/projects/${s.project.projectCode}`);
-                    }}
-                    className={cn(
-                      'flex w-full items-center gap-1.5 rounded-md px-1.5 py-1 text-left text-[11px] transition-colors',
-                      active ? 'bg-primary/10 text-primary' : 'text-muted-foreground hover:bg-muted hover:text-foreground',
-                    )}
+                    onClick={() => setSwitching((v) => !v)}
+                    className="inline-flex shrink-0 items-center rounded-md border bg-card p-1 text-muted-foreground hover:text-primary"
+                    title="切换项目"
                   >
-                    {active && <Check className="h-3 w-3 shrink-0" />}
-                    <span className="truncate">{s.project.projectName}</span>
+                    <ChevronDown className="h-3.5 w-3.5" />
                   </button>
-                );
-              })}
+                )}
+              </div>
+              {switching && (
+                <div className="mt-2 space-y-1 border-t pt-2">
+                  {summaries.map((s) => {
+                    const active = s.project.projectCode === code;
+                    return (
+                      <button
+                        key={s.project.id}
+                        onClick={() => {
+                          setSwitching(false);
+                          navigate(`/projects/${s.project.projectCode}`);
+                        }}
+                        className={cn(
+                          'flex w-full items-center gap-1.5 rounded-md px-1.5 py-1.5 text-left text-[11px] transition-colors',
+                          active ? 'bg-primary/10 text-primary' : 'text-muted-foreground hover:bg-muted hover:text-foreground',
+                        )}
+                      >
+                        {active && <Check className="h-3 w-3 shrink-0" />}
+                        <span className="truncate">{s.project.projectName}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           )}
-        </div>
-      )}
 
-      {/* 页面树导航 */}
-      <nav className={cn('mt-2 flex-1 overflow-y-auto pb-4', collapsed ? 'px-2' : 'px-3')}>
-        {NAV_GROUPS.map((group, gi) => (
-          <div key={group.label} className={gi === 0 ? 'mt-2' : 'mt-4'}>
-            {!collapsed && (
-              <div className="mb-1 px-3 text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground/60">
-                {group.label}
+          {/* 页面树导航 */}
+          <nav className={cn('mt-2 min-h-0 flex-1 overflow-y-auto overscroll-contain pb-4', collapsed ? 'px-2' : 'px-3')}>
+            {NAV_GROUPS.map((group, gi) => (
+              <div key={group.label} className={gi === 0 ? 'mt-2' : 'mt-5'}>
+                {!collapsed && (
+                  <div className="mb-1.5 px-3 text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground/60">
+                    {group.label}
+                  </div>
+                )}
+                {collapsed && gi > 0 && <div className="mx-auto mb-2 h-px w-6 bg-border" />}
+                <div className="space-y-1">
+                  {group.items.map((item) => {
+                    const Icon = item.icon;
+                    const count = countOf(item.count);
+                    return (
+                      <NavLink
+                        key={item.suffix}
+                        to={`${base}${item.suffix}`}
+                        end={item.suffix === ''}
+                        title={collapsed ? item.label : undefined}
+                        className={({ isActive }) =>
+                          cn(
+                            'group flex h-9 items-center gap-2.5 rounded-lg text-[13px] transition-colors',
+                            collapsed ? 'justify-center px-0' : 'px-3',
+                            isActive
+                              ? 'bg-primary/10 font-medium text-primary'
+                              : 'text-muted-foreground hover:bg-muted hover:text-foreground',
+                          )
+                        }
+                      >
+                        <Icon className="h-4 w-4 shrink-0" />
+                        {!collapsed && <span className="min-w-0 flex-1 truncate">{item.label}</span>}
+                        {!collapsed && count !== undefined && (
+                          <span className="text-[11px] tabular-nums text-muted-foreground/70">{count}</span>
+                        )}
+                      </NavLink>
+                    );
+                  })}
+                </div>
               </div>
-            )}
-            {collapsed && gi > 0 && <div className="mx-auto mb-2 h-px w-6 bg-border" />}
-            <div className="space-y-0.5">
-              {group.items.map((item) => {
-                const Icon = item.icon;
-                const count = countOf(item.count);
-                return (
-                  <NavLink
-                    key={item.suffix}
-                    to={`${base}${item.suffix}`}
-                    end={item.suffix === ''}
-                    title={collapsed ? item.label : undefined}
-                    className={({ isActive }) =>
-                      cn(
-                        'group flex h-8 items-center gap-2.5 rounded-lg text-[13px] transition-colors',
-                        collapsed ? 'justify-center px-0' : 'px-3',
-                        isActive
-                          ? 'bg-primary/10 font-medium text-primary'
-                          : 'text-muted-foreground hover:bg-muted hover:text-foreground',
-                      )
-                    }
-                  >
-                    <Icon className="h-4 w-4 shrink-0" />
-                    {!collapsed && <span className="min-w-0 flex-1 truncate">{item.label}</span>}
-                    {!collapsed && count !== undefined && (
-                      <span className="text-[11px] tabular-nums text-muted-foreground/70">{count}</span>
-                    )}
-                  </NavLink>
-                );
-              })}
+            ))}
+          </nav>
+        </>
+      ) : (
+        /* 项目列表页：左侧直接列出全部项目，和项目内页面同一套版式 */
+        <nav className={cn('mt-3 min-h-0 flex-1 overflow-y-auto overscroll-contain pb-4', collapsed ? 'px-2' : 'px-3')}>
+          {!collapsed && (
+            <div className="mb-1.5 px-3 text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground/60">
+              全部项目（{summaries.length}）
             </div>
+          )}
+          <div className="space-y-1">
+            {summaries.map((s) => (
+              <button
+                key={s.project.id}
+                onClick={() => navigate(`/projects/${s.project.projectCode}`)}
+                title={collapsed ? s.project.projectName : undefined}
+                className={cn(
+                  'flex w-full items-center gap-2.5 rounded-lg text-left text-[13px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground',
+                  collapsed ? 'justify-center px-0 py-2' : 'px-3 py-2',
+                )}
+              >
+                <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-primary/10 text-[11px] font-bold text-primary">
+                  {s.project.projectName.slice(0, 1)}
+                </span>
+                {!collapsed && (
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate font-medium text-foreground/85">{s.project.projectName}</span>
+                    <span className="mt-0.5 block truncate font-mono text-[10px] text-muted-foreground">
+                      {s.interfaceCount} 接口 · {s.flowCount} 链路
+                    </span>
+                  </span>
+                )}
+              </button>
+            ))}
           </div>
-        ))}
-      </nav>
+        </nav>
+      )}
     </aside>
   );
 }

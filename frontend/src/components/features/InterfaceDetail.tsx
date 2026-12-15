@@ -66,9 +66,9 @@ export function InterfaceDetail({
     : [];
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange} modal={false}>
-      <DialogContent side="right" className="flex h-full w-full max-w-3xl flex-col gap-0 p-0">
-        <DialogHeader className="border-b p-6 pb-4">
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="flex max-h-[88vh] w-[94vw] max-w-4xl flex-col gap-0 overflow-hidden rounded-2xl p-0">
+        <DialogHeader className="shrink-0 border-b p-6 pb-4">
           <div className="mb-2 flex flex-wrap items-center gap-2 pr-8">
             <span className="font-mono text-xs font-medium text-success">{record.interfaceId}</span>
             <Badge variant={statusVariant[record.status]}>{record.status}</Badge>
@@ -79,7 +79,7 @@ export function InterfaceDetail({
           <DialogDescription className="mt-1 font-mono text-xs">{record.path}</DialogDescription>
         </DialogHeader>
 
-        <div className="flex-1 overflow-y-auto">
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
           <Tabs defaultValue="business" className="p-6">
             <TabsList className="w-full justify-start">
               <TabsTrigger value="business">业务说明</TabsTrigger>

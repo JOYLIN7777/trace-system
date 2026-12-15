@@ -6,6 +6,8 @@
  *  - 运行期间拦截 localStorage.setItem/removeItem，对 trace-* 键防抖推送到服务端；
  *  - 后端不可用时静默降级为纯本地模式，不影响任何功能。
  */
+import { authHeaders, getToken } from '@/lib/auth';
+
 const API_BASE = '/api/v1/user-data';
 const META_KEY = 'trace-sync-meta';
 const SYNC_PREFIX = 'trace-';
@@ -22,8 +24,12 @@ interface ApiResult<T> {
   data: T;
 }
 
+/** 登录态相关键不参与同步（令牌按端口/浏览器各自登录，避免跨端泄露） */
 function isSyncKey(key: string): boolean {
-  return key.startsWith(SYNC_PREFIX) && key !== META_KEY && key !== 'trace-sync-state';
+  return key.startsWith(SYNC_PREFIX)
+    && !key.startsWith('trace-auth-')
+    && key !== META_KEY
+    && key !== 'trace-sync-state';
 }
 
 function readMeta(): Record<string, number> {
@@ -55,7 +61,7 @@ async function fetchJson<T>(url: string, init: RequestInit = {}, timeoutMs = 600
   try {
     const res = await fetch(url, {
       ...init,
-      headers: { 'Content-Type': 'application/json', ...(init.headers ?? {}) },
+      headers: authHeaders({ 'Content-Type': 'application/json', ...((init.headers as Record<string, string>) ?? {}) }),
       signal: ctrl.signal,
     });
     const json = (await res.json().catch(() => null)) as ApiResult<T> | null;
@@ -145,6 +151,12 @@ export function getSyncState(): 'idle' | 'online' | 'offline' {
  */
 export async function hydrateFromServer(): Promise<void> {
   if (typeof window === 'undefined' || typeof fetch !== 'function') return;
+  // 未登录时不同步（登录后由登录流程触发同步）
+  if (!getToken()) {
+    syncState = 'offline';
+    installLocalStorageHook();
+    return;
+  }
   let items: ServerItem[];
   try {
     items = await fetchJson<ServerItem[]>(API_BASE, {}, 3500);

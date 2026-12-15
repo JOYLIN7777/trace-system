@@ -1,10 +1,11 @@
 import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-  ArrowRight, Layers3, Network, GitCommitHorizontal, BookOpenText, Workflow,
+  ArrowRight, Network, GitCommitHorizontal, BookOpenText, Workflow,
   Search, Plus, Trash2, FolderOpen, X, AlertTriangle, Github, RotateCcw,
 } from 'lucide-react';
 import { toast } from 'sonner';
+import { WikiPage } from '@/components/wiki/WikiPage';
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription,
 } from '@/components/ui/dialog';
@@ -106,36 +107,13 @@ export default function ProjectList() {
   const hasFilter = keyword.trim().length > 0 || filter !== 'all';
 
   return (
-    <div className="min-h-screen bg-gradient-to-b from-primary/[0.05] via-background to-background">
-      <div className="mx-auto max-w-6xl px-5 pb-16 pt-5 sm:px-8">
-        {/* 顶栏 */}
-        <header className="flex h-14 items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-primary to-primary/70 text-primary-foreground shadow-soft">
-              <Layers3 className="h-4 w-4" />
-            </div>
-            <span className="text-[15px] font-bold tracking-tight">全链路追溯</span>
-          </div>
-          <div className="flex items-center gap-2">
-            <Button variant="outline" size="sm" onClick={() => openCreate('local')}>
-              <FolderOpen className="h-3.5 w-3.5" /> 本地文件夹导入
-            </Button>
-            <Button size="sm" onClick={() => openCreate('github')}>
-              <Plus className="h-3.5 w-3.5" /> 新增项目
-            </Button>
-          </div>
-        </header>
-
-        {/* 标题 + 全局规模 */}
-        <section className="pb-7 pt-8">
-          <h1 className="text-[26px] font-bold leading-tight tracking-tight sm:text-[30px]">
-            在册项目
-          </h1>
-          <p className="mt-2 max-w-2xl text-sm leading-6 text-muted-foreground">
-            每个项目都是一本结构化 wiki：8 步导读、业务链路、接口档案、变更记录、系统架构与运维手册。
-            点任意一行进入项目；项目变多时用下方搜索与筛选快速定位。
-          </p>
-          <div className="mt-5 flex flex-wrap items-center gap-x-6 gap-y-2 text-[13px] text-muted-foreground">
+    <>
+      <WikiPage
+        eyebrow="项目"
+        title="在册项目"
+        lead="每个项目都是一本结构化 wiki：8 步导读、业务链路、接口档案、变更记录、系统架构、源码线索与运维手册。点任意一行进入项目；项目变多时用下方搜索与筛选快速定位。"
+        meta={
+          <>
             <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
               <FolderOpen className="h-3.5 w-3.5 text-primary" /> {summaries.length} 个项目
             </span>
@@ -143,11 +121,11 @@ export default function ProjectList() {
             <span className="inline-flex items-center gap-1.5"><GitCommitHorizontal className="h-3.5 w-3.5 text-primary" /> {totals.changes} 条变更记录</span>
             <span className="inline-flex items-center gap-1.5"><Workflow className="h-3.5 w-3.5 text-emerald-600" /> {totals.flows} 条业务链路</span>
             <span className="inline-flex items-center gap-1.5"><BookOpenText className="h-3.5 w-3.5 text-rose-600" /> {totals.runbooks} 篇运维手册</span>
-          </div>
-        </section>
-
-        {/* 搜索 + 筛选 */}
-        <section className="mb-3 flex flex-wrap items-center gap-2">
+          </>
+        }
+      >
+        {/* 搜索 + 筛选 + 新建 */}
+        <section className="flex flex-wrap items-center gap-2.5">
           <div className="relative w-full sm:w-72">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
             <Input
@@ -191,7 +169,7 @@ export default function ProjectList() {
               );
             })}
           </div>
-          <span className="ml-auto flex items-center gap-2.5 text-xs text-muted-foreground">
+          <span className="ml-auto flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
             {deletedBuiltins.length > 0 && (
               <button
                 onClick={restoreBuiltin}
@@ -202,6 +180,12 @@ export default function ProjectList() {
               </button>
             )}
             <span>显示 {visible.length} / {summaries.length} 个</span>
+            <Button variant="outline" size="sm" className="gap-1.5" onClick={() => openCreate('local')}>
+              <FolderOpen className="h-3.5 w-3.5" /> 本地文件夹导入
+            </Button>
+            <Button size="sm" className="gap-1.5" onClick={() => openCreate('github')}>
+              <Plus className="h-3.5 w-3.5" /> 新增项目
+            </Button>
           </span>
         </section>
 
@@ -386,7 +370,7 @@ export default function ProjectList() {
             <button onClick={() => openCreate('import')} className="font-medium text-primary hover:underline">导入 JSON</button>
           </span>
         </footer>
-      </div>
+      </WikiPage>
 
       {/* 新建 / 导入对话框 */}
       <CreateProjectDialog
@@ -421,6 +405,6 @@ export default function ProjectList() {
           </div>
         </DialogContent>
       </Dialog>
-    </div>
+    </>
   );
 }

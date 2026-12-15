@@ -20,8 +20,9 @@ function useActiveSection(ids: string[]): string {
       setActive(current);
     };
     onScroll();
-    window.addEventListener('scroll', onScroll, { passive: true });
-    return () => window.removeEventListener('scroll', onScroll);
+    // 主内容区是独立滚动容器（不是 window），用捕获阶段监听所有滚动事件
+    document.addEventListener('scroll', onScroll, { capture: true, passive: true });
+    return () => document.removeEventListener('scroll', onScroll, { capture: true });
   }, [ids.join(',')]);
   return active;
 }

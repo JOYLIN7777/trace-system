@@ -140,7 +140,7 @@ export function AgentSettingsDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[88vh] max-w-lg overflow-y-auto p-0">
+      <DialogContent className="max-h-[88vh] w-[94vw] max-w-lg overflow-y-auto overscroll-contain p-0">
         <DialogHeader className="border-b p-5 pb-4">
           <DialogTitle className="text-base">智能体设置</DialogTitle>
           <DialogDescription className="text-xs leading-5">

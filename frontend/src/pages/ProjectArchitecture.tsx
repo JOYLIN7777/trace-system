@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { ArrowRight, Database, Boxes, GitBranch, Globe } from 'lucide-react';
+import { ArrowDown, ArrowRight, Database, Boxes, GitBranch, Globe, Code2, MonitorSmartphone, Server } from 'lucide-react';
 import { Card } from '@/components/ui/card';
 import { WikiPage, WikiSection, WikiEmpty } from '@/components/wiki/WikiPage';
 import { getProjectScope, DEFAULT_PROJECT_CODE } from '@/lib/project';
@@ -27,6 +27,25 @@ export default function ProjectArchitecture() {
   const modules = project.modules ?? [];
   const adrs = project.adrs ?? [];
   const frontendPages = project.frontendPages ?? [];
+  const codeEvidence = project.codeEvidence ?? [];
+
+  /** 架构图数据：前端页面 → API 调用 → 后端接口（按模块）→ 数据表 */
+  const apiCallCount = frontendPages.reduce((n, p) => n + p.apis.length, 0);
+  const linkedCallCount = frontendPages.reduce((n, p) => n + p.apis.filter((a) => a.interfaceId).length, 0);
+  const moduleGroups = (() => {
+    const map = new Map<string, number>();
+    for (const a of interfaces) {
+      const key = a.module || '未分组';
+      map.set(key, (map.get(key) ?? 0) + 1);
+    }
+    return Array.from(map.entries()).sort((a, b) => b[1] - a[1]);
+  })();
+  const codeTopics = (() => {
+    const map = new Map<string, number>();
+    for (const e of codeEvidence) map.set(e.topic, (map.get(e.topic) ?? 0) + 1);
+    return Array.from(map.entries());
+  })();
+  const hasDiagram = frontendPages.length > 0 || interfaces.length > 0 || tables.length > 0;
 
   /** 技术分层：内置样例用预置分层；自建/导入项目按项目自身的档案字段生成 */
   const isDefault = code === DEFAULT_PROJECT_CODE;
@@ -45,12 +64,14 @@ export default function ProjectArchitecture() {
       ];
 
   const toc = [
+    { id: 'diagram', label: '架构图' },
     { id: 'chains', label: '核心链路' },
     { id: 'layers', label: '技术分层' },
     { id: 'adrs', label: '架构决策' },
     { id: 'frontend', label: '前端页面' },
     { id: 'modules', label: '模块地图' },
     { id: 'tables', label: '数据表' },
+    { id: 'code', label: '源码线索' },
   ];
 
   return (
@@ -65,10 +86,146 @@ export default function ProjectArchitecture() {
           <span>{frontendPages.length} 个前端页面</span>
           <span>{modules.length} 个模块</span>
           <span>{tables.length} 张数据表</span>
+          <span>{codeEvidence.length} 条源码线索</span>
         </>
       }
       toc={toc}
     >
+      {/* 架构图：前端页面 → API 调用 → 后端接口（按模块）→ 数据表 */}
+      <WikiSection id="diagram" title="架构图" hint="由前端页面、接口档案、模块与数据表自动生成，点模块可直达接口档案">
+        {!hasDiagram ? (
+          <WikiEmpty
+            title="还没有足够的数据生成架构图"
+            hint="导入包含前端与后端源码的项目后，会自动解析前端页面、接口与数据表并绘制这张分层调用图。"
+          />
+        ) : (
+          <div className="rounded-2xl border bg-gradient-to-b from-muted/30 to-card p-4 sm:p-5">
+            {/* 第一层：前端页面 */}
+            <div className="rounded-xl border border-teal-500/25 bg-teal-500/[0.04] p-4">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-teal-500/10 text-teal-700">
+                  <MonitorSmartphone className="h-3.5 w-3.5" />
+                </span>
+                <h3 className="text-[14px] font-semibold">前端页面</h3>
+                <span className="text-[11px] text-muted-foreground">{frontendPages.length} 个路由页面</span>
+              </div>
+              {frontendPages.length === 0 ? (
+                <p className="mt-2.5 text-[12px] text-muted-foreground">未解析到前端页面（可能为纯后端项目）</p>
+              ) : (
+                <div className="mt-3 flex flex-wrap gap-1.5">
+                  {frontendPages.slice(0, 12).map((pg) => (
+                    <span
+                      key={pg.path}
+                      title={`${pg.path} · ${pg.sourceFile}`}
+                      className="inline-flex items-center gap-1 rounded-lg border bg-card px-2 py-1 text-[12px]"
+                    >
+                      <span className="font-medium">{pg.name}</span>
+                      <span className="font-mono text-[10px] text-muted-foreground">{pg.apis.length} API</span>
+                    </span>
+                  ))}
+                  {frontendPages.length > 12 && (
+                    <span className="inline-flex items-center rounded-lg border border-dashed px-2 py-1 text-[11px] text-muted-foreground">
+                      另 {frontendPages.length - 12} 个页面
+                    </span>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* 连接：API 调用 */}
+            <div className="flex flex-col items-center py-1.5">
+              <div className="h-4 w-px bg-border" />
+              <div className="inline-flex items-center gap-1.5 rounded-full border bg-card px-3 py-1 text-[11px] font-medium text-muted-foreground">
+                <ArrowDown className="h-3 w-3 text-primary" />
+                API 调用 {apiCallCount} 处
+                {apiCallCount > 0 && <span className="text-muted-foreground/70">· 已关联后端接口 {linkedCallCount} 处</span>}
+              </div>
+              <div className="h-4 w-px bg-border" />
+            </div>
+
+            {/* 第二层：后端接口（按模块） */}
+            <div className="rounded-xl border border-sky-500/25 bg-sky-500/[0.04] p-4">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-sky-500/10 text-sky-700">
+                  <Server className="h-3.5 w-3.5" />
+                </span>
+                <h3 className="text-[14px] font-semibold">后端接口</h3>
+                <span className="text-[11px] text-muted-foreground">{interfaces.length} 个接口 · {moduleGroups.length} 个模块</span>
+              </div>
+              {moduleGroups.length === 0 ? (
+                <p className="mt-2.5 text-[12px] text-muted-foreground">未解析到后端接口</p>
+              ) : (
+                <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                  {moduleGroups.slice(0, 12).map(([mod, count]) => (
+                    <button
+                      key={mod}
+                      onClick={() => navigate(`${base}/interfaces?module=${encodeURIComponent(mod)}`)}
+                      className="flex items-center justify-between gap-2 rounded-lg border bg-card px-3 py-2 text-left transition-colors hover:border-primary/40 hover:bg-primary/5"
+                    >
+                      <span className="truncate text-[12.5px] font-medium">{mod}</span>
+                      <span className="shrink-0 rounded-md bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                        {count}
+                      </span>
+                    </button>
+                  ))}
+                  {moduleGroups.length > 12 && (
+                    <span className="flex items-center justify-center rounded-lg border border-dashed px-3 py-2 text-[11px] text-muted-foreground">
+                      另 {moduleGroups.length - 12} 个模块
+                    </span>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* 连接：数据读写 */}
+            <div className="flex flex-col items-center py-1.5">
+              <div className="h-4 w-px bg-border" />
+              <div className="inline-flex items-center gap-1.5 rounded-full border bg-card px-3 py-1 text-[11px] font-medium text-muted-foreground">
+                <ArrowDown className="h-3 w-3 text-primary" />
+                数据读写
+              </div>
+              <div className="h-4 w-px bg-border" />
+            </div>
+
+            {/* 第三层：数据表 */}
+            <div className="rounded-xl border border-amber-500/25 bg-amber-500/[0.04] p-4">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-amber-500/10 text-amber-700">
+                  <Database className="h-3.5 w-3.5" />
+                </span>
+                <h3 className="text-[14px] font-semibold">数据表</h3>
+                <span className="text-[11px] text-muted-foreground">{tables.length} 张表</span>
+              </div>
+              {tables.length === 0 ? (
+                <p className="mt-2.5 text-[12px] text-muted-foreground">未登记数据表</p>
+              ) : (
+                <div className="mt-3 flex flex-wrap gap-1.5">
+                  {tables.slice(0, 16).map((t) => (
+                    <span
+                      key={t.name}
+                      title={t.desc}
+                      className="inline-flex items-center gap-1 rounded-lg border bg-card px-2 py-1 font-mono text-[11.5px]"
+                    >
+                      <Database className="h-3 w-3 text-warning" />
+                      {t.name}
+                    </span>
+                  ))}
+                  {tables.length > 16 && (
+                    <span className="inline-flex items-center rounded-lg border border-dashed px-2 py-1 text-[11px] text-muted-foreground">
+                      另 {tables.length - 16} 张表
+                    </span>
+                  )}
+                </div>
+              )}
+            </div>
+
+            <p className="mt-3 text-center text-[11px] text-muted-foreground">
+              数据来源：导入解析出的前端路由与 API 调用、后端接口档案、模块清单与数据表；重新导入项目后自动更新。
+            </p>
+          </div>
+        )}
+      </WikiSection>
+
       {/* 核心链路 */}
       <WikiSection id="chains" title="核心链路" hint={chains.length > 0 ? `${chains.length} 条链路` : '暂未登记'}>
         {chains.length === 0 ? (
@@ -251,11 +408,11 @@ export default function ProjectArchitecture() {
       </WikiSection>
 
       {/* 数据表 */}
-      <WikiSection id="tables" title="数据表" hint={`${tables.length} 张表 · 由接口档案的"关联数据表"汇总而来`}>
+      <WikiSection id="tables" title="数据表" hint={`${tables.length} 张表 · 来自导入识别的数据表与接口档案的"关联数据表"`}>
         {tables.length === 0 ? (
           <WikiEmpty
             title="还没有登记数据表"
-            hint="数据表清单目前来自内置样例项目；自建项目可先在接口档案里登记关联数据表，后续接入服务端后自动汇总。"
+            hint="导入项目时若源码里存在 @TableName 注解、Entity 类或 CREATE TABLE 语句会自动识别；也可以在接口档案里登记关联数据表。"
           />
         ) : (
         <Card className="overflow-x-auto p-0">
@@ -299,6 +456,59 @@ export default function ProjectArchitecture() {
             </tbody>
           </table>
         </Card>
+        )}
+      </WikiSection>
+
+      {/* 源码线索 */}
+      <WikiSection
+        id="code"
+        title="源码线索"
+        hint={codeEvidence.length > 0 ? `${codeEvidence.length} 条关键词命中 · ${codeTopics.length} 个主题` : '暂未扫描到源码线索'}
+        extra={
+          codeEvidence.length > 0 ? (
+            <button
+              onClick={() => navigate(`${base}/code`)}
+              className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline"
+            >
+              查看全部线索 <ArrowRight className="h-3 w-3" />
+            </button>
+          ) : undefined
+        }
+      >
+        {codeEvidence.length === 0 ? (
+          <WikiEmpty
+            title="还没有源码线索"
+            hint="导入项目时会按主题（国密 / 加密与签名 / 鉴权与安全 / 数据与中间件 / 外部集成）扫描源码关键词，重新导入后自动生成。"
+          />
+        ) : (
+          <div className="grid gap-3 sm:grid-cols-2">
+            {codeTopics.map(([topic, count]) => {
+              const terms = Array.from(new Set(codeEvidence.filter((e) => e.topic === topic).map((e) => e.term)));
+              return (
+                <button
+                  key={topic}
+                  onClick={() => navigate(`${base}/code?topic=${encodeURIComponent(topic)}`)}
+                  className="rounded-xl border bg-card p-4 text-left transition-colors hover:border-primary/40 hover:bg-primary/[0.03]"
+                >
+                  <div className="flex items-center gap-2">
+                    <Code2 className="h-3.5 w-3.5 text-primary" />
+                    <h3 className="text-[14px] font-semibold">{topic}</h3>
+                    <span className="ml-auto shrink-0 text-[11px] text-muted-foreground">{count} 条命中</span>
+                  </div>
+                  <div className="mt-2.5 flex flex-wrap gap-1.5">
+                    {terms.slice(0, 8).map((t) => (
+                      <span key={t} className="rounded-md bg-muted px-1.5 py-0.5 font-mono text-[10px] text-foreground/75">
+                        {t}
+                      </span>
+                    ))}
+                    {terms.length > 8 && (
+                      <span className="text-[10px] text-muted-foreground">+{terms.length - 8}</span>
+                    )}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
         )}
       </WikiSection>
     </WikiPage>

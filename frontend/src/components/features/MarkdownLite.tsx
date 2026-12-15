@@ -1,43 +1,214 @@
 import type { ReactNode } from 'react';
 
-/** 行内格式：`code` 与 **加粗** */
-function inline(text: string, keyPrefix: string): ReactNode[] {
+/**
+ * 轻量但完整的 Markdown 渲染（助手回答 / 运维手册 / 详情正文通用）：
+ * 支持标题、段落（保留换行与 <br>）、粗体、斜体、删除线、行内代码、链接、
+ * 代码块、引用块（可嵌套列表）、无序/有序列表（按缩进嵌套）、GFM 表格、分割线。
+ * 不引第三方依赖，避免包体积膨胀；全部输出 React 节点，天然防 XSS。
+ */
+
+/** 行内格式：`code`、**加粗**、*斜体*、~~删除线~~、[文字](链接)、<br> 换行 */
+function inline(text: string, keyPrefix: string, depth = 0): ReactNode[] {
   const out: ReactNode[] = [];
-  const re = /(`[^`]+`|\*\*[^*]+\*\*)/g;
+  // 先统一换行标签，便于后面按行拆分
+  const normalized = text.replace(/<br\s*\/?>/gi, '\n');
+  const re = /(`[^`]+`|\*\*[^*]+\*\*|__[^_]+__|~~[^~]+~~|\[[^\]]+\]\((https?:\/\/[^\s)]+)\))/g;
   let last = 0;
   let m: RegExpExecArray | null;
   let k = 0;
-  while ((m = re.exec(text))) {
-    if (m.index > last) out.push(text.slice(last, m.index));
+
+  const pushPlain = (s: string) => {
+    if (!s) return;
+    const parts = s.split('\n');
+    parts.forEach((part, idx) => {
+      if (idx > 0) out.push(<br key={`${keyPrefix}-br${k++}`} />);
+      if (part) out.push(part);
+    });
+  };
+
+  while ((m = re.exec(normalized))) {
+    if (m.index > last) pushPlain(normalized.slice(last, m.index));
     const tok = m[0];
     if (tok.startsWith('`')) {
       out.push(
-        <code key={`${keyPrefix}-c${k++}`} className="rounded bg-muted px-1 py-0.5 font-mono text-[0.86em]">
+        <code key={`${keyPrefix}-c${k++}`} className="rounded bg-muted px-1 py-0.5 font-mono text-[0.86em] break-all">
           {tok.slice(1, -1)}
         </code>,
       );
-    } else {
+    } else if (tok.startsWith('**') || tok.startsWith('__')) {
+      const inner = tok.slice(2, -2);
       out.push(
         <strong key={`${keyPrefix}-b${k++}`} className="font-semibold text-foreground">
-          {tok.slice(2, -2)}
+          {depth < 2 ? inline(inner, `${keyPrefix}-bi${k}`, depth + 1) : inner}
         </strong>,
       );
+    } else if (tok.startsWith('~~')) {
+      out.push(
+        <del key={`${keyPrefix}-s${k++}`} className="text-muted-foreground">
+          {tok.slice(2, -2)}
+        </del>,
+      );
+    } else {
+      // 链接 [文字](url)
+      const lm = /^\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)$/.exec(tok);
+      if (lm) {
+        out.push(
+          <a
+            key={`${keyPrefix}-a${k++}`}
+            href={lm[2]}
+            target="_blank"
+            rel="noreferrer noopener"
+            className="text-primary underline underline-offset-2 break-all"
+          >
+            {lm[1]}
+          </a>,
+        );
+      } else {
+        out.push(tok);
+      }
     }
     last = m.index + tok.length;
   }
-  if (last < text.length) out.push(text.slice(last));
+  if (last < normalized.length) pushPlain(normalized.slice(last));
   return out;
 }
 
-/**
- * 轻量 Markdown 渲染（助手回答用）：标题、无序/有序列表、代码块、行内代码、加粗、段落。
- * 不引第三方依赖，避免包体积膨胀。
- */
-export function MarkdownLite({ text }: { text: string }) {
-  const lines = text.split(/\r?\n/);
+/** 把 GFM 表格行拆成单元格（支持转义 \| 与行内代码中的 |） */
+function splitTableRow(line: string): string[] {
+  const s = line.trim().replace(/^\|/, '').replace(/\|$/, '');
+  const cells: string[] = [];
+  let cur = '';
+  let inCode = false;
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if (ch === '\\' && s[i + 1] === '|') {
+      cur += '|';
+      i++;
+      continue;
+    }
+    if (ch === '`') inCode = !inCode;
+    if (ch === '|' && !inCode) {
+      cells.push(cur.trim());
+      cur = '';
+      continue;
+    }
+    cur += ch;
+  }
+  cells.push(cur.trim());
+  return cells;
+}
+
+const TABLE_SEP = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/;
+
+function isTableStart(lines: string[], i: number): boolean {
+  return lines[i].includes('|') && i + 1 < lines.length && TABLE_SEP.test(lines[i + 1]);
+}
+
+function isBlockStart(line: string): boolean {
+  return (
+    /^\s*```/.test(line) ||
+    /^#{1,4}\s+/.test(line) ||
+    /^\s*>/.test(line) ||
+    /^\s*([-*•]|\d+[.、)])\s+/.test(line) ||
+    /^\s*([-*_])\s*\1\s*\1[\s\-*_]*$/.test(line)
+  );
+}
+
+/** 解析列表（支持按缩进嵌套）；返回渲染节点与下一个待处理行号 */
+function parseList(
+  lines: string[],
+  start: number,
+  keyBase: string,
+  depth: number,
+): { node: ReactNode; next: number } {
+  const first = lines[start];
+  const indentOf = (s: string) => s.match(/^\s*/)?.[0].length ?? 0;
+  const baseIndent = indentOf(first);
+  const ordered = /^\s*\d+[.、)]\s+/.test(first);
+  const itemRe = ordered ? /^(\s*)\d+[.、)]\s+(.*)$/ : /^(\s*)[-*•]\s+(.*)$/;
+  const items: Array<{ text: string; children: ReactNode[] }> = [];
+  let i = start;
+  let idx = 0;
+
+  while (i < lines.length) {
+    const line = lines[i];
+    if (!line.trim()) {
+      // 空行后如果仍是同级列表项则继续，否则结束
+      const nxt = lines[i + 1];
+      if (nxt && itemRe.test(nxt) && indentOf(nxt) === baseIndent) {
+        i++;
+        continue;
+      }
+      break;
+    }
+    const m = itemRe.exec(line);
+    if (!m) break;
+    const ind = m[1].length;
+    if (ind < baseIndent) break;
+    if (ind > baseIndent) {
+      // 不应发生（由上层处理嵌套），跳过避免死循环
+      i++;
+      continue;
+    }
+    const text = m[2];
+    i++;
+    // 收集子列表（缩进更深的连续列表项）
+    const children: ReactNode[] = [];
+    while (i < lines.length) {
+      const l2 = lines[i];
+      if (!l2.trim()) break;
+      const l2Indent = indentOf(l2);
+      if (l2Indent > baseIndent && /^\s*([-*•]|\d+[.、)])\s+/.test(l2)) {
+        const sub = parseList(lines, i, `${keyBase}-${idx}-`, depth + 1);
+        children.push(sub.node);
+        i = sub.next;
+      } else if (l2Indent > baseIndent && !/^\s*([-*•]|\d+[.、)])\s+/.test(l2)) {
+        // 列表项的续行：并入当前项文字
+        items[items.length - 1] && (items[items.length - 1].text += `\n${l2.trim()}`);
+        i++;
+      } else {
+        break;
+      }
+    }
+    items.push({ text, children });
+    idx++;
+  }
+
+  const node = ordered ? (
+    <ol key={keyBase} className="my-1.5 space-y-1.5 pl-0.5">
+      {items.map((it, j) => (
+        <li key={j} className="flex gap-2.5">
+          <span className="mt-[3px] flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-full bg-primary/10 text-[10px] font-semibold leading-none text-primary">
+            {j + 1}
+          </span>
+          <span className="min-w-0 flex-1 leading-6">
+            {inline(it.text, `${keyBase}-o${j}`)}
+            {it.children}
+          </span>
+        </li>
+      ))}
+    </ol>
+  ) : (
+    <ul key={keyBase} className="my-1.5 space-y-1.5 pl-0.5">
+      {items.map((it, j) => (
+        <li key={j} className="flex gap-2.5">
+          <span className="mt-[9px] h-1.5 w-1.5 shrink-0 rounded-full bg-primary/70" />
+          <span className="min-w-0 flex-1 leading-6">
+            {inline(it.text, `${keyBase}-u${j}`)}
+            {it.children}
+          </span>
+        </li>
+      ))}
+    </ul>
+  );
+  return { node, next: i };
+}
+
+function renderBlocks(lines: string[], keyPrefix: string, depth = 0): ReactNode[] {
   const blocks: ReactNode[] = [];
   let i = 0;
   let key = 0;
+  const nextKey = () => `${keyPrefix}-${key++}`;
 
   while (i < lines.length) {
     const line = lines[i];
@@ -53,66 +224,103 @@ export function MarkdownLite({ text }: { text: string }) {
       i++;
       blocks.push(
         <pre
-          key={key++}
-          className="overflow-x-auto rounded-md border bg-muted/50 p-2.5 font-mono text-[11px] leading-5"
+          key={nextKey()}
+          className="my-1.5 overflow-x-auto rounded-lg border bg-muted/50 p-3 font-mono text-[11px] leading-5"
         >
-          {buf.join('\n')}
+          <code>{buf.join('\n')}</code>
         </pre>,
       );
+      continue;
+    }
+
+    // 分割线
+    if (/^\s*([-*_])\s*\1\s*\1[\s\-*_]*$/.test(line)) {
+      blocks.push(<hr key={nextKey()} className="my-3 border-border" />);
+      i++;
       continue;
     }
 
     // 标题
     const h = /^(#{1,4})\s+(.*)$/.exec(line);
     if (h) {
+      const lvl = h[1].length;
       blocks.push(
-        <div key={key++} className={h[1].length <= 2 ? 'mt-2.5 text-[14px] font-semibold' : 'mt-2 text-[13px] font-semibold'}>
-          {inline(h[2], `h${key}`)}
+        <div
+          key={nextKey()}
+          className={
+            lvl <= 2
+              ? 'mt-3 mb-1 text-[14px] font-semibold leading-6 tracking-tight first:mt-0'
+              : 'mt-2.5 mb-1 text-[13px] font-semibold leading-6 first:mt-0'
+          }
+        >
+          {inline(h[2].replace(/\s*#+\s*$/, ''), `h${key}`)}
         </div>,
       );
       i++;
       continue;
     }
 
-    // 无序列表
-    if (/^\s*[-*•]\s+/.test(line)) {
-      const items: string[] = [];
-      while (i < lines.length && /^\s*[-*•]\s+/.test(lines[i])) {
-        items.push(lines[i].replace(/^\s*[-*•]\s+/, ''));
+    // 表格（GFM）
+    if (isTableStart(lines, i)) {
+      const header = splitTableRow(lines[i]);
+      i += 2;
+      const rows: string[][] = [];
+      while (i < lines.length && lines[i].trim() && lines[i].includes('|')) {
+        rows.push(splitTableRow(lines[i]));
         i++;
       }
       blocks.push(
-        <ul key={key++} className="space-y-1">
-          {items.map((it, j) => (
-            <li key={j} className="flex gap-1.5">
-              <span className="mt-[8px] h-1 w-1 shrink-0 rounded-full bg-primary" />
-              <span className="min-w-0 flex-1">{inline(it, `u${key}-${j}`)}</span>
-            </li>
-          ))}
-        </ul>,
+        <div key={nextKey()} className="my-2 overflow-x-auto rounded-lg border">
+          <table className="w-full border-collapse text-left text-[12px] leading-5">
+            <thead className="bg-muted/60">
+              <tr>
+                {header.map((c, ci) => (
+                  <th key={ci} className="border-b border-r px-2.5 py-2 font-semibold text-foreground last:border-r-0">
+                    {inline(c, `th${key}-${ci}`)}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody className="divide-y">
+              {rows.map((r, ri) => (
+                <tr key={ri} className="align-top">
+                  {header.map((_, ci) => (
+                    <td key={ci} className="border-r px-2.5 py-2 leading-5 last:border-r-0">
+                      {inline(r[ci] ?? '', `td${key}-${ri}-${ci}`)}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>,
       );
       continue;
     }
 
-    // 有序列表
-    if (/^\s*\d+[.、)]\s+/.test(line)) {
-      const items: string[] = [];
-      while (i < lines.length && /^\s*\d+[.、)]\s+/.test(lines[i])) {
-        items.push(lines[i].replace(/^\s*\d+[.、)]\s+/, ''));
+    // 引用块（> 开头，连续多行合并；块内支持列表与表格）
+    if (/^\s*>/.test(line)) {
+      const buf: string[] = [];
+      while (i < lines.length && /^\s*>/.test(lines[i])) {
+        buf.push(lines[i].replace(/^\s*>\s?/, ''));
         i++;
       }
       blocks.push(
-        <ol key={key++} className="space-y-1">
-          {items.map((it, j) => (
-            <li key={j} className="flex gap-1.5">
-              <span className="mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-primary/10 text-[10px] font-semibold text-primary">
-                {j + 1}
-              </span>
-              <span className="min-w-0 flex-1">{inline(it, `o${key}-${j}`)}</span>
-            </li>
-          ))}
-        </ol>,
+        <blockquote
+          key={nextKey()}
+          className="my-1.5 rounded-r-lg border-l-[3px] border-primary/50 bg-primary/[0.04] px-3.5 py-2.5 text-foreground/90"
+        >
+          {depth < 2 ? renderBlocks(buf, `${keyPrefix}-q${key}`, depth + 1) : <span>{buf.join('\n')}</span>}
+        </blockquote>,
       );
+      continue;
+    }
+
+    // 列表（无序 / 有序，支持嵌套）
+    if (/^\s*([-*•]|\d+[.、)])\s+/.test(line)) {
+      const res = parseList(lines, i, nextKey(), depth);
+      blocks.push(res.node);
+      i = res.next;
       continue;
     }
 
@@ -122,23 +330,33 @@ export function MarkdownLite({ text }: { text: string }) {
       continue;
     }
 
-    // 普通段落（合并连续文本行）
+    // 普通段落（合并连续文本行；遇到任何块级语法或空行结束）
     const buf: string[] = [line];
     i++;
-    while (
-      i < lines.length &&
-      lines[i].trim() &&
-      !/^(#{1,4}\s|```|\s*[-*•]\s+|\s*\d+[.、)]\s+)/.test(lines[i])
-    ) {
+    while (i < lines.length && lines[i].trim() && !isBlockStart(lines[i]) && !isTableStart(lines, i)) {
       buf.push(lines[i]);
       i++;
     }
     blocks.push(
-      <p key={key++} className="whitespace-pre-wrap">
+      <p key={nextKey()} className="my-1 leading-6 break-words">
         {inline(buf.join('\n'), `p${key}`)}
       </p>,
     );
   }
+  return blocks;
+}
 
-  return <div className="space-y-1.5 text-[13px] leading-6">{blocks.length > 0 ? blocks : text}</div>;
+/**
+ * 轻量 Markdown 渲染组件。
+ * 默认字号 13px、行高 1.65；外层间距统一由 space-y 控制，列表项之间留足间距避免挤在一起。
+ */
+export function MarkdownLite({ text, className }: { text: string; className?: string }) {
+  if (!text) return null;
+  const lines = text.replace(/\r\n?/g, '\n').split('\n');
+  const blocks = renderBlocks(lines, 'md');
+  return (
+    <div className={className ?? 'space-y-1.5 text-[13px] leading-[1.65]'}>
+      {blocks.length > 0 ? blocks : text}
+    </div>
+  );
 }

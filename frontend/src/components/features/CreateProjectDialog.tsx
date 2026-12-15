@@ -111,6 +111,37 @@ function splitTags(text: string): string[] {
 }
 
 /** 导入预览卡片：GitHub / 本地文件夹共用 */
+/** 合并术语：保留自动解析/源码扫描识别出的术语，再追加 AI 补充的（按术语名去重） */
+function mergeGlossary(
+  base: Array<{ term: string; meaning: string }>,
+  extra?: Array<{ term: string; meaning: string }>,
+): Array<{ term: string; meaning: string }> {
+  if (!extra || extra.length === 0) return base;
+  const seen = new Set(base.map((g) => g.term.trim().toLowerCase()));
+  const merged = [...base];
+  for (const g of extra) {
+    const k = g.term.trim().toLowerCase();
+    if (!k || seen.has(k)) continue;
+    seen.add(k);
+    merged.push(g);
+  }
+  return merged.slice(0, 40);
+}
+
+/** 合并业务链路：保留自动生成的链路（按路由分组/模块），再追加 AI 补充的（按名称去重） */
+function mergeFlows(base: ImportPreview['flows'], extra?: ImportPreview['flows']): ImportPreview['flows'] {
+  if (!extra || extra.length === 0) return base;
+  const seen = new Set(base.map((f) => f.name.trim().toLowerCase()));
+  const merged = [...base];
+  for (const f of extra) {
+    const k = f.name.trim().toLowerCase();
+    if (!k || seen.has(k)) continue;
+    seen.add(k);
+    merged.push(f);
+  }
+  return merged.slice(0, 16);
+}
+
 function ImportPreviewCard({ preview, enriched }: { preview: ImportPreview; enriched?: boolean }) {
   const metrics: Array<{ label: string; value: number }> = [
     { label: '后端接口', value: preview.interfaces.length },
@@ -167,7 +198,7 @@ function ImportPreviewCard({ preview, enriched }: { preview: ImportPreview; enri
         <div className="mt-2.5 space-y-1.5">
           <p className="text-[11px] leading-5 text-muted-foreground">
             源码扫描：后端 {preview.stats.backendFiles} 个文件 · 前端 {preview.stats.frontendFiles} 个文件 ·
-            {' '}{preview.stats.routes} 条路由 · {preview.stats.apiCalls} 处 API 调用
+            {' '}{preview.stats.routes} 条路由 · {preview.stats.apiCalls} 处 API 调用 · {preview.codeEvidence.length} 条源码线索
           </p>
           {preview.stats.backendFiles === 0 && (
             <p className="rounded-md border border-warning/30 bg-warning/10 px-2.5 py-1.5 text-[11px] leading-5 text-warning">
@@ -346,6 +377,8 @@ export function CreateProjectDialog({
       architecture: p.architecture,
       chains: p.chains,
       frontendPages: p.frontendPages,
+      codeEvidence: p.codeEvidence,
+      dataTables: p.dataTables,
       sourceType: p.sourceType,
       sourceUrl: p.sourceUrl,
     });
@@ -393,13 +426,13 @@ export function CreateProjectDialog({
         return {
           ...cur,
           description: patch.description?.trim() ? patch.description.trim() : cur.description,
-          glossary: patch.glossary && patch.glossary.length > 0 ? patch.glossary : cur.glossary,
+          glossary: mergeGlossary(cur.glossary, patch.glossary),
           dependencies: patch.dependencies && patch.dependencies.length > 0 ? patch.dependencies : cur.dependencies,
           setupSteps: patch.setupSteps && patch.setupSteps.length > 0 ? patch.setupSteps : cur.setupSteps,
           accessEntry: patch.accessEntry?.trim() ? patch.accessEntry.trim() : cur.accessEntry,
           architecture: patch.architecture?.trim() ? patch.architecture.trim() : cur.architecture,
           adrs: patch.adrs && patch.adrs.length > 0 ? patch.adrs : cur.adrs,
-          flows: patch.flows && patch.flows.length > 0 ? patch.flows : cur.flows,
+          flows: mergeFlows(cur.flows, patch.flows),
           runbooks: patch.runbooks && patch.runbooks.length > 0 ? patch.runbooks : cur.runbooks,
         };
       });
@@ -520,7 +553,7 @@ export function CreateProjectDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[88vh] max-w-2xl overflow-y-auto p-0">
+      <DialogContent className="max-h-[88vh] w-[94vw] max-w-2xl overflow-y-auto overscroll-contain p-0">
         <DialogHeader className="border-b p-5 pb-4">
           <DialogTitle className="text-base">新增项目</DialogTitle>
           <DialogDescription className="text-xs leading-5">

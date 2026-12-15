@@ -4,7 +4,7 @@ import {
   Sparkles, Send, Bot, User, AlertTriangle, Info, ShieldCheck, ArrowRight,
   MessageCircleQuestion, ScanSearch, Settings2, Square, Loader2, CheckCircle2,
   XCircle, MapPin, Wrench, KeyRound, MessageSquarePlus, Copy, Check,
-  Globe, GripHorizontal, X, Database,
+  Globe, X, Database,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { Badge } from '@/components/ui/badge';
@@ -43,22 +43,10 @@ interface UiMessage {
 }
 
 const CHAT_KEY = 'trace-ai-chat-v1';
-const WIN_KEY = 'trace-ai-window';
-const MIN_W = 380;
-const MAX_W = 760;
-const MIN_H = 420;
-const MAX_H = 900;
 
 interface StoredChat {
   messages: UiMessage[];
   tab: 'ask' | 'inspect';
-}
-
-interface WinRect {
-  x: number;
-  y: number;
-  w: number;
-  h: number;
 }
 
 /** 对话记录按项目分桶：项目内用 trace-ai-chat-v1:<projectCode>，项目列表页用 trace-ai-chat-v1:global */
@@ -90,47 +78,9 @@ function makeWelcome(code: string | null): UiMessage {
     id: 'welcome',
     role: 'assistant',
     text: configured
-      ? `我是项目知识助手，已接入 ${PROVIDERS[cfg.provider].label}（${cfg.model}）。\n\n可以调用工具查档案、读接口/变更/运维手册，也能直接把你带到目标页面。对话记录按项目分别保存，切换项目会自动切到该项目的记录。\n\n直接问，或点下面的示例问题。`
-      : `我是项目知识助手，已索引${pname ? `「${pname}」` : '全部项目'}的 ${total} 条追溯档案（接口/变更/业务链路/术语/架构决策/运维/前端页面/字段）。\n\n当前是**本地检索模式**：回答抽取自档案原文并附出处，也支持说"打开 XX 页面"直接跳转。对话记录按项目分别保存。\n\n点右上角齿轮接入大模型后，可升级为会调用工具的智能体。`,
+      ? `我是项目知识助手，已接入 ${PROVIDERS[cfg.provider].label}（${cfg.model}）。\n\n可以调用工具查档案、读接口/变更/运维手册、检索源码线索，也能直接把你带到目标页面。对话记录按项目分别保存，切换项目会自动切到该项目的记录。\n\n直接问，或点下面的示例问题。`
+      : `我是项目知识助手，已索引${pname ? `「${pname}」` : '全部项目'}的 ${total} 条追溯档案（接口/变更/业务链路/术语/架构决策/运维/前端页面/源码线索/字段）。\n\n当前是**本地检索模式**：回答抽取自档案原文并附出处，也支持说"打开 XX 页面"直接跳转。对话记录按项目分别保存。\n\n点右上角齿轮接入大模型后，可升级为会调用工具的智能体。`,
   };
-}
-
-/** 把窗口坐标限制在当前视口内，避免拖出屏幕后找不回来 */
-function clampPos(x: number, y: number, w: number, h: number): { x: number; y: number } {
-  const vw = typeof window === 'undefined' ? 1280 : window.innerWidth;
-  const vh = typeof window === 'undefined' ? 800 : window.innerHeight;
-  const maxX = Math.max(8, vw - w - 8);
-  const maxY = Math.max(8, vh - h - 8);
-  return {
-    x: Math.min(Math.max(8, x), maxX),
-    y: Math.min(Math.max(8, y), maxY),
-  };
-}
-
-/** 初始窗口：默认停在右上角（不挡左侧导航），支持记忆上次位置与大小 */
-function loadWindow(): WinRect {
-  const vw = typeof window === 'undefined' ? 1280 : window.innerWidth;
-  const vh = typeof window === 'undefined' ? 800 : window.innerHeight;
-  let w = Math.min(460, Math.max(300, vw - 16));
-  let h = Math.min(680, Math.max(MIN_H, vh - 48));
-  let x = vw - w - 24;
-  let y = 24;
-  try {
-    const raw = localStorage.getItem(WIN_KEY);
-    if (raw) {
-      const d = JSON.parse(raw) as Partial<WinRect>;
-      const nw = Number(d.w);
-      const nh = Number(d.h);
-      if (Number.isFinite(nw)) w = Math.min(MAX_W, Math.max(Math.min(MIN_W, vw - 16), nw));
-      if (Number.isFinite(nh)) h = Math.min(MAX_H, Math.max(MIN_H, nh));
-      if (Number.isFinite(Number(d.x))) x = Number(d.x);
-      if (Number.isFinite(Number(d.y))) y = Number(d.y);
-    }
-  } catch {
-    // 忽略损坏的本地记录
-  }
-  const p = clampPos(x, y, w, h);
-  return { x: p.x, y: p.y, w, h };
 }
 
 /** 与顶栏一致的页面名称映射 */
@@ -143,6 +93,7 @@ const PAGE_LABELS: Array<{ suffix: string; label: string }> = [
   { suffix: '/architecture', label: '系统架构' },
   { suffix: '/setup', label: '本地启动' },
   { suffix: '/ops', label: '运维手册' },
+  { suffix: '/code', label: '源码线索' },
 ];
 
 function pageLabelOf(pathname: string, code: string | null): string {
@@ -172,6 +123,8 @@ function quickQuestionsFor(pageLabel: string, projectName: string | null): strin
       return ['本地怎么跑起来？', '依赖和账号有哪些？'];
     case '8步导读':
       return ['这个项目怎么上手？', '先看哪几块？'];
+    case '源码线索':
+      return ['项目是否涉及国密或加密？', '鉴权是怎么做的？', '用到了哪些中间件？'];
     default:
       return [`${p}是做什么的？`, '核心业务链路怎么跑？', '最近改了什么？', '有哪些接口？', '巡检一下档案缺口'];
   }
@@ -207,9 +160,9 @@ function tryLocalNavigate(text: string, currentCode: string | null): { label: st
 }
 
 /**
- * 知识助手：可拖拽移动的浮动窗口（fixed 定位，不挤压页面布局）。
- * - 按住窗口顶部任意空白处可拖到屏幕任意位置，右下角手柄可调宽高；位置与大小记忆在 localStorage
- * - 跳转页面时窗口保持打开，可一边看页面一边追问
+ * 知识助手：固定在右侧的常驻面板（打开时自动收起左侧导航，把主内容区让出来）。
+ * - 跳转页面时面板保持打开，可一边看页面一边追问
+ * - 详情与设置改为居中弹框，不再遮挡助手面板
  * - 已配置大模型：真实 function-calling 智能体（工具调用 + 页面联动）；未配置：本地检索 + 本地跳转
  */
 export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
@@ -239,7 +192,6 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
   });
   const [config, setConfig] = useState<AgentConfig>(() => loadAgentConfig());
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [win, setWin] = useState<WinRect>(loadWindow);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
@@ -287,35 +239,6 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
     }
   }, [messages, tab, chatKey]);
 
-  // 持久化窗口位置与大小（拖动结束后防抖写入）
-  useEffect(() => {
-    const timer = window.setTimeout(() => {
-      try {
-        localStorage.setItem(WIN_KEY, JSON.stringify(win));
-      } catch {
-        // ignore
-      }
-    }, 180);
-    return () => window.clearTimeout(timer);
-  }, [win]);
-
-  // 视口变化时把窗口拉回可见区域
-  useEffect(() => {
-    const onResize = () => {
-      setWin((cur) => {
-        const vw = window.innerWidth;
-        const vh = window.innerHeight;
-        const maxW = Math.max(300, vw - 16);
-        const w = Math.min(cur.w, maxW);
-        const h = Math.min(cur.h, Math.max(320, vh - 16));
-        const p = clampPos(cur.x, cur.y, w, h);
-        return { ...cur, w, h, x: p.x, y: p.y };
-      });
-    };
-    window.addEventListener('resize', onResize);
-    return () => window.removeEventListener('resize', onResize);
-  }, []);
-
   // 顶栏搜索 / 页面按钮排队的提问：助手打开后自动发送
   useEffect(() => {
     if (!aiOpen || !pendingQuestion || thinking) return;
@@ -330,7 +253,7 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
 
   function goLink(link: { label: string; to: string }) {
     navigate(link.to);
-    toast.success(`已打开：${link.label}`, { description: '助手窗口保持打开，可继续追问' });
+    toast.success(`已打开：${link.label}`, { description: '助手面板保持打开，可继续追问' });
   }
 
   async function copyMessage(m: UiMessage) {
@@ -375,7 +298,7 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
           {
             id: `a-${Date.now()}`,
             role: 'assistant',
-            text: `已为你打开「${nav.label}」页面（主内容区已切换，助手窗口保持打开）。配置大模型后我还能结合档案内容回答你的问题，并自动判断该去哪个页面。`,
+            text: `已为你打开「${nav.label}」页面（主内容区已切换，右侧助手面板保持打开）。配置大模型后我还能结合档案内容回答你的问题，并自动判断该去哪个页面。`,
             mode: 'navigate',
             links: [nav],
             createdAt: Date.now(),
@@ -383,7 +306,7 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
         ]);
         setThinking(false);
         navigate(nav.to);
-        toast.success(`已为你打开：${nav.label}`, { description: '助手窗口保持打开，可继续追问' });
+        toast.success(`已为你打开：${nav.label}`, { description: '助手面板保持打开，可继续追问' });
         return;
       }
       try {
@@ -469,7 +392,7 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
       const navigated = result.steps.some((s) => s.name === 'open_page' && s.status === 'done' && s.link);
       if (navigated && cfg.autoNavigate) {
         const last = result.links[result.links.length - 1];
-        toast.success(`已切换到：${last?.label ?? '目标页面'}`, { description: '主内容区已跳转，助手窗口保持打开可继续追问' });
+        toast.success(`已切换到：${last?.label ?? '目标页面'}`, { description: '主内容区已跳转，助手面板保持打开可继续追问' });
       }
     } catch (e) {
       const err = e as Error;
@@ -490,84 +413,17 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
     abortRef.current?.abort();
   }
 
-  /** 按住窗口顶部拖动（按钮/输入框上的按下不触发拖动） */
-  function startDrag(e: React.MouseEvent) {
-    if (e.button !== 0) return;
-    if ((e.target as HTMLElement).closest('button, a, input, textarea, select')) return;
-    e.preventDefault();
-    const startX = e.clientX;
-    const startY = e.clientY;
-    const origin = { ...win };
-    const onMove = (ev: MouseEvent) => {
-      const p = clampPos(origin.x + ev.clientX - startX, origin.y + ev.clientY - startY, origin.w, origin.h);
-      setWin((cur) => ({ ...cur, x: p.x, y: p.y }));
-    };
-    const onUp = () => {
-      window.removeEventListener('mousemove', onMove);
-      window.removeEventListener('mouseup', onUp);
-      document.body.style.cursor = '';
-      document.body.style.userSelect = '';
-    };
-    window.addEventListener('mousemove', onMove);
-    window.addEventListener('mouseup', onUp);
-    document.body.style.cursor = 'move';
-    document.body.style.userSelect = 'none';
-  }
-
-  /** 拖动右下角手柄调宽高 */
-  function startResize(e: React.MouseEvent) {
-    e.preventDefault();
-    e.stopPropagation();
-    const startX = e.clientX;
-    const startY = e.clientY;
-    const origin = { ...win };
-    const onMove = (ev: MouseEvent) => {
-      const maxW = Math.max(MIN_W, Math.min(MAX_W, window.innerWidth - origin.x - 8));
-      const maxH = Math.max(MIN_H, Math.min(MAX_H, window.innerHeight - origin.y - 8));
-      const w = Math.min(Math.max(MIN_W, origin.w + ev.clientX - startX), maxW);
-      const h = Math.min(Math.max(MIN_H, origin.h + ev.clientY - startY), maxH);
-      setWin((cur) => ({ ...cur, w, h }));
-    };
-    const onUp = () => {
-      window.removeEventListener('mousemove', onMove);
-      window.removeEventListener('mouseup', onUp);
-      document.body.style.cursor = '';
-      document.body.style.userSelect = '';
-    };
-    window.addEventListener('mousemove', onMove);
-    window.addEventListener('mouseup', onUp);
-    document.body.style.cursor = 'nwse-resize';
-    document.body.style.userSelect = 'none';
-  }
-
-  // 未打开时：只显示右下角悬浮入口，不占布局
-  if (!aiOpen) {
-    return (
-      <button
-        onClick={() => setAiOpen(true)}
-        title="打开知识助手"
-        className="fixed bottom-5 right-5 z-[60] inline-flex items-center gap-2 rounded-full border border-primary/30 bg-card px-4 py-2.5 text-[13px] font-medium text-primary shadow-popover transition-all hover:-translate-y-0.5 hover:border-primary/60 hover:shadow-card"
-      >
-        <Sparkles className="h-4 w-4" /> 问助手
-      </button>
-    );
-  }
+  // 未打开时由 AppShell 不渲染助手面板（顶栏有「问助手」入口，不再提供右下角悬浮按钮）
+  if (!aiOpen) return null;
 
   const waitingLast = thinking && messages[messages.length - 1]?.role === 'user';
   const isFreshChat = messages.length === 1 && messages[0]?.id === 'welcome';
 
   return (
     <>
-      <section
-        style={{ left: win.x, top: win.y, width: win.w, height: win.h }}
-        className="fixed z-[60] flex flex-col overflow-hidden rounded-2xl border bg-card shadow-popover"
-      >
-        {/* 头部（可按住拖动） */}
-        <header
-          onMouseDown={startDrag}
-          title="按住拖动窗口"
-          className="shrink-0 cursor-move select-none border-b px-4 pb-2.5 pt-3"
-        >
+      <aside className="flex h-full w-[400px] shrink-0 flex-col overflow-hidden border-l bg-card xl:w-[430px]">
+        {/* 头部 */}
+        <header className="shrink-0 border-b px-4 pb-2.5 pt-3">
           <div className="flex items-center gap-2">
             <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-primary to-primary/70 text-primary-foreground">
               <Sparkles className="h-4 w-4" />
@@ -584,7 +440,6 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
               </div>
             </div>
             <div className="flex shrink-0 items-center gap-0.5">
-              <GripHorizontal className="mr-0.5 hidden h-3.5 w-3.5 text-muted-foreground/40 sm:block" />
               <button
                 onClick={newChat}
                 title="新对话（只清空当前项目的记录）"
@@ -661,7 +516,7 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
         {tab === 'ask' ? (
           <>
             {/* 消息区 */}
-            <div ref={listRef} className="flex-1 space-y-5 overflow-y-auto px-4 py-4">
+            <div ref={listRef} className="min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-contain px-4 py-4">
               {messages.map((m) => {
                 const waiting = m.role === 'assistant' && !m.text && !m.error && thinking;
                 return (
@@ -887,14 +742,14 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
           </>
         ) : (
           /* 巡检页签 */
-          <div className="flex-1 overflow-y-auto p-4">
+          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4">
             <div className="mb-4 flex items-start gap-2.5 rounded-lg border border-primary/20 bg-primary/5 p-3">
               <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
               <div className="text-xs leading-relaxed text-muted-foreground">
                 <span className="font-medium text-foreground">
                   档案巡检{projectName ? ` · ${projectName}` : ''} · 发现 {findings.length} 项待完善
                 </span><br />
-                基于档案数据做确定性规则校验（不依赖大模型）：接口无变更记录、变更缺评审人、字段字典覆盖不足等。点"去处理"直达对应档案（助手窗口保持打开）。
+                基于档案数据做确定性规则校验（不依赖大模型）：接口无变更记录、变更缺评审人、字段字典覆盖不足等。点"去处理"直达对应档案（助手面板保持打开）。
               </div>
             </div>
             {findings.length === 0 ? (
@@ -934,15 +789,7 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
           </div>
         )}
 
-        {/* 右下角：拖动调整窗口大小 */}
-        <div
-          onMouseDown={startResize}
-          title="拖动调整窗口大小"
-          className="absolute bottom-0 right-0 h-4 w-4 cursor-nwse-resize"
-        >
-          <span className="absolute bottom-1 right-1 h-1.5 w-1.5 rounded-full bg-muted-foreground/30" />
-        </div>
-      </section>
+      </aside>
 
       <AgentSettingsDialog
         open={settingsOpen}

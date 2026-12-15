@@ -107,6 +107,23 @@ export interface FrontendPageArchive {
   apis: FrontendApiCall[];
 }
 
+/**
+ * 源码线索：导入项目时扫描源码得到的关键词命中证据（国密/加密/鉴权/数据源/中间件等）。
+ * 用于回答"项目是否涉及某技术/某实现"这类档案里没写、但代码里真实存在的问题。
+ */
+export interface CodeEvidence {
+  /** 主题分类：国密 / 加密与签名 / 鉴权与安全 / 数据与中间件 / 外部集成 / 其他 */
+  topic: string;
+  /** 命中的具体词（如 SM2、SM4、国密、bcprov） */
+  term: string;
+  /** 源码相对路径 */
+  file: string;
+  /** 行号（从 1 开始） */
+  line: number;
+  /** 命中行上下文片段 */
+  snippet: string;
+}
+
 /** 架构决策记录（ADR） */
 export interface AdrItem {
   code: string;
@@ -144,6 +161,10 @@ export interface ProjectArchive {
   adrs?: AdrItem[];
   /** 前端页面档案（导入时由路由与 API 调用解析生成） */
   frontendPages?: FrontendPageArchive[];
+  /** 源码线索（导入时扫描源码得到的关键词命中证据） */
+  codeEvidence?: CodeEvidence[];
+  /** 数据表档案（导入时从 Entity / SQL 识别的表） */
+  dataTables?: DataTableArchive[];
   /** 项目来源：手动填写 / 本地文件夹导入 / GitHub 地址导入 */
   sourceType?: 'manual' | 'local' | 'github';
   /** 来源地址（GitHub 仓库地址或本地文件夹名） */

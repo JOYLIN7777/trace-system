@@ -12,7 +12,7 @@ import {
 } from '@/api/mock';
 import type {
   ProjectArchive, ArchiveStatus, ModuleItem, AdrItem, ArchitectureChain, FrontendPageArchive,
-  InterfaceArchive, ChangeRecord, OpsRunbook, BusinessFlow,
+  InterfaceArchive, ChangeRecord, OpsRunbook, BusinessFlow, CodeEvidence, DataTableArchive,
 } from '@/types';
 
 const STORAGE_KEY = 'trace-user-projects';
@@ -35,6 +35,8 @@ export interface CreateProjectInput {
   architecture?: string;
   chains?: ArchitectureChain[];
   frontendPages?: FrontendPageArchive[];
+  codeEvidence?: CodeEvidence[];
+  dataTables?: DataTableArchive[];
   sourceType?: 'manual' | 'local' | 'github';
   sourceUrl?: string;
 }
@@ -145,6 +147,8 @@ export function createProject(input: CreateProjectInput): ProjectArchive {
     architecture: input.architecture?.trim() || undefined,
     chains: input.chains ?? [],
     frontendPages: input.frontendPages ?? [],
+    codeEvidence: input.codeEvidence ?? [],
+    dataTables: input.dataTables ?? [],
     sourceType: input.sourceType ?? 'manual',
     sourceUrl: input.sourceUrl,
   };
@@ -193,6 +197,8 @@ export function importProject(raw: unknown): ProjectArchive {
     accessEntry: r.accessEntry,
     adrs: r.adrs ?? [],
     frontendPages: r.frontendPages ?? [],
+    codeEvidence: r.codeEvidence ?? [],
+    dataTables: r.dataTables ?? [],
     sourceType: r.sourceType ?? 'manual',
     sourceUrl: r.sourceUrl,
   };

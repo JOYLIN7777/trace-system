@@ -206,12 +206,13 @@ cd backend && mvn -DskipTests compile   # 已通过
 - 多源导入（`projectImport.ts`）：19 项全部通过；真实调用 GitHub API 导入 water-kb-rag 得到 61 接口 / 100 提交 / 7 模块 / 技术栈 Java+React+TypeScript+Docker+Vite+Spring Boot / 启动步骤 2。
 - 最新一轮（动态索引 + 前后端导入解析 + 智能体工具）：**30 项全部通过** —— 本地文件夹导入（后端接口 / DTO 字段、前端路由与 API 调用、`../` 相对 import 折叠与前后端关联、术语/链路/运维/ADR/启动步骤/依赖自动补全、README 标题作项目名、文件夹名作项目编码）、动态索引按路径 `/api/orders/list` 命中、本地问答能查到导入项目接口、`list_interfaces / get_interface_detail / search_knowledge / save_project_analysis` 工具、内置样例只读保护、项目删除与恢复、项目字段更新。
 - 本轮（Vue 路由/常量拼接 API 解析 + 向量 RAG 接入）：**35 项全部通过**（新增 5 项：Vue `route()` 辅助函数路由与组件映射、常量 `path: LOGIN_URL`、注释掉的 route() 不误判、`defaultPort + \`/auth/login\`` 等常量拼接模板 API 调用、注释里的 API 调用不误判）。
-- 真实项目 digitwater（`D:/Project/Project-SZ-ww`：Vue2 `shenzhen-h5` + Spring Boot `digitwater-msa-hlzhxp`）解析验证：后端 30 个 Controller → 134 个接口，前端 132 条路由 / 60 个页面档案（35 个带 API 调用）/ 211 处 API 调用，前后端关联命中 94 个接口，自动生成 8 条业务链路 / 3 篇运维手册 / 3 条 ADR。
+- 真实项目 digitwater（`D:/Project/Project-SZ-ww`：Vue2 `shenzhen-h5` + Spring Boot `digitwater-msa-hlzhxp`）解析验证：后端 30 个 Controller → 134 个接口，前端 132 条路由 / 60 个页面档案（35 个带 API 调用）/ 211 处 API 调用，前后端关联命中 94 个接口，自动生成 11 条业务链路（原 8 条）/ 3 篇运维手册 / 3 条 ADR / 181 条源码线索（国密 37、加密与签名 40、鉴权与安全 40、外部集成 40、数据与中间件 24）/ 6 张数据表。
+- 本轮（第九轮：登录鉴权 + 固定助手 + 源码线索 + 架构图）：**14 项全部通过**（前端路由页面 60 / 接口 134 / 业务链路 ≥ 8 / 国密主题命中含 SM2·SM4·sm-crypto·bouncycastle / `search_code` 检索国密与 SM4 并返回 `/code?topic=` 跳转 / `get_project_overview` 带 `codeEvidenceSummary` / 知识索引生成 `code` 单元 5 个）；原工具层 23 项与 `runAgent` 15 项回归全部通过。
 
 ## 智能体使用说明
 
-1. 点任意项目页顶栏「问助手」、项目概览「问助手」、或右下角悬浮「问助手」按钮打开助手浮动窗口；按住窗口顶部空白处可拖到任意位置，右下角手柄可调大小（位置与大小自动记忆）。
-2. 点窗口右上角齿轮 → 选服务商 → 填 API Key（服务商预设会自动带出 Base URL 与模型，可改）→「测试连接」→「保存并启用」。
+1. 点任意项目页顶栏「问助手」或项目概览「问助手」打开右侧固定助手面板（原右下角重复的悬浮按钮已移除）；打开时左侧导航自动收起、主内容区自动让位，关闭助手后恢复原折叠状态。助手面板固定在右侧，跳转页面时保持打开，可一边看页面一边追问。
+2. 点面板右上角齿轮 → 选服务商 → 填 API Key（服务商预设会自动带出 Base URL 与模型，可改）→「测试连接」→「保存并启用」。
 3. 直接问，例如：
    - "打开流式问答的接口档案"（模型调用 `open_page`，页面自动跳到 `/interfaces?open=API-CHAT-001`）
    - "带我去看最近一次变更"
@@ -219,7 +220,9 @@ cd backend && mvn -DskipTests compile   # 已通过
    - "巡检一下档案缺口"
    - "分析并补全当前项目的档案"（模型调用 `list_interfaces` / `get_project_overview` 后用 `save_project_analysis` 写回；导入项目可在导入预览里点「AI 分析补全档案」）
 4. 不想自动跳转可在设置里关掉「允许智能体自动跳转页面」，此时只在回答里给出链接按钮。
-5. 顶栏搜索框输入问题回车 → 窗口自动打开并发送该问题；未配置大模型时走本地检索 + 本地跳转意图识别。
+5. 顶栏搜索框输入问题回车 → 助手面板自动打开并发送该问题；未配置大模型时走本地检索 + 本地跳转意图识别。
+6. 详情（接口档案、变更记录）与设置改为居中弹框：点遮罩或按 Esc 即可关闭；弹框内容区、助手消息区、主内容区各自独立滚动（`overscroll-contain`），鼠标在哪个区域滚轮就只滚哪个区域。
+7. 查“项目是否涉及国密 / 加密 / 某中间件”类问题：智能体必须先同时调用 `search_knowledge`（档案）与 `search_code`（源码线索）再下结论，禁止只看概览就断言“没有”。
 
 ## 向量 RAG 与数据同步（本轮新增）
 
@@ -245,9 +248,32 @@ cd backend && mvn -DskipTests compile   # 已通过
   - 后端不可用时静默降级为纯本地模式，不影响任何功能。
 - 效果：在 5173 配置的模型、导入的项目、对话记录，打开 8088 自动可见；反之亦然（两者都代理到同一个后端 8080）。
 
+## 第九轮新增：登录鉴权、源码线索、架构图与交互重构
+
+### 登录鉴权与维护设置
+- **数据库**：Flyway `V4__sys_user.sql` 建 `sys_user` 表（用户名唯一、`role` 为 `admin`/`user`、`status` 为启用/停用）。
+- **密码与令牌**：密码用 PBKDF2-HMAC-SHA256 加盐哈希（12 万次迭代、16 字节盐，格式 `pbkdf2$迭代次数$盐$哈希`）；登录后签发无状态 HMAC-SHA256 令牌（`base64url(payload).base64url(sig)`，payload 含 `uid/username/role/exp`，默认 72 小时）。
+- **后端**：`AuthInterceptor` 拦截 `/api/**`（仅放行 `/api/v1/auth/login`、`/api/v1/auth/status`），未登录返回 HTTP 401 + `Result(code=401)`；令牌校验时回查数据库，停用/删除用户立即失效；`AuthInitializer` 在用户表为空时自动创建 `admin / admin123`（可用 `AUTH_DEFAULT_ADMIN_PASSWORD` 覆盖）；`AuthController`（`/api/v1/auth`：`status/login/me/password/logout`）与 `UserAdminController`（`/api/v1/users`：列表/新增/修改/删除，仅 admin，至少保留一个启用管理员、不能删除自己）。
+- **前端**：`src/lib/auth.ts`（令牌存 `trace-auth-token`，`apiRequest` 自动带 `Authorization: Bearer`，401 自动清登录态并广播 `trace-auth-expired`）；`pages/Login.tsx` 登录页；`App.tsx` 的 `RequireAuth` 路由守卫；顶栏 `UserMenu`（修改密码、用户管理、系统维护、退出登录）；`MaintenanceDialog` 三个页签：账号安全（修改密码）、用户管理（admin 可新增/改角色/停用启用/重置密码/删除）、系统状态（数据同步、RAG 统计、同步全部项目向量）。
+- **配置**：`.env` 可设 `AUTH_SECRET`（生产务必替换）、`AUTH_TOKEN_TTL_HOURS`、`AUTH_DEFAULT_ADMIN_PASSWORD`；`docker-compose.yml` 已透传。
+
+### 源码线索（解决“项目有国密却检索不到”）
+- **根因**：此前导入解析只提取接口 / 路由 / API / 提交 / README，档案里没有“源码里用了什么技术”的记录，助手只能回答档案里写了的，于是把“档案没写”误判成“项目没有”。
+- **解析**：`projectImport.ts` 新增 `scanCodeEvidence`：按主题（国密 / 加密与签名 / 鉴权与安全 / 数据与中间件 / 外部集成）扫描源码关键词（SM2/SM3/SM4/国密/bcprov/sm-crypto/CCSP、JWT/BCrypt/Spring Security、Redis/Kafka/RabbitMQ/ES/MinIO、WebSocket/Feign/OSS 等），记录 `主题/命中词/文件/行号/片段`（每主题 ≤ 40 条、每文件 ≤ 6 条、总计 ≤ 180 条）；同时 `scanDataTables` 从 `@TableName`、Entity 类名、`CREATE TABLE` 识别数据表，`deriveModulesFromData` 从接口模块聚合模块，`deriveFlows` 改为按前端路由分组生成业务域链路（最多 10 条）+ 调用量最大的 4 个单页链路 + 不足 6 条时按后端模块补足（上限 14 条）。
+- **展示**：新增 `/projects/:code/code` 源码线索页（按主题分组、文件:行号 + 命中词 + 代码片段、支持 `?topic=` 筛选，并展示识别出的数据表）；侧栏“源码线索”入口；系统架构页新增“架构图”（前端页面 → API 调用 → 后端接口按模块 → 数据表的分层调用图）与“源码线索”摘要。
+- **检索与智能体**：知识索引新增 `code` 类型单元（项目级正文含源码线索摘要）；RAG 分块类型加入 `code`；新增工具 `search_code`（按 query/topic/projectCode 检索源码线索，返回命中与 `/code?topic=` 跳转链接）；`get_project_overview` 返回 `codeEvidenceSummary`；系统提示词强制“查是否涉及某技术时必须同时查档案与源码线索”。
+- **注意**：源码线索在**导入项目时**扫描生成，之前导入的项目需重新导入一次才会出现源码线索与新的业务链路。
+
+### 交互与渲染修复
+- **右侧抽屉改为居中弹框**：`InterfaceDetail`、`ChangeDetail` 等改用 `Dialog` 居中模态，点遮罩 / Esc 关闭；`ProjectOps`、`AgentSettingsDialog`、`CreateProjectDialog`、`MaintenanceDialog` 统一 `max-h-[88vh]` + 内部滚动。
+- **助手固定右侧**：移除拖拽 / 缩放 / 右下角悬浮按钮；打开助手自动收起左栏、关闭恢复；`AppShell` 固定 `h-screen`，主内容区、助手消息区、弹框内容区各自独立滚动并加 `overscroll-contain`。
+- **Markdown 渲染重写**（`MarkdownLite.tsx`）：标题、段落保留换行与 `<br>`、粗体/斜体/删除线/行内代码/链接、代码块、可嵌套引用、按缩进嵌套的有序/无序列表（修复“1. 2. 3. 挤在一起”）、GFM 表格（支持转义与代码内 `|`）、分割线；`RunbookContent` 含 Markdown 语法时直接走通用渲染。
+- **项目列表统一**：项目列表页改用 `WikiPage` 版式（eyebrow/标题/lead/meta + 右侧目录），搜索筛选行末尾放“本地文件夹导入 / 新增项目”按钮；项目列表页左侧栏列出全部项目。
+- **AI 补全合并**：导入预览“AI 分析补全档案”改为合并（保留自动生成的术语与链路再追加 AI 的、按名称去重），不再整体覆盖导致链路变少。
+
 ## 已清理的旧文件
 
-当前架构为"项目列表 + 左侧页面树侧栏 + 9 个独立主题页 + 右侧本页目录 + 可拖拽浮动助手"。历次重构中删除的旧文件：
+当前架构为"项目列表 + 左侧页面树侧栏 + 9 个独立主题页（另加源码线索页）+ 右侧本页目录 + 右侧固定助手面板"。历次重构中删除的旧文件：
 - 第一版"侧栏 + 7子页"：`pages/Dashboard.tsx`、`ProjectHome.tsx`、`ProjectSearch.tsx`、`BusinessMap.tsx`、`Onboarding.tsx`、`Changes.tsx`、`Interfaces.tsx`、`Ops.tsx`、`Projects.tsx`、`components/layout/Sidebar.tsx`、`Header.tsx`、`components/features/ProjectDetail.tsx`、`components/common/GlobalSearch.tsx`
 - 第二版"单页工作区 + 5页签"：`pages/ProjectWorkspace.tsx`、`components/workspace/{OverviewTab,SearchTab,InterfacesTab,ChangesTab,OpsTab}.tsx`
 - 第三版"侧栏 + 5页（导读8区块合并长页）"：`pages/ProjectOverview.tsx` 的旧长页版本已被重写为概览页

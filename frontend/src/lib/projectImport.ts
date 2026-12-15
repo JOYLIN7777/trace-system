@@ -7,7 +7,8 @@
  */
 import { getAllProjects } from '@/lib/projectStore';
 import type {
-  AdrItem, ArchitectureChain, BusinessFlow, ChangeRecord, ChangeType, FieldDictItem,
+  AdrItem, ArchitectureChain, BusinessFlow, BusinessFlowStep, ChangeRecord, ChangeType, CodeEvidence,
+  DataTableArchive, FieldDictItem,
   FrontendApiCall, FrontendPageArchive, HttpMethod, InterfaceArchive, ModuleItem, OpsRunbook,
 } from '@/types';
 
@@ -34,10 +35,14 @@ export interface ImportPreview {
   flows: BusinessFlow[];
   runbooks: OpsRunbook[];
   frontendPages: FrontendPageArchive[];
+  /** 源码线索：导入时扫描源码得到的关键词命中证据（国密/加密/鉴权/数据源等） */
+  codeEvidence: CodeEvidence[];
+  /** 数据表：从 Entity / SQL 识别的数据表 */
+  dataTables: DataTableArchive[];
   /** 仓库补充信息（star / 语言 / 默认分支等） */
   repoInfo?: { fullName: string; language: string; stars: number; defaultBranch: string; htmlUrl: string };
   /** 解析摘要 */
-  stats?: { backendFiles: number; frontendFiles: number; routes: number; apiCalls: number };
+  stats?: { backendFiles: number; frontendFiles: number; routes: number; apiCalls: number; codeEvidence?: number };
 }
 
 /** 把项目名转成合法且不重复的项目编码 */
@@ -1243,52 +1248,277 @@ function deriveChains(opts: { hasFrontend: boolean; hasBackend: boolean; dbs: st
   ];
 }
 
+// ---------- 源码线索扫描（国密 / 加密 / 鉴权 / 数据与中间件 / 外部集成） ----------
+
+interface EvidenceRule {
+  topic: string;
+  terms: string[];
+  re: RegExp;
+}
+
+function escapeRegExp(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+const EVIDENCE_TERMS: Array<{ topic: string; terms: string[] }> = [
+  {
+    topic: '国密',
+    terms: ['国密', '商用密码', 'SM2', 'SM3', 'SM4', 'SM9', 'sm-crypto', 'smCrypto', 'sm2', 'sm3', 'sm4', 'bouncycastle', 'bcprov', 'gmssl', 'GmSSL', '密码机', '加密机', '密评', '等保', '国密算法'],
+  },
+  {
+    topic: '加密与签名',
+    terms: ['加密', '解密', '加解密', '签名', '验签', 'AES', 'RSA', '3DES', 'SHA-256', 'SHA256', 'MD5', 'Cipher', 'encrypt', 'decrypt', 'SecretKey', 'KeyPair', 'X509', 'Certificate'],
+  },
+  {
+    topic: '鉴权与安全',
+    terms: ['JWT', 'OAuth', 'SSO', '鉴权', '权限校验', 'Spring Security', 'Shiro', 'SecurityFilterChain', 'HandlerInterceptor', '@PreAuthorize', '@RequiresPermissions', '@RequirePermission', 'Authorization', 'AccessToken', '单点登录', '认证'],
+  },
+  {
+    topic: '数据与中间件',
+    terms: ['Redis', 'MySQL', 'PostgreSQL', 'Oracle', '达梦', 'DM8', '人大金仓', 'Kingbase', 'Elasticsearch', 'RabbitMQ', 'Kafka', 'MinIO', 'OSS', 'MongoDB', 'Druid', 'Hikari', '数据源', 'JdbcTemplate'],
+  },
+  {
+    topic: '外部集成',
+    terms: ['RestTemplate', 'WebClient', 'Feign', 'HttpClient', 'OkHttp', 'WebService', 'CXF', '政务云', '气象', '深水', '密钥', '证书', 'SSLContext', '第三方接口'],
+  },
+];
+
+const CODE_EVIDENCE_RULES: EvidenceRule[] = EVIDENCE_TERMS.map((r) => ({
+  topic: r.topic,
+  terms: r.terms,
+  re: new RegExp(r.terms.map(escapeRegExp).join('|'), 'i'),
+}));
+
+const CODE_SCAN_EXT = /\.(java|kt|ts|tsx|js|jsx|vue|xml|yml|yaml|properties|conf|sql|json)$/i;
+
+/** 扫描源码关键词命中：返回带文件/行号/片段的证据（按主题限量，避免噪音与体积过大） */
+async function scanCodeEvidence(
+  paths: string[],
+  readSrc: (rel: string) => Promise<string>,
+  limit: number,
+): Promise<CodeEvidence[]> {
+  const priority = (p: string): number => {
+    if (/security|crypto|encrypt|decrypt|sm2|sm3|sm4|国密|gmssl|auth|jwt|sso|filter|interceptor|pom\.xml|package\.json|application|bootstrap|nginx|\.sql$/i.test(p)) return 0;
+    if (/config|util|service|entity|mapper|dto|common/i.test(p)) return 1;
+    if (/\.(java|vue|ts)$/i.test(p)) return 2;
+    return 3;
+  };
+  const candidates = paths
+    .filter((p) => CODE_SCAN_EXT.test(p))
+    .map((p, i) => ({ p, i, score: priority(p) }))
+    .sort((a, b) => a.score - b.score || a.i - b.i)
+    .slice(0, limit)
+    .map((x) => x.p);
+
+  const evidence: CodeEvidence[] = [];
+  const seen = new Set<string>();
+  const topicCount = new Map<string, number>();
+  const MAX_PER_TOPIC = 40;
+  const MAX_PER_FILE = 6;
+
+  for (const rel of candidates) {
+    const src = await readSrc(rel);
+    if (!src) continue;
+    const lines = src.split(/\r?\n/);
+    let fileHits = 0;
+    for (let li = 0; li < lines.length && fileHits < MAX_PER_FILE; li++) {
+      const raw = lines[li];
+      if (!raw || raw.length > 600) continue;
+      const line = raw.trim();
+      if (!line) continue;
+      for (const rule of CODE_EVIDENCE_RULES) {
+        if ((topicCount.get(rule.topic) ?? 0) >= MAX_PER_TOPIC) continue;
+        const m = rule.re.exec(line);
+        if (!m) continue;
+        const term = m[0];
+        const k = `${rel}:${li}:${rule.topic}`;
+        if (seen.has(k)) continue;
+        seen.add(k);
+        evidence.push({
+          topic: rule.topic,
+          term,
+          file: rel,
+          line: li + 1,
+          snippet: line.slice(0, 220),
+        });
+        topicCount.set(rule.topic, (topicCount.get(rule.topic) ?? 0) + 1);
+        fileHits++;
+        break;
+      }
+    }
+    if (evidence.length >= 180) break;
+  }
+  return evidence;
+}
+
+/** 从 Entity（@TableName / 类名）与 SQL（CREATE TABLE）识别数据表 */
+function camelToSnake(s: string): string {
+  return s.replace(/([a-z0-9])([A-Z])/g, '$1_$2').replace(/^_+/, '').toLowerCase();
+}
+
+async function scanDataTables(paths: string[], readSrc: (rel: string) => Promise<string>): Promise<DataTableArchive[]> {
+  const entityPaths = paths.filter((p) => /(Entity|DO|PO)\.java$/i.test(p)).slice(0, 80);
+  const sqlPaths = paths.filter((p) => /\.sql$/i.test(p)).slice(0, 20);
+  const names = new Map<string, string>();
+  for (const p of entityPaths) {
+    const src = await readSrc(p);
+    if (!src) continue;
+    const tn = /@TableName\s*\(\s*(?:value\s*=\s*)?["']([^"']+)["']/.exec(src)?.[1];
+    const cls = /(?:class|record)\s+(\w+)/.exec(src)?.[1] ?? baseName(p).replace(/\.java$/, '');
+    const name = tn || camelToSnake(cls.replace(/(Entity|DO|PO)$/, ''));
+    if (name && name.length >= 2) names.set(name, `由源码实体 ${baseName(p)} 识别`);
+  }
+  for (const p of sqlPaths) {
+    const src = await readSrc(p);
+    for (const m of src.matchAll(/CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?[`"']?([A-Za-z0-9_]+)[`"']?/gi)) {
+      const t = m[1];
+      if (t && !names.has(t)) names.set(t, `由 SQL 脚本 ${baseName(p)} 识别`);
+    }
+  }
+  return Array.from(names.entries()).slice(0, 30).map(([name, desc]) => ({ name, desc, module: '', owner: '' }));
+}
+
+/** 由接口所属模块（Controller）归纳模块地图；没有后端模块时回退到目录/前端路由分组 */
+function deriveModulesFromData(
+  interfaces: InterfaceArchive[],
+  frontendPages: FrontendPageArchive[],
+  fallback: ModuleItem[],
+): ModuleItem[] {
+  const byMod = new Map<string, InterfaceArchive[]>();
+  interfaces.forEach((a) => {
+    if (!a.module || a.module.includes('前端 API 调用')) return;
+    const arr = byMod.get(a.module) ?? [];
+    arr.push(a);
+    byMod.set(a.module, arr);
+  });
+  if (byMod.size > 0) {
+    return Array.from(byMod.entries())
+      .sort((a, b) => b[1].length - a[1].length)
+      .slice(0, 14)
+      .map(([name, apis]) => ({
+        name: name.replace(/\s*模块$/, ''),
+        desc: `${apis.length} 个接口，如：${apis.slice(0, 3).map((a) => a.name).join('、')}`,
+        owner: '',
+      }));
+  }
+  const routeGroups = new Map<string, number>();
+  frontendPages.forEach((p) => {
+    const g = routeGroupOf(p.path);
+    routeGroups.set(g, (routeGroups.get(g) ?? 0) + 1);
+  });
+  if (routeGroups.size > 0) {
+    return Array.from(routeGroups.entries())
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 12)
+      .map(([g, n]) => ({ name: g, desc: `前端路由分组，共 ${n} 个页面`, owner: '' }));
+  }
+  return fallback;
+}
+
+/** 前端路由分组：取路径中第一个有业务含义的段（如 /MonitoringAndForecasting/tideLevel → MonitoringAndForecasting） */
+function routeGroupOf(path: string): string {
+  const segs = path.split('/').filter(Boolean);
+  if (segs.length === 0) return '首页';
+  const generic = new Set(['index', 'home', 'list', 'detail', 'main', 'page', 'pages', 'views', 'edit', 'add']);
+  const seg = segs.find((s) => !generic.has(s.toLowerCase()) && !s.startsWith(':')) ?? segs[0];
+  return seg;
+}
+
 function deriveFlows(opts: { frontendPages: FrontendPageArchive[]; interfaces: InterfaceArchive[] }): BusinessFlow[] {
   const flows: BusinessFlow[] = [];
-  const pagesWithApis = opts.frontendPages.filter((p) => p.apis.length > 0).slice(0, 8);
+  const ifaceById = new Map(opts.interfaces.map((a) => [a.interfaceId, a]));
+  const usedNames = new Set<string>();
+  const pushFlow = (f: BusinessFlow) => {
+    if (!f.name || usedNames.has(f.name) || f.steps.length === 0) return;
+    usedNames.add(f.name);
+    flows.push(f);
+  };
+  const pagesWithApis = opts.frontendPages.filter((p) => p.apis.length > 0);
+
+  const pageStep = (p: FrontendPageArchive): BusinessFlowStep => {
+    const first = p.apis.find((a) => a.interfaceId);
+    const iface = first?.interfaceId ? ifaceById.get(first.interfaceId) : undefined;
+    const names = p.apis.slice(0, 3).map((a) => a.name || `${a.method} ${a.path}`).join('、');
+    return {
+      label: p.name || pageNameFromRoute(p.path),
+      desc: `页面 ${p.path} 调用 ${p.apis.length} 个接口：${names}${p.apis.length > 3 ? ' 等' : ''}${iface ? `（主接口 ${iface.interfaceId} ${iface.name}）` : ''}`,
+      interfaceId: first?.interfaceId,
+    };
+  };
+
   if (pagesWithApis.length > 0) {
-    pagesWithApis.forEach((p, i) => {
-      flows.push({
-        id: `flow-page-${i + 1}`,
-        name: `页面 ${p.path}（${p.name}）`,
-        summary: `前端页面 ${p.sourceFile}，调用 ${p.apis.length} 个接口`,
-        steps: p.apis.slice(0, 8).map((a) => {
-          const iface = a.interfaceId ? opts.interfaces.find((x) => x.interfaceId === a.interfaceId) : undefined;
-          return {
-            label: a.name || `${a.method} ${a.path}`,
-            desc: iface
-              ? `${a.method} ${a.path} → ${iface.interfaceId} ${iface.name}：${iface.summary}`
-              : `${a.method} ${a.path}（未匹配到后端接口）`,
-            interfaceId: a.interfaceId,
-          };
-        }),
-      });
+    // 1) 按前端业务路由分组：每个业务域一条链路（覆盖主要业务，而不是只取前几个页面）
+    const groups = new Map<string, FrontendPageArchive[]>();
+    pagesWithApis.forEach((p) => {
+      const g = routeGroupOf(p.path);
+      const arr = groups.get(g) ?? [];
+      arr.push(p);
+      groups.set(g, arr);
     });
-    return flows;
+    const apiCount = (arr: FrontendPageArchive[]) => arr.reduce((s, p) => s + p.apis.length, 0);
+    Array.from(groups.entries())
+      .sort((a, b) => apiCount(b[1]) - apiCount(a[1]) || b[1].length - a[1].length)
+      .slice(0, 10)
+      .forEach(([group, pages], i) => {
+        const total = apiCount(pages);
+        const matched = new Set(pages.flatMap((p) => p.apis.map((a) => a.interfaceId).filter(Boolean)));
+        pushFlow({
+          id: `flow-group-${i + 1}`,
+          name: `${group} 业务链路`,
+          summary: `按前端路由「${group}」分组：${pages.length} 个页面、${total} 处接口调用${matched.size > 0 ? `、关联 ${matched.size} 个后端接口` : ''}`,
+          steps: pages.slice(0, 10).map((p) => pageStep(p)),
+        });
+      });
+
+    // 2) 调用量最大的几个单页链路（补充细节）
+    [...pagesWithApis]
+      .sort((a, b) => b.apis.length - a.apis.length)
+      .slice(0, 4)
+      .forEach((p, i) => {
+        pushFlow({
+          id: `flow-page-${i + 1}`,
+          name: `${p.name || pageNameFromRoute(p.path)}（页面链路）`,
+          summary: `前端页面 ${p.path}（${p.sourceFile}）调用 ${p.apis.length} 个接口`,
+          steps: p.apis.slice(0, 8).map((a) => {
+            const iface = a.interfaceId ? ifaceById.get(a.interfaceId) : undefined;
+            return {
+              label: a.name || `${a.method} ${a.path}`,
+              desc: iface
+                ? `${a.method} ${a.path} → ${iface.interfaceId} ${iface.name}：${iface.summary}`
+                : `${a.method} ${a.path}（未匹配到后端接口）`,
+              interfaceId: a.interfaceId,
+            };
+          }),
+        });
+      });
   }
-  // 没有前端页面调用时，按后端模块聚合
-  const byModule = new Map<string, InterfaceArchive[]>();
-  opts.interfaces.forEach((a) => {
-    const arr = byModule.get(a.module) ?? [];
-    arr.push(a);
-    byModule.set(a.module, arr);
-  });
-  Array.from(byModule.entries())
-    .sort((a, b) => b[1].length - a[1].length)
-    .slice(0, 8)
-    .forEach(([mod, apis], i) => {
-      flows.push({
-        id: `flow-mod-${i + 1}`,
-        name: `${mod}接口链路`,
-        summary: `按模块聚合：${mod} 下共 ${apis.length} 个接口`,
-        steps: apis.slice(0, 8).map((a) => ({
-          label: a.name,
-          desc: `${a.method} ${a.path}：${a.summary}`,
-          interfaceId: a.interfaceId,
-        })),
-      });
+
+  // 3) 链路仍偏少时，按后端模块补充（覆盖没有前端调用的业务模块）
+  if (flows.length < 6) {
+    const byModule = new Map<string, InterfaceArchive[]>();
+    opts.interfaces.forEach((a) => {
+      if (a.interfaceId.startsWith('FE-')) return;
+      const arr = byModule.get(a.module) ?? [];
+      arr.push(a);
+      byModule.set(a.module, arr);
     });
-  return flows;
+    Array.from(byModule.entries())
+      .sort((a, b) => b[1].length - a[1].length)
+      .slice(0, 8 - flows.length)
+      .forEach(([mod, apis], i) => {
+        pushFlow({
+          id: `flow-mod-${i + 1}`,
+          name: `${mod.replace(/\s*模块$/, '')} 接口链路`,
+          summary: `按后端模块聚合：${mod} 下共 ${apis.length} 个接口`,
+          steps: apis.slice(0, 8).map((a) => ({
+            label: a.name,
+            desc: `${a.method} ${a.path}：${a.summary}`,
+            interfaceId: a.interfaceId,
+          })),
+        });
+      });
+  }
+  return flows.slice(0, 14);
 }
 
 function deriveRunbooks(opts: {
@@ -1372,11 +1602,20 @@ interface AnalyzeMeta {
   changes?: ChangeRecord[];
   repoInfo?: ImportPreview['repoInfo'];
   /** 读取上限（GitHub 受限，本地可放大） */
-  limits?: { controllers?: number; dtos?: number; frontend?: number };
+  limits?: { controllers?: number; dtos?: number; frontend?: number; codeFiles?: number };
 }
 
-async function analyzeSource(paths: string[], readFile: (rel: string) => Promise<string>, meta: AnalyzeMeta): Promise<ImportPreview> {
-  const limits = { controllers: 30, dtos: 80, frontend: 300, ...(meta.limits ?? {}) };
+async function analyzeSource(paths: string[], rawReadFile: (rel: string) => Promise<string>, meta: AnalyzeMeta): Promise<ImportPreview> {
+  const limits = { controllers: 30, dtos: 80, frontend: 300, codeFiles: 260, ...(meta.limits ?? {}) };
+  // 读取缓存：同一文件只读一次（前端解析、源码线索扫描、数据表识别共用）
+  const fileCache = new Map<string, string>();
+  const readFile = async (rel: string): Promise<string> => {
+    const hit = fileCache.get(rel);
+    if (hit !== undefined) return hit;
+    const content = await rawReadFile(rel).catch(() => '');
+    fileCache.set(rel, content);
+    return content;
+  };
 
   const findPath = (re: RegExp, maxDepth = 3) =>
     paths.find((p) => re.test(p) && p.split('/').length <= maxDepth);
@@ -1405,7 +1644,7 @@ async function analyzeSource(paths: string[], readFile: (rel: string) => Promise
   const hints = [...(pkg?.hints ?? [])];
   if (pomInfo.springBoot) hints.push('Spring Boot');
   const techStack = detectTechStack(paths, hints);
-  const modules = detectModules(paths);
+  const dirModules = detectModules(paths);
 
   // 3) 后端：DTO 字段 + Controller 接口
   const controllerPaths = paths.filter((p) => /Controller\.java$/i.test(p) && !IGNORED_DIRS.has(p.split('/')[0])).slice(0, limits.controllers);
@@ -1536,6 +1775,11 @@ async function analyzeSource(paths: string[], readFile: (rel: string) => Promise
   }
   const allInterfaces = [...interfaces, ...feInterfaces];
 
+  // 5.5) 源码线索扫描 + 数据表识别 + 模块地图（用于回答档案未记录但代码里真实存在的实现）
+  const codeEvidence = await scanCodeEvidence(paths, readFile, limits.codeFiles);
+  const dataTables = await scanDataTables(paths, readFile);
+  const modules = deriveModulesFromData(allInterfaces, frontendPages, dirModules);
+
   // 6) 自动补全项目档案
   const readmeName = readmeTitle(readme);
   const projectName = meta.projectName || pkg?.name || pomInfo.artifactId || readmeName || meta.rootName;
@@ -1581,6 +1825,63 @@ async function analyzeSource(paths: string[], readFile: (rel: string) => Promise
     apiCallCount,
     controllerCount: controllerPaths.length,
   });
+
+  // 根据源码线索补充术语与架构决策（只基于扫描到的事实，并标注"源码扫描识别"）
+  const topicStat = new Map<string, { count: number; files: Set<string>; terms: Map<string, number> }>();
+  for (const ev of codeEvidence) {
+    const st = topicStat.get(ev.topic) ?? { count: 0, files: new Set<string>(), terms: new Map<string, number>() };
+    st.count++;
+    st.files.add(ev.file);
+    st.terms.set(ev.term, (st.terms.get(ev.term) ?? 0) + 1);
+    topicStat.set(ev.topic, st);
+  }
+  const glossarySeen = new Set(glossary.map((g) => g.term.toLowerCase()));
+  const addGlossary = (term: string, meaning: string) => {
+    if (glossarySeen.has(term.toLowerCase())) return;
+    glossary.push({ term, meaning });
+    glossarySeen.add(term.toLowerCase());
+  };
+  const gm = topicStat.get('国密');
+  if (gm) {
+    const gmTerms = Array.from(gm.terms.keys());
+    addGlossary('国密', `国产商用密码算法体系（SM2/SM3/SM4/SM9 等）。源码扫描在 ${gm.files.size} 个文件中发现相关实现线索（${gmTerms.slice(0, 8).join('、')}）。`);
+    if (gmTerms.some((t) => /^sm2$/i.test(t))) addGlossary('SM2', '国密椭圆曲线公钥密码算法（GM/T 0003），用于数字签名与密钥交换；源码扫描识别到相关实现。');
+    if (gmTerms.some((t) => /^sm3$/i.test(t))) addGlossary('SM3', '国密密码杂凑算法（GM/T 0004），用于摘要与完整性校验；源码扫描识别到相关实现。');
+    if (gmTerms.some((t) => /^sm4$/i.test(t))) addGlossary('SM4', '国密分组密码算法（GM/T 0002），用于对称加密；源码扫描识别到相关实现。');
+  }
+  let adrSeq = adrs.length;
+  const nextAdrCode = () => `ADR-${String(++adrSeq).padStart(3, '0')}`;
+  const encTopic = topicStat.get('加密与签名');
+  if (gm || encTopic) {
+    const parts: string[] = [];
+    if (gm) parts.push(`国密相关线索 ${gm.count} 处（${Array.from(gm.terms.keys()).slice(0, 6).join('、')}），涉及 ${gm.files.size} 个文件`);
+    if (encTopic) parts.push(`加密/签名线索 ${encTopic.count} 处（${Array.from(encTopic.terms.keys()).slice(0, 6).join('、')}）`);
+    const files = Array.from(new Set([...(gm?.files ?? []), ...(encTopic?.files ?? [])])).slice(0, 5);
+    adrs.push({
+      code: nextAdrCode(),
+      title: '安全与加密实现（源码扫描识别）',
+      decision: parts.join('；'),
+      reason: `由导入时源码关键词扫描自动识别（${files.join('、')}）；具体算法选型、密钥管理与合规要求需人工确认`,
+    });
+  }
+  const authTopic = topicStat.get('鉴权与安全');
+  if (authTopic) {
+    adrs.push({
+      code: nextAdrCode(),
+      title: '鉴权与权限控制（源码扫描识别）',
+      decision: `源码中出现鉴权/权限相关线索 ${authTopic.count} 处（${Array.from(authTopic.terms.keys()).slice(0, 6).join('、')}）`,
+      reason: `涉及 ${authTopic.files.size} 个文件，如 ${Array.from(authTopic.files).slice(0, 4).join('、')}；具体鉴权流程需结合接口档案确认`,
+    });
+  }
+  const mwTopic = topicStat.get('数据与中间件');
+  if (mwTopic && pomInfo.dbs.length === 0) {
+    adrs.push({
+      code: nextAdrCode(),
+      title: '数据与中间件（源码扫描识别）',
+      decision: `源码中出现数据存储/中间件线索（${Array.from(mwTopic.terms.keys()).slice(0, 6).join('、')}）`,
+      reason: `涉及 ${mwTopic.files.size} 个文件，如 ${Array.from(mwTopic.files).slice(0, 4).join('、')}`,
+    });
+  }
   const architecture = deriveArchitecture({
     techStack,
     hasFrontend,
@@ -1599,7 +1900,7 @@ async function analyzeSource(paths: string[], readFile: (rel: string) => Promise
     apiCalls: apiCallCount,
     controllers: controllerPaths.length,
   });
-  const flows = deriveFlows({ frontendPages, interfaces }).map((f) => ({ ...f, projectCode }));
+  const flows = deriveFlows({ frontendPages, interfaces: allInterfaces }).map((f) => ({ ...f, projectCode }));
   const runbooks = deriveRunbooks({
     setupSteps,
     dependencies,
@@ -1629,12 +1930,15 @@ async function analyzeSource(paths: string[], readFile: (rel: string) => Promise
     flows,
     runbooks,
     frontendPages,
+    codeEvidence,
+    dataTables,
     repoInfo: meta.repoInfo,
     stats: {
       backendFiles: controllerPaths.length,
       frontendFiles: frontendFiles.length,
       routes: Math.max(frontendPages.length, routeTotal),
       apiCalls: apiCallCount,
+      codeEvidence: codeEvidence.length,
     },
   };
 }
@@ -1826,7 +2130,7 @@ export async function importFromGitHub(input: string, token?: string): Promise<I
       defaultBranch: branch,
       htmlUrl: meta.html_url,
     },
-    limits: { controllers: 20, dtos: 15, frontend: 60 },
+    limits: { controllers: 20, dtos: 15, frontend: 60, codeFiles: 90 },
   });
 
   return preview;

@@ -5,6 +5,7 @@ import { persist } from 'zustand/middleware';
 interface UIState {
   sidebarCollapsed: boolean;
   toggleSidebar: () => void;
+  setSidebarCollapsed: (collapsed: boolean) => void;
   searchOpen: boolean;
   setSearchOpen: (open: boolean) => void;
   aiOpen: boolean;
@@ -24,6 +25,7 @@ export const useUIStore = create<UIState>()(
     (set, get) => ({
       sidebarCollapsed: false,
       toggleSidebar: () => set((s) => ({ sidebarCollapsed: !s.sidebarCollapsed })),
+      setSidebarCollapsed: (sidebarCollapsed) => set({ sidebarCollapsed }),
       searchOpen: false,
       setSearchOpen: (searchOpen) => set({ searchOpen }),
       aiOpen: false,

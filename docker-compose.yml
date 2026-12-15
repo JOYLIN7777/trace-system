@@ -43,6 +43,10 @@ services:
       EMBEDDING_BASE_URL: ${EMBEDDING_BASE_URL:-https://dashscope.aliyuncs.com/compatible-mode/v1}
       EMBEDDING_MODEL: ${EMBEDDING_MODEL:-text-embedding-v3}
       EMBEDDING_DIMENSIONS: ${EMBEDDING_DIMENSIONS:-1024}
+      # 登录鉴权：令牌签名密钥与默认管理员密码（首次启动且用户表为空时创建 admin）
+      AUTH_SECRET: ${AUTH_SECRET:-trace-system-default-secret-change-me-in-prod-2026}
+      AUTH_TOKEN_TTL_HOURS: ${AUTH_TOKEN_TTL_HOURS:-72}
+      AUTH_DEFAULT_ADMIN_PASSWORD: ${AUTH_DEFAULT_ADMIN_PASSWORD:-admin123}
     depends_on:
       trace-db:
         condition: service_healthy

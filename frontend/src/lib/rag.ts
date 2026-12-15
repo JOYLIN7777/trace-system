@@ -13,6 +13,7 @@ import {
 } from '@/lib/knowledge';
 import { loadAgentConfig, type AgentProvider } from '@/lib/agent';
 import { getAllProjects } from '@/lib/projectStore';
+import { authHeaders } from '@/lib/auth';
 
 // ---------- 配置 ----------
 
@@ -183,9 +184,12 @@ export interface RagStats {
 async function ragFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
   const res = await fetch(`/api/v1/rag${path}`, {
     ...init,
-    headers: { 'Content-Type': 'application/json', ...(init.headers ?? {}) },
+    headers: authHeaders({ 'Content-Type': 'application/json', ...((init.headers as Record<string, string>) ?? {}) }),
   });
   const json = (await res.json().catch(() => null)) as ApiResult<T> | null;
+  if (res.status === 401 || json?.code === 401) {
+    window.dispatchEvent(new CustomEvent('trace-auth-expired'));
+  }
   if (!res.ok || !json || json.code !== 200) {
     throw new Error(json?.message || `请求失败（HTTP ${res.status}）`);
   }
@@ -219,7 +223,7 @@ export async function ragDeleteProject(projectCode: string): Promise<void> {
 // ---------- 分块与同步 ----------
 
 /** 参与向量化的知识类型（字段类已包含在接口正文里，不单独分块，避免索引过大） */
-const RAG_TYPES: KnowledgeType[] = ['project', 'interface', 'change', 'flow', 'term', 'adr', 'runbook', 'page', 'module'];
+const RAG_TYPES: KnowledgeType[] = ['project', 'interface', 'change', 'flow', 'term', 'adr', 'runbook', 'page', 'module', 'code'];
 
 /** 把知识单元转成向量分块（单块正文截断到 4000 字） */
 export function buildRagChunks(projectCode?: string): RagChunk[] {

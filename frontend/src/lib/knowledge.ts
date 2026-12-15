@@ -23,6 +23,7 @@ export type KnowledgeType =
   | 'field'
   | 'flow'
   | 'page'
+  | 'code'
   | 'project';
 
 export interface KnowledgeItem {
@@ -58,6 +59,7 @@ export const KNOWLEDGE_TYPE_META: Record<KnowledgeType, { label: string; badge: 
   field: { label: '字段', badge: 'bg-muted text-muted-foreground' },
   flow: { label: '业务链路', badge: 'bg-sky-500/10 text-sky-600' },
   page: { label: '前端页面', badge: 'bg-teal-500/10 text-teal-700' },
+  code: { label: '源码线索', badge: 'bg-indigo-500/10 text-indigo-600' },
   project: { label: '项目', badge: 'bg-primary/10 text-primary' },
 };
 
@@ -111,6 +113,19 @@ function buildBundle(): IndexBundle {
     const glossaryText = (project.glossary ?? []).map((g) => `${g.term}：${g.meaning}`).join('\n');
     const modulesText = (project.modules ?? []).map((m) => `${m.name}：${m.desc}（负责人${m.owner}）`).join('\n');
     const adrText = (project.adrs ?? []).map((a) => `${a.code} ${a.title}：决策${a.decision}；原因${a.reason}`).join('\n');
+    const codeEvidence = project.codeEvidence ?? [];
+    const codeTopicMap = new Map<string, { count: number; terms: Set<string>; files: Set<string> }>();
+    for (const ev of codeEvidence) {
+      const st = codeTopicMap.get(ev.topic) ?? { count: 0, terms: new Set<string>(), files: new Set<string>() };
+      st.count++;
+      st.terms.add(ev.term);
+      st.files.add(ev.file);
+      codeTopicMap.set(ev.topic, st);
+    }
+    const codeSummaryText = Array.from(codeTopicMap.entries())
+      .map(([topic, st]) => `${topic}：${st.count} 处命中（${Array.from(st.terms).slice(0, 8).join('、')}），涉及 ${st.files.size} 个文件`)
+      .join('\n');
+    const codeTerms = Array.from(codeTopicMap.values()).flatMap((st) => Array.from(st.terms));
     push({
       key: `project:${code}`,
       type: 'project',
@@ -127,8 +142,9 @@ function buildBundle(): IndexBundle {
         glossaryText,
         modulesText,
         adrText,
+        codeSummaryText ? `源码线索（导入时扫描源码命中）：\n${codeSummaryText}` : '',
       ].join('\n'),
-      keywords: `${code} ${pname} ${project.owner} ${project.techStack.join(' ')}`,
+      keywords: `${code} ${pname} ${project.owner} ${project.techStack.join(' ')} 源码线索 ${codeTerms.join(' ')}`,
       route: `/projects/${code}`,
     });
 
@@ -277,6 +293,30 @@ function buildBundle(): IndexBundle {
         ].join('\n'),
         keywords: `${f.id} 业务链路 流程 链路 ${f.steps.map((s) => s.label).join(' ')}`,
         route: `/projects/${code}/flows`,
+      });
+    });
+
+    // 9.5) 源码线索（导入时扫描源码得到的关键词命中证据，按主题聚合）
+    codeTopicMap.forEach((st, topic) => {
+      const list = codeEvidence.filter((e) => e.topic === topic);
+      const files = Array.from(st.files);
+      const terms = Array.from(st.terms);
+      const lines = list.slice(0, 40).map((e) => `- ${e.file}:${e.line} [${e.term}] ${e.snippet}`);
+      push({
+        key: `code:${code}:${topic}`,
+        type: 'code',
+        code: `CODE-${topic}`,
+        title: `${topic}（源码线索）`,
+        subtitle: `源码线索 · ${list.length} 处命中 · ${files.length} 个文件 · ${terms.slice(0, 4).join('、')}`,
+        body: [
+          `主题：${topic}`,
+          `命中词：${terms.join('、')}`,
+          `涉及文件（${files.length} 个）：${files.slice(0, 12).join('、')}`,
+          '代码片段：',
+          ...lines,
+        ].join('\n'),
+        keywords: `源码线索 代码实现 ${topic} ${terms.join(' ')} ${files.slice(0, 6).join(' ')}`,
+        route: `/projects/${code}/code?topic=${encodeURIComponent(topic)}`,
       });
     });
 
@@ -607,6 +647,16 @@ function answerFromItem(item: KnowledgeItem): AnswerResult {
       };
     case 'page':
       return { answer: `前端页面 ${item.title}`, bullets: item.body.split('\n'), citations };
+    case 'code': {
+      const lines = item.body.split('\n');
+      const snippets = lines.filter((l) => l.startsWith('- '));
+      const meta = lines.filter((l) => l.startsWith('命中词：') || l.startsWith('涉及文件'));
+      return {
+        answer: `在源码中发现「${item.title.replace('（源码线索）', '')}」相关实现线索（${snippets.length} 处命中）：`,
+        bullets: [...meta, ...snippets.slice(0, 12)],
+        citations,
+      };
+    }
     case 'module':
       return { answer: `模块「${item.title}」：${item.body}`, bullets: [], citations };
     case 'field':
@@ -799,7 +849,7 @@ export interface TraceResult {
 
 /** 分组展示顺序：先回答"是否改过"，再回答"相关业务逻辑/链路/术语/运维" */
 const TRACE_GROUP_ORDER: KnowledgeType[] = [
-  'change', 'interface', 'page', 'flow', 'term', 'adr', 'module', 'runbook', 'field', 'project',
+  'change', 'interface', 'code', 'page', 'flow', 'term', 'adr', 'module', 'runbook', 'field', 'project',
 ];
 
 /**

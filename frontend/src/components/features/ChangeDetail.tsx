@@ -114,10 +114,10 @@ export function ChangeDetail({
   const isAutoCollected = record.source === 'git 提交自动采集';
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange} modal={false}>
-      <DialogContent side="right" className="flex h-full w-full max-w-5xl flex-col gap-0 p-0">
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="flex max-h-[88vh] w-[94vw] max-w-5xl flex-col gap-0 overflow-hidden rounded-2xl p-0">
         {/* 头部 */}
-        <DialogHeader className="border-b p-6 pb-4">
+        <DialogHeader className="shrink-0 border-b p-6 pb-4">
           <div className="mb-2 flex flex-wrap items-center gap-2 pr-8">
             <span className="font-mono text-xs font-medium text-primary">{record.changeNo}</span>
             <Badge variant={typeVariant[record.changeType]}>{record.changeType}</Badge>
@@ -132,7 +132,7 @@ export function ChangeDetail({
         </DialogHeader>
 
         {/* 内容 */}
-        <div className="flex-1 overflow-y-auto">
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
           <Tabs defaultValue="trace" className="p-6">
             <TabsList className="w-full justify-start">
               <TabsTrigger value="trace">追溯信息</TabsTrigger>

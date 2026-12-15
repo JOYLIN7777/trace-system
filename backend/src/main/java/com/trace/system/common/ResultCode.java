@@ -58,6 +58,11 @@ public enum ResultCode {
     RAG_CALL_FAILED(1007, "向量模型调用失败"),
 
     /**
+     * 登录认证失败（用户名或密码错误、账号停用等）。
+     */
+    AUTH_FAILED(1008, "登录认证失败"),
+
+    /**
      * 未授权访问。
      */
     UNAUTHORIZED(401, "未授权访问"),

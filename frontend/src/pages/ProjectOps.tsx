@@ -100,8 +100,8 @@ export default function ProjectOps() {
       )}
 
       <Dialog open={!!target} onOpenChange={(v) => { if (!v) setSearchParams({}); }}>
-        <DialogContent className="flex max-h-[85vh] max-w-2xl flex-col gap-0 p-0">
-          <DialogHeader className="border-b p-5 pb-4">
+        <DialogContent className="flex max-h-[88vh] w-[94vw] max-w-2xl flex-col gap-0 overflow-hidden rounded-2xl p-0">
+          <DialogHeader className="shrink-0 border-b p-5 pb-4">
             <div className="mb-1.5 flex gap-2">
               {target && <Badge variant="outline">{target.category}</Badge>}
               {target && <Badge variant={severityVariant[target.severity]}>严重度 {target.severity}</Badge>}
@@ -109,7 +109,7 @@ export default function ProjectOps() {
             <DialogTitle>{target?.title}</DialogTitle>
             <DialogDescription>负责人 {target?.owner}</DialogDescription>
           </DialogHeader>
-          <div className="flex-1 overflow-y-auto p-5">
+          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-5">
             <RunbookContent content={target?.content ?? ''} />
           </div>
         </DialogContent>
