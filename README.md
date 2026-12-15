@@ -13,7 +13,7 @@
 参考 DeepWiki-Open（`AsyncFuncAI/deepwiki-open`）、GitBook、Docusaurus 的文档站版式：左侧是完整的页面树（一眼看到全部主题），主区一次只渲染一个主题页，右侧是"本页目录"（滚动高亮）。
 
 ```
-/                              项目列表：统一表格式列表（搜索 / 状态与来源筛选 / 规模与最近变更 / 新建 / 导入 JSON / 删除自建）
+/                              项目列表：统一表格式列表（搜索 / 状态与来源筛选 / 规模与最近变更 / 新增项目（GitHub 地址或本地文件夹导入）/ 删除自建）
 /projects/:code                项目概览（默认页）：是什么 + 关键数字 + 核心业务链路 + 最近变更 + 从这里开始
 /projects/:code/guide          8步导读：每步一张卡（编号/目标/要点/直达入口/已读勾选）
 /projects/:code/glossary       术语表：逐条解释 + 一键搜相关
@@ -42,19 +42,28 @@
   - 覆盖项目/接口/变更/业务链路/术语/模块/ADR/运维/字段 9 类知识单元，中文 bigram + 英文/编号切分、字段加权 + IDF、命中高亮片段、按 `projectCode` 过滤。
   - `searchKnowledge`（搜索）、`traceQuestion`（问题追溯：verdict + 分组）、`answerQuestion`（本地检索增强问答，强制附引用）、`runInspection`（规则巡检）。
 - **问题追溯**：`pages/ProjectSearch.tsx`，输入问题 → 结论卡（之前改过/未找到、最近一次变更+查看按钮）→ 分组结果（变更/接口/链路/术语/模块/ADR/运维/字段），点结果跳到对应页面并自动打开详情。
-- **数据内容**：`src/api/mock.ts` 全部取自真实项目 water-kb-rag：1 项目、6 接口（每个接口带字段字典）、5 变更、5 业务链路、4 运维手册、8 导读步、7 自测题、13 条术语、4 条 ADR、6 张数据表、8 个模块、2 条架构链路。
-- **项目管理（新增项目）**：`src/pages/ProjectList.tsx` + `src/components/features/CreateProjectDialog.tsx` + `src/lib/projectStore.ts`
-  - 项目列表改为统一紧凑列表（桌面端表头 + 每行：项目/状态/负责人/档案规模/最近变更/操作），支持关键词搜索（名称/编码/负责人/技术栈）、状态与"自建项目"筛选、空结果一键清除筛选；项目再多也是同一套行结构。
-  - 右上角「新建项目」：表单填写编码、名称、负责人、状态、描述、技术栈、模块（`模块名 | 说明`）、术语（`术语 | 含义`）、启动步骤、依赖、访问入口；编码实时校验（小写字母/数字/短横线，2-40位，查重）。
-  - 「导入 JSON」：粘贴或选择 `.json` 文件，必填 `projectCode` / `projectName`，可带 modules / glossary / setupSteps / dependencies / accessEntry / adrs / chains；内置示例模板。
-  - 自建/导入项目存 `localStorage`（key `trace-user-projects`），可删除（带确认弹窗），内置样例不可删；非内置项目由 `getProjectScope` 自动生成通用 8 步导读，各页面均有空状态兜底（`WikiEmpty`）。
-- **知识助手（真实智能体，支持工具调用 + 页面联动）**：`src/components/features/AiAssistant.tsx` + `src/lib/agent.ts` + `src/lib/agentTools.ts` + `src/components/features/AgentSettingsDialog.tsx`
-  - 入口在侧栏底部与顶栏「问助手」。右上角齿轮 → 智能体设置：服务商（DeepSeek / 通义千问 DashScope / 腾讯混元 / OpenAI / 自定义 OpenAI 兼容网关）、Base URL、模型、API Key、是否允许自动跳转页面，支持「测试连接」；配置只存本机 `localStorage`（key `trace-agent-config`）。
+- **数据内容**：`src/api/mock.ts` + `src/api/rag-archive.generated.ts`，全部取自真实项目 water-kb-rag：
+  - **94 个接口**（6 个人工精选带完整字段字典 + 88 个从 16 个 Controller 源码扫描生成，带源码位置 `sourceFile`）
+  - **421 条变更**（5 条人工精选带 diff + 416 条从全部 421 次 git 提交自动采集，带改动文件清单 `changedFiles`，类型分布：修复 186 / 修改 81 / 新增 52 / 重构 45 / 删除 42 / 配置 10）
+  - 另有 5 业务链路、4 运维手册、8 导读步、7 自测题、13 条术语、4 条 ADR、6 张数据表、8 个模块、2 条架构链路
+  - 生成脚本：`python scripts/generate_rag_archive.py`（解析 Controller 注解 + git log，重新生成 `rag-archive.generated.ts`）
+- **新增项目（对标 DeepWiki「Add Repo」的四种入口）**：`src/pages/ProjectList.tsx` + `src/components/features/CreateProjectDialog.tsx` + `src/lib/projectImport.ts` + `src/lib/projectStore.ts`
+  - 项目列表为统一紧凑列表（项目/状态/负责人/档案规模/最近变更/操作），支持搜索、状态与来源筛选（含「GitHub 导入」「本地导入」Badge）。
+  - **① GitHub 地址导入**（默认页签）：粘贴 `https://github.com/owner/repo`、`owner/repo` 或带 `/tree/...` 的地址；可选填 Token（仅本次使用不保存，用于私有仓库或提高限流额度）。调用 GitHub 公开 REST API 读取仓库信息、递归文件树、README、最近提交、Controller 源码 → 解析接口、模块、技术栈、启动步骤 → 预览确认后写入项目与档案。
+  - **② 本地文件夹导入**：`webkitdirectory` 选择本地项目文件夹，浏览器本地扫描（不上传任何代码），识别 `package.json`/`pom.xml`/README、Controller 接口、模块与启动步骤。
+  - **③ 手动填写**：编码、名称、负责人、状态、描述、技术栈、模块、术语、启动步骤、依赖、访问入口；编码实时校验与查重。
+  - **④ 导入 JSON**：粘贴或选择 `.json`，必填 `projectCode` / `projectName`，可带 modules / glossary / setupSteps / dependencies / accessEntry / adrs / chains；内置示例模板。
+  - 自建/导入项目存 `localStorage`（项目 `trace-user-projects`，档案 `trace-user-archives`：interfaces / changes / runbooks / flows），可删除（带确认弹窗），内置样例不可删；非内置项目各页均有空态兜底（`WikiEmpty`）。
+- **知识助手（真实智能体，停靠式常驻面板 + 工具调用 + 页面联动）**：`src/components/features/AiAssistant.tsx` + `src/lib/agent.ts` + `src/lib/agentTools.ts` + `src/components/features/AgentSettingsDialog.tsx`
+  - **形态**：不再是 Dialog 抽屉，而是布局右侧独立一列（桌面端 `lg:sticky lg:top-0 lg:h-screen`），主内容区自动让位；跳转页面时助手保持打开可继续追问（此前"抽屉 + 跳页"冲突已解决）。宽度可拖拽（380~760px，持久化 `trace-ai-width`），窄屏自动变为右侧浮层。
+  - **对话体验**：对话持久化 `trace-ai-chat-v1`；消息支持 Markdown（代码块/标题/列表/行内代码/加粗，`MarkdownLite.tsx`）；工具步骤条显示"工具调用 · N 步"并可点开查看结果；回答可一键复制；头部显示当前项目/页面上下文与「可自动跳转 / 仅给链接」状态；按当前页面给出快捷问题；「新对话」与收起按钮；输入框自适应高度，Enter 发送 / Shift+Enter 换行；未打开时右下角悬浮「问助手」。
+  - 右上角齿轮 → 智能体设置：服务商（DeepSeek / 通义千问 DashScope / 腾讯混元 / OpenAI / 自定义 OpenAI 兼容网关）、Base URL、模型、API Key、是否允许自动跳转页面，支持「测试连接」；配置只存本机 `localStorage`（key `trace-agent-config`）。
   - **运行时**：`runAgent` 实现 OpenAI 兼容 function-calling 循环（最多 6 轮）：system prompt → 模型返回 `tool_calls` → 前端真实执行工具 → `tool` 消息回传 → 最终回答；支持停止（`AbortController`）、错误可读提示（401/403/404/429/400）。
-  - **9 个工具**：`list_projects`（列项目）、`open_page`（打开指定项目指定页面，可带 `open`/`q`，受「自动跳转」开关控制，会真实调用路由 `navigate`）、`search_knowledge`、`get_change_detail`、`get_interface_detail`、`get_runbook`、`get_project_overview`、`trace_question`、`inspect_archive`。
-  - **页面联动**：用户说"打开/带我去 XX 页面"或模型判断某页面能更好展示答案时调用 `open_page` 直接跳转；本轮结束若发生了跳转则自动收起抽屉让用户直接看页面（对话保留，重新打开可回看），并弹 toast；回答里的落地页/引用按钮也可点击直达。
-  - **降级模式**：未配置 API Key 时自动走本地检索（`answerQuestion` 强制附引用）+ 本地跳转意图识别（"打开/带我去 XX 页面"关键词规则直达对应页面）+ 巡检页签；不影响任何页面功能。
-  - **跨域处理**：开发环境通过 `vite.config.ts` 的 `/llm/deepseek|dashscope|hunyuan|openai` 代理转发（`/llm/<provider>/...` → 服务商真实地址）；`custom` 或生产环境直连 `${baseUrl}/chat/completions`。生产部署建议改为后端代理，避免密钥暴露在浏览器。
+  - **9 个工具**：`list_projects`、`open_page`（打开指定项目指定页面，可带 `open`/`q`，受「自动跳转」开关控制，真实调用 `navigate`）、`search_knowledge`、`get_change_detail`、`get_interface_detail`、`get_runbook`、`get_project_overview`、`trace_question`、`inspect_archive`。
+  - **页面联动**：自动跳转后助手面板不收起，仅 toast「已切换到…助手保持打开可继续追问」；回答里的落地页/引用按钮也可点击直达。
+  - **降级模式**：未配置 API Key 时自动走本地检索（`answerQuestion` 强制附引用）+ 本地跳转意图识别 + 巡检页签，不影响任何页面功能。
+  - **代理**：开发环境与生产 Nginx 统一走同源 `/llm/<provider>/...`（`vite.config.ts` 与 `frontend/nginx.conf` 均已配置），`custom` 直连 `${baseUrl}/chat/completions`。
+- **档案详情与列表打磨**：`InterfaceDetail.tsx` 重写为 4 页签（业务说明 / 关联关系 / 字段字典 / 关联变更），支持源码位置与关联变更直达；`ChangeDetail.tsx` 增加 git 自动采集标识、改动文件清单、受影响接口可点击，无精选 diff 时提示 `git show <hash>`；接口列表默认 40 条、变更列表默认 30 条分页加载（加载更多 / 全部展开）。
 - **代码对比**：`src/components/features/CodeDiff.tsx` 基于 CodeMirror 6 官方 MergeView，`React.lazy` 按需加载（586KB 独立 chunk）。
 
 ## 四大记录对象
@@ -70,6 +79,8 @@
 |---|---|---|
 | `frontend/` | React前端应用 | React 18 + TypeScript + Vite + Tailwind + shadcn/ui(Radix) + Zustand + TanStack Query + Motion + dnd-kit + react-resizable-panels + CodeMirror 6 |
 | `backend/` | Spring Boot后端 | Spring Boot 3.4.5 + Java 17 + MyBatis-Plus + PostgreSQL + Flyway |
+| `docker-compose.yml` / `.env.example` | Docker Desktop 一键部署 | trace-db(PostgreSQL 16) + trace-backend + trace-frontend(Nginx) |
+| `scripts/generate_rag_archive.py` | RAG 档案生成脚本 | 解析 16 个 Controller + 421 条 git 提交 → `rag-archive.generated.ts` |
 | `代码与业务全链路追溯系统-方案设计-v2.xlsx` | 方案设计（11个sheet） | 目录结构、4类字段表、样例、代码规范、前端UI规范、生产与消费机制 |
 | `追溯系统-架构增强方案.xlsx` | 架构增强方案（5个sheet） | 项目引用方式、自动记录vs手动、智能化与智能体、GitHub同类项目调研、落地路线 |
 | `智能化与智能体融合方案.xlsx` | 本次交付（9个sheet） | 现状诊断与差距、有序导读设计、统一检索设计、AI能力地图、智能体运行时架构、工具清单、GitHub对标、落地路线与验收、风险与边界 |
@@ -95,6 +106,64 @@ npm run dev
 ```
 
 访问 http://localhost:5173 ，API请求通过Vite代理转发到后端8080端口。
+
+## Docker Desktop 一键部署
+
+前置：本机已安装并启动 Docker Desktop。项目根目录已提供 `docker-compose.yml` 与 `.env.example`。
+
+```bash
+# 1. 复制环境变量（默认使用国内镜像源；海外网络可删掉 .env 直接用 Docker Hub）
+cp .env.example .env
+
+# 2. 构建并启动（首次会拉取基础镜像 + 构建前后端，约数分钟）
+docker compose up -d --build
+
+# 3. 查看状态与日志
+docker compose ps
+docker compose logs -f trace-backend
+```
+
+| 服务 | 容器 | 端口 | 说明 |
+|---|---|---|---|
+| `trace-db` | postgres:16-alpine | 仅内网 5432 | 库 `trace_system`，账号 postgres/postgres，数据卷 `trace_pgdata` |
+| `trace-backend` | eclipse-temurin:17-jre | 8080 | Spring Boot（`prod` profile），启动时 Flyway 自动建表 |
+| `trace-frontend` | nginx:1.27-alpine | 8088 | 静态站点 + SPA 回退 + `/api/` 反代后端 + `/llm/*` 大模型代理 |
+
+访问：前端 http://localhost:8088 ，后端接口文档 http://localhost:8080/swagger-ui.html
+
+- 停止：`docker compose down`（保留数据）；清空数据：`docker compose down -v`
+- 修改镜像源：编辑 `.env` 里的 `NODE_IMAGE / NGINX_IMAGE / MAVEN_IMAGE / JRE_IMAGE / POSTGRES_IMAGE / NPM_REGISTRY`（`.env.example` 提供了 `docker.m.daocloud.io` 与 `docker.1ms.run` 两套国内镜像写法）
+- 前端 Docker 构建使用 `npm ci`，依赖锁在 `frontend/package-lock.json`；后端构建在容器内执行 `mvn package`
+
+## 如何提交到 GitHub
+
+仓库地址：https://github.com/JOYLIN7777/trace-system （私有仓库，默认分支 `main`，已完成首次推送）
+
+**首次提交（新克隆的机器）**
+
+```bash
+git clone https://github.com/JOYLIN7777/trace-system.git
+cd trace-system
+# 改代码…
+git add -A
+git commit -m "feat: 说明这次改了什么"
+git push
+```
+
+**日常提交（本机已初始化）**
+
+```bash
+cd D:/WorkBuddy/2026-12-15-16-15-15
+git status                 # 看改了哪些文件
+git add -A
+git commit -m "fix: 修复 xxx"
+git push
+```
+
+- 首次推送需要 GitHub 身份认证：本机已由 Git Credential Manager 托管凭据，直接 `git push` 即可；换机器时会弹浏览器登录或要求填 Personal Access Token（scope 勾 `repo`）。
+- `.gitignore` 已排除 `node_modules/`、`dist/`、`target/`、`.env`、`*.log`、`.workbuddy*`、`*.tsbuildinfo`，不要把这些提交上去。
+- 建议分支流程：`git checkout -b feature/xxx` → 提交 → `git push -u origin feature/xxx` → 在 GitHub 开 Pull Request → 合并回 `main`。
+- 提交前自检：`cd frontend && npm run build`、`cd backend && mvn -DskipTests compile`。
 
 ## 示例数据来源
 
@@ -133,11 +202,12 @@ cd backend && mvn -DskipTests compile   # 已通过
 工具层与智能体循环已用 Node 冒烟测试验证（esbuild 打包后在 Node 运行，mock `fetch` 与 `localStorage`）：
 - 项目仓库 + 9 个工具：23 项全部通过（新建/导入校验、通用 8 步导读、open_page 自动跳转与关闭开关、检索/追溯/详情/巡检等）。
 - `runAgent` function-calling 循环：15 项全部通过（工具调用→结果回传→最终回答、事件顺序、非法参数不崩、401 提示、轮次上限）。
+- 多源导入（`projectImport.ts`）：19 项全部通过；真实调用 GitHub API 导入 water-kb-rag 得到 61 接口 / 100 提交 / 7 模块 / 技术栈 Java+React+TypeScript+Docker+Vite+Spring Boot / 启动步骤 2。
 
 ## 智能体使用说明
 
-1. 点开任意项目页顶栏「问助手」或侧栏底部「知识助手」。
-2. 点抽屉右上角齿轮 → 选服务商 → 填 API Key（服务商预设会自动带出 Base URL 与模型，可改）→「测试连接」→「保存并启用」。
+1. 点任意项目页顶栏「问助手」或侧栏底部「知识助手」，右侧停靠面板打开（跳页不收起，可拖左边缘调宽）。
+2. 点面板右上角齿轮 → 选服务商 → 填 API Key（服务商预设会自动带出 Base URL 与模型，可改）→「测试连接」→「保存并启用」。
 3. 直接问，例如：
    - "打开流式问答的接口档案"（模型调用 `open_page`，页面自动跳到 `/interfaces?open=API-CHAT-001`）
    - "带我去看最近一次变更"
