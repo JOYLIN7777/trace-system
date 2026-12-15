@@ -2,12 +2,13 @@ import { useMemo } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
   ArrowRight, Network, GitCommitHorizontal, Workflow, Boxes, BookOpenText, BookA,
-  Compass, Search, ChevronRight, Layers,
+  Compass, MessageCircleQuestion, ChevronRight, Layers, Monitor, Scale,
 } from 'lucide-react';
 import { Card } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { WikiSection } from '@/components/wiki/WikiPage';
+import { useUIStore } from '@/stores/ui';
 import { getProjectScope } from '@/lib/project';
 import { cn, formatDateTime } from '@/lib/utils';
 import type { ArchiveStatus, ChangeStatus, ChangeType } from '@/types';
@@ -26,6 +27,7 @@ const changeStatusVariant: Record<ChangeStatus, 'success' | 'warning' | 'default
 export default function ProjectOverview() {
   const { code } = useParams<{ code: string }>();
   const navigate = useNavigate();
+  const setAiOpen = useUIStore((s) => s.setAiOpen);
   const scope = useMemo(() => getProjectScope(code), [code]);
 
   if (!scope || !code) {
@@ -50,8 +52,10 @@ export default function ProjectOverview() {
     { label: '接口档案', value: interfaces.length, icon: Network, to: `${base}/interfaces`, tone: 'bg-sky-500/10 text-sky-600' },
     { label: '变更记录', value: changes.length, icon: GitCommitHorizontal, to: `${base}/changes`, tone: 'bg-primary/10 text-primary' },
     { label: '业务链路', value: flows.length, icon: Workflow, to: `${base}/flows`, tone: 'bg-emerald-500/10 text-emerald-600' },
+    { label: '前端页面', value: project.frontendPages?.length ?? 0, icon: Monitor, to: `${base}/architecture`, tone: 'bg-teal-500/10 text-teal-600' },
     { label: '模块', value: project.modules?.length ?? 0, icon: Boxes, to: `${base}/architecture`, tone: 'bg-violet-500/10 text-violet-600' },
     { label: '术语', value: project.glossary?.length ?? 0, icon: BookA, to: `${base}/glossary`, tone: 'bg-amber-500/10 text-amber-600' },
+    { label: '架构决策', value: project.adrs?.length ?? 0, icon: Scale, to: `${base}/architecture`, tone: 'bg-fuchsia-500/10 text-fuchsia-600' },
     { label: '运维手册', value: runbooks.length, icon: BookOpenText, to: `${base}/ops`, tone: 'bg-rose-500/10 text-rose-600' },
   ];
 
@@ -85,15 +89,15 @@ export default function ProjectOverview() {
             <Button className="h-9 gap-1.5 rounded-lg px-4 text-[13px]" onClick={() => navigate(`${base}/guide`)}>
               <Compass className="h-4 w-4" /> 开始8步导读
             </Button>
-            <Button variant="outline" className="h-9 gap-1.5 rounded-lg px-4 text-[13px]" onClick={() => navigate(`${base}/search`)}>
-              <Search className="h-4 w-4" /> 搜一个问题
+            <Button variant="outline" className="h-9 gap-1.5 rounded-lg px-4 text-[13px]" onClick={() => setAiOpen(true)}>
+              <MessageCircleQuestion className="h-4 w-4" /> 问助手
             </Button>
           </div>
         </div>
       </section>
 
       {/* 关键数字 */}
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         {stats.map((s) => {
           const Icon = s.icon;
           return (
@@ -206,15 +210,15 @@ export default function ProjectOverview() {
         <div className="grid gap-3 sm:grid-cols-3">
           {[
             {
-              icon: Compass, title: '8步导读', desc: `约${totalMinutes}分钟，按顺序把项目从全貌读到验收`, to: `${base}/guide`,
+              icon: Compass, title: '8步导读', desc: `约${totalMinutes}分钟，按顺序把项目从全貌读到验收`, onClick: () => navigate(`${base}/guide`),
               tone: 'bg-warning/10 text-warning',
             },
             {
-              icon: Search, title: '问题搜索', desc: '输入一个疑问句，先看是否改过，再看相关业务逻辑', to: `${base}/search`,
+              icon: MessageCircleQuestion, title: '问助手', desc: '打开知识助手，输入疑问句查是否改过、相关业务逻辑', onClick: () => setAiOpen(true),
               tone: 'bg-primary/10 text-primary',
             },
             {
-              icon: Layers, title: '系统架构', desc: `${project.modules?.length ?? 0}个模块、${tables.length}张数据表、${project.chains?.length ?? 0}条核心链路`, to: `${base}/architecture`,
+              icon: Layers, title: '系统架构', desc: `${project.modules?.length ?? 0}个模块、${tables.length}张数据表、${project.chains?.length ?? 0}条核心链路`, onClick: () => navigate(`${base}/architecture`),
               tone: 'bg-emerald-500/10 text-emerald-600',
             },
           ].map((item) => {
@@ -222,7 +226,7 @@ export default function ProjectOverview() {
             return (
               <button
                 key={item.title}
-                onClick={() => navigate(item.to)}
+                onClick={item.onClick}
                 className="group rounded-xl border bg-card p-4 text-left transition-all hover:-translate-y-0.5 hover:border-primary/40 hover:shadow-card"
               >
                 <div className="flex items-center gap-2.5">

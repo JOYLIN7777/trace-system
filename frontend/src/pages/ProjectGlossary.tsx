@@ -1,14 +1,16 @@
 import { useMemo } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { ArrowRight, Search } from 'lucide-react';
+import { ArrowRight, MessageCircleQuestion } from 'lucide-react';
 import { Card } from '@/components/ui/card';
 import { WikiPage, WikiEmpty } from '@/components/wiki/WikiPage';
+import { useUIStore } from '@/stores/ui';
 import { getProjectScope } from '@/lib/project';
 
-/** 术语表：把项目里反复出现的黑话逐条解释清楚，可一键搜相关 */
+/** 术语表：把项目里反复出现的黑话逐条解释清楚，可一键交给助手查相关 */
 export default function ProjectGlossary() {
   const { code } = useParams<{ code: string }>();
   const navigate = useNavigate();
+  const askAssistant = useUIStore((s) => s.askAssistant);
   const scope = useMemo(() => getProjectScope(code), [code]);
 
   if (!scope || !code) {
@@ -27,7 +29,7 @@ export default function ProjectGlossary() {
     <WikiPage
       eyebrow="开始"
       title="术语表"
-      lead="项目里会反复出现的黑话与专有名词，先把它们扫清，再看接口和变更会顺畅很多。点卡片右上角的「搜相关」可以直接查它在项目里的所有出现位置。"
+      lead="项目里会反复出现的黑话与专有名词，先把它们扫清，再看接口和变更会顺畅很多。点卡片右上角的「问助手」可以直接查它在项目里的所有出现位置。"
       meta={<span>{glossary.length} 条术语</span>}
     >
       {glossary.length === 0 ? (
@@ -42,10 +44,11 @@ export default function ProjectGlossary() {
             <div className="flex items-start justify-between gap-2">
               <h3 className="text-[15px] font-semibold tracking-tight">{g.term}</h3>
               <button
-                onClick={() => navigate(`${base}/search?q=${encodeURIComponent(g.term)}`)}
+                onClick={() => askAssistant(`术语「${g.term}」是什么意思？在哪些接口或变更里出现过？`)}
+                title="交给知识助手查相关接口与变更"
                 className="inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-muted-foreground opacity-0 transition-all hover:bg-primary/5 hover:text-primary group-hover:opacity-100"
               >
-                <Search className="h-3 w-3" /> 搜相关
+                <MessageCircleQuestion className="h-3 w-3" /> 问助手
               </button>
             </div>
             <p className="mt-1.5 text-[13px] leading-6 text-muted-foreground">{g.meaning}</p>

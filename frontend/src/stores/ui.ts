@@ -9,6 +9,10 @@ interface UIState {
   setSearchOpen: (open: boolean) => void;
   aiOpen: boolean;
   setAiOpen: (open: boolean) => void;
+  /** 顶栏搜索 / 页面按钮排队交给助手的提问（助手打开后自动发送并清空） */
+  pendingQuestion: string | null;
+  askAssistant: (question: string) => void;
+  consumePendingQuestion: () => string | null;
   /** 导读步骤完成记录：key 为 guideSteps.id */
   guideDone: Record<string, boolean>;
   toggleGuideDone: (id: string) => void;
@@ -17,13 +21,20 @@ interface UIState {
 
 export const useUIStore = create<UIState>()(
   persist(
-    (set) => ({
+    (set, get) => ({
       sidebarCollapsed: false,
       toggleSidebar: () => set((s) => ({ sidebarCollapsed: !s.sidebarCollapsed })),
       searchOpen: false,
       setSearchOpen: (searchOpen) => set({ searchOpen }),
       aiOpen: false,
       setAiOpen: (aiOpen) => set({ aiOpen }),
+      pendingQuestion: null,
+      askAssistant: (pendingQuestion) => set({ aiOpen: true, pendingQuestion }),
+      consumePendingQuestion: () => {
+        const q = get().pendingQuestion;
+        if (q) set({ pendingQuestion: null });
+        return q;
+      },
       guideDone: {},
       toggleGuideDone: (id) =>
         set((s) => ({ guideDone: { ...s.guideDone, [id]: !s.guideDone[id] } })),

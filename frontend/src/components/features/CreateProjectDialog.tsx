@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   Plus, Upload, FileJson, CheckCircle2, AlertCircle, Github, FolderOpen, Loader2, Star, GitBranch,
+  Sparkles, Globe,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import {
@@ -16,6 +17,9 @@ import {
 import {
   importFromGitHub, scanLocalFolder, type ImportPreview,
 } from '@/lib/projectImport';
+import { analyzeProjectWithAgent } from '@/lib/archiveEnrich';
+import { isAgentConfigured, loadAgentConfig } from '@/lib/agent';
+import { invalidateKnowledgeIndex } from '@/lib/knowledge';
 import type { ArchiveStatus } from '@/types';
 import { cn } from '@/lib/utils';
 
@@ -106,7 +110,17 @@ function splitTags(text: string): string[] {
 }
 
 /** 导入预览卡片：GitHub / 本地文件夹共用 */
-function ImportPreviewCard({ preview }: { preview: ImportPreview }) {
+function ImportPreviewCard({ preview, enriched }: { preview: ImportPreview; enriched?: boolean }) {
+  const metrics: Array<{ label: string; value: number }> = [
+    { label: '后端接口', value: preview.interfaces.length },
+    { label: '前端页面', value: preview.frontendPages.length },
+    { label: '业务链路', value: preview.flows.length },
+    { label: '运维手册', value: preview.runbooks.length },
+    { label: '提交记录', value: preview.changes.length },
+    { label: '模块', value: preview.modules.length },
+    { label: '术语', value: preview.glossary.length },
+    { label: '架构决策', value: preview.adrs.length },
+  ];
   return (
     <div className="rounded-xl border bg-muted/20 p-4">
       <div className="flex flex-wrap items-start gap-2">
@@ -119,6 +133,11 @@ function ImportPreviewCard({ preview }: { preview: ImportPreview }) {
             <Badge variant="outline" className="text-[10px] font-normal">
               {preview.sourceType === 'github' ? 'GitHub 导入' : '本地文件夹导入'}
             </Badge>
+            {enriched && (
+              <Badge variant="secondary" className="gap-0.5 px-1.5 py-0 text-[10px] font-normal">
+                <Sparkles className="h-2.5 w-2.5" /> AI 已补全
+              </Badge>
+            )}
           </div>
           <p className="mt-1.5 line-clamp-2 text-xs leading-5 text-muted-foreground">
             {preview.description || '暂无描述'}
@@ -134,20 +153,21 @@ function ImportPreviewCard({ preview }: { preview: ImportPreview }) {
         </div>
       </div>
 
-      <div className="mt-3 grid grid-cols-3 gap-2 border-t pt-3 text-center">
-        <div>
-          <div className="text-[17px] font-bold leading-none tabular-nums">{preview.interfaces.length}</div>
-          <div className="mt-1 text-[11px] text-muted-foreground">解析出的接口</div>
-        </div>
-        <div>
-          <div className="text-[17px] font-bold leading-none tabular-nums">{preview.changes.length}</div>
-          <div className="mt-1 text-[11px] text-muted-foreground">最近提交记录</div>
-        </div>
-        <div>
-          <div className="text-[17px] font-bold leading-none tabular-nums">{preview.modules.length}</div>
-          <div className="mt-1 text-[11px] text-muted-foreground">识别出的模块</div>
-        </div>
+      <div className="mt-3 grid grid-cols-4 gap-2 border-t pt-3 text-center">
+        {metrics.map((s) => (
+          <div key={s.label}>
+            <div className="text-[16px] font-bold leading-none tabular-nums">{s.value}</div>
+            <div className="mt-1 text-[11px] text-muted-foreground">{s.label}</div>
+          </div>
+        ))}
       </div>
+
+      {preview.stats && (
+        <p className="mt-2.5 text-[11px] leading-5 text-muted-foreground">
+          源码扫描：后端 {preview.stats.backendFiles} 个文件 · 前端 {preview.stats.frontendFiles} 个文件 ·
+          {' '}{preview.stats.routes} 条路由 · {preview.stats.apiCalls} 处 API 调用
+        </p>
+      )}
 
       {preview.techStack.length > 0 && (
         <div className="mt-3 flex flex-wrap gap-1.5">
@@ -170,10 +190,53 @@ function ImportPreviewCard({ preview }: { preview: ImportPreview }) {
         </div>
       )}
 
+      {preview.frontendPages.length > 0 && (
+        <div className="mt-2.5 flex flex-wrap gap-1.5">
+          {preview.frontendPages.slice(0, 8).map((pg) => (
+            <span
+              key={pg.path}
+              title={`${pg.name}（${pg.sourceFile}）`}
+              className="inline-flex items-center gap-1 rounded bg-teal-500/10 px-1.5 py-0.5 text-[10px] text-teal-700"
+            >
+              <Globe className="h-2.5 w-2.5" /> {pg.path} · {pg.apis.length} 接口
+            </span>
+          ))}
+          {preview.frontendPages.length > 8 && (
+            <span className="text-[10px] text-muted-foreground">+{preview.frontendPages.length - 8}</span>
+          )}
+        </div>
+      )}
+
       <p className="mt-3 text-[11px] leading-5 text-muted-foreground">
-        导入后会保存到本机浏览器：项目信息、解析出的接口档案与提交记录；接口/变更页可直接查看，其余档案可后续补充。
+        导入后会保存到本机浏览器：项目信息、后端接口档案、前端页面与前后端关联、业务链路、运维手册、术语、架构决策与提交记录；
+        其余空白档案可点下方「AI 分析补全档案」自动填入。
       </p>
     </div>
+  );
+}
+
+/** 预览 + AI 补全操作（GitHub / 本地文件夹共用） */
+function ImportPreviewPanel({
+  preview, enriching, enriched, onEnrich,
+}: {
+  preview: ImportPreview;
+  enriching: boolean;
+  enriched: boolean;
+  onEnrich: () => void;
+}) {
+  return (
+    <>
+      <ImportPreviewCard preview={preview} enriched={enriched} />
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <Button variant="outline" size="sm" onClick={onEnrich} disabled={enriching} className="gap-1.5">
+          {enriching ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5 text-primary" />}
+          {enriching ? 'AI 正在分析项目…' : enriched ? '重新让 AI 分析补全' : 'AI 分析补全档案'}
+        </Button>
+        <span className="text-[11px] leading-5 text-muted-foreground">
+          用已配置的大模型补全描述 / 术语 / 业务链路 / 运维手册 / 架构决策（只基于解析结果，不编造）
+        </span>
+      </div>
+    </>
   );
 }
 
@@ -209,6 +272,9 @@ export function CreateProjectDialog({
   const [localLoading, setLocalLoading] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
   const [preview, setPreview] = useState<ImportPreview | null>(null);
+  const [enriching, setEnriching] = useState(false);
+  const [enriched, setEnriched] = useState(false);
+  const enrichAbortRef = useRef<AbortController | null>(null);
   const folderRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -224,6 +290,10 @@ export function CreateProjectDialog({
       setGhError(null);
       setLocalError(null);
       setPreview(null);
+      setEnriching(false);
+      setEnriched(false);
+      enrichAbortRef.current?.abort();
+      enrichAbortRef.current = null;
     }
   }, [open, initialMode]);
 
@@ -240,7 +310,7 @@ export function CreateProjectDialog({
     setCodeError(validateProjectCode(v));
   }
 
-  /** 统一落库：创建项目 + 写入导入的接口/变更档案 */
+  /** 统一落库：创建项目 + 写入导入的全部档案 */
   function persistImport(p: ImportPreview) {
     const err = validateProjectCode(p.projectCode);
     if (err) {
@@ -256,19 +326,77 @@ export function CreateProjectDialog({
       techStack: p.techStack,
       modules: p.modules,
       setupSteps: p.setupSteps,
-      glossary: [],
-      dependencies: [],
+      glossary: p.glossary,
+      dependencies: p.dependencies,
+      accessEntry: p.accessEntry,
+      adrs: p.adrs,
+      architecture: p.architecture,
+      chains: p.chains,
+      frontendPages: p.frontendPages,
       sourceType: p.sourceType,
       sourceUrl: p.sourceUrl,
     });
-    if (p.interfaces.length > 0 || p.changes.length > 0) {
-      saveUserArchive(created.projectCode, { interfaces: p.interfaces, changes: p.changes });
+    if (
+      p.interfaces.length > 0 || p.changes.length > 0 || p.flows.length > 0 || p.runbooks.length > 0
+    ) {
+      saveUserArchive(created.projectCode, {
+        interfaces: p.interfaces,
+        changes: p.changes,
+        flows: p.flows,
+        runbooks: p.runbooks,
+      });
     }
+    invalidateKnowledgeIndex();
     toast.success(`已导入项目：${created.projectName}`, {
-      description: `解析出 ${p.interfaces.length} 个接口、${p.changes.length} 条提交记录`,
+      description: `接口 ${p.interfaces.length} 个 · 前端页面 ${p.frontendPages.length} 个 · 链路 ${p.flows.length} 条 · 运维 ${p.runbooks.length} 篇 · 提交 ${p.changes.length} 条`,
     });
     onOpenChange(false);
     onCreated(created.projectCode);
+  }
+
+  /** 调大模型分析解析结果并合并进预览（不编造，只补全可推断的档案） */
+  async function enrichPreview() {
+    if (!preview || enriching) return;
+    const cfg = loadAgentConfig();
+    if (!isAgentConfigured(cfg)) {
+      toast.error('还没有配置大模型', {
+        description: '先打开知识助手 → 右上角齿轮设置接入大模型，再回来点「AI 分析补全档案」。',
+      });
+      return;
+    }
+    setEnriching(true);
+    const controller = new AbortController();
+    enrichAbortRef.current = controller;
+    try {
+      const patch = await analyzeProjectWithAgent(cfg, preview, controller.signal);
+      setPreview((cur) => {
+        if (!cur) return cur;
+        return {
+          ...cur,
+          description: patch.description?.trim() ? patch.description.trim() : cur.description,
+          glossary: patch.glossary && patch.glossary.length > 0 ? patch.glossary : cur.glossary,
+          dependencies: patch.dependencies && patch.dependencies.length > 0 ? patch.dependencies : cur.dependencies,
+          setupSteps: patch.setupSteps && patch.setupSteps.length > 0 ? patch.setupSteps : cur.setupSteps,
+          accessEntry: patch.accessEntry?.trim() ? patch.accessEntry.trim() : cur.accessEntry,
+          architecture: patch.architecture?.trim() ? patch.architecture.trim() : cur.architecture,
+          adrs: patch.adrs && patch.adrs.length > 0 ? patch.adrs : cur.adrs,
+          flows: patch.flows && patch.flows.length > 0 ? patch.flows : cur.flows,
+          runbooks: patch.runbooks && patch.runbooks.length > 0 ? patch.runbooks : cur.runbooks,
+        };
+      });
+      setEnriched(true);
+      toast.success('AI 已分析并补全档案', {
+        description: `术语 ${patch.glossary?.length ?? 0} 条 · 业务链路 ${patch.flows?.length ?? 0} 条 · 运维手册 ${patch.runbooks?.length ?? 0} 篇 · 架构决策 ${patch.adrs?.length ?? 0} 条`,
+      });
+    } catch (e) {
+      const err = e as Error;
+      if (err.name !== 'AbortError') {
+        toast.error(`AI 分析失败：${err.message || '请检查模型配置'}`);
+      }
+    } finally {
+      enrichAbortRef.current = null;
+      setEnriching(false);
+    }
   }
 
   function submitCreate() {
@@ -339,6 +467,7 @@ export function CreateProjectDialog({
   async function analyzeGithub() {
     setGhError(null);
     setPreview(null);
+    setEnriched(false);
     if (!ghInput.trim()) {
       setGhError('请输入 GitHub 仓库地址，如 https://github.com/owner/repo');
       return;
@@ -357,6 +486,7 @@ export function CreateProjectDialog({
   async function pickLocalFolder(files: FileList | null | undefined) {
     setLocalError(null);
     setPreview(null);
+    setEnriched(false);
     if (!files || files.length === 0) return;
     setLocalLoading(true);
     try {
@@ -375,7 +505,8 @@ export function CreateProjectDialog({
         <DialogHeader className="border-b p-5 pb-4">
           <DialogTitle className="text-base">新增项目</DialogTitle>
           <DialogDescription className="text-xs leading-5">
-            推荐直接导入已有代码：填 GitHub 地址或选本地项目文件夹，自动识别技术栈、模块与接口；也可以手动填写或导入 JSON 档案包。
+            推荐直接导入已有代码：填 GitHub 地址或选本地项目文件夹，自动识别技术栈、模块、后端接口与 DTO 字段、前端页面/路由/API 调用并关联前后端；
+            可再用「AI 分析补全」自动填入描述、术语、业务链路与运维手册。也可以手动填写或导入 JSON 档案包。
           </DialogDescription>
           <div className="mt-3 grid grid-cols-2 gap-1 rounded-md bg-muted p-1 sm:grid-cols-4">
             {MODES.map((m) => {
@@ -386,6 +517,7 @@ export function CreateProjectDialog({
                   onClick={() => {
                     setMode(m.key);
                     setPreview(null);
+                    setEnriched(false);
                     setGhError(null);
                     setLocalError(null);
                   }}
@@ -424,7 +556,7 @@ export function CreateProjectDialog({
                 </Button>
               </div>
               <p className="mt-1.5 text-[11px] leading-5 text-muted-foreground">
-                公开仓库无需登录即可解析；会自动读取仓库信息、文件树、README、Spring Controller 接口与最近 100 条提交记录。
+                公开仓库无需登录即可解析；会自动读取仓库信息、文件树、README、后端 Spring Controller 与 DTO 字段、前端页面/路由/API 调用，以及最近 100 条提交记录。
               </p>
             </div>
 
@@ -451,7 +583,14 @@ export function CreateProjectDialog({
               </div>
             )}
 
-            {preview && <ImportPreviewCard preview={preview} />}
+            {preview && (
+              <ImportPreviewPanel
+                preview={preview}
+                enriching={enriching}
+                enriched={enriched}
+                onEnrich={enrichPreview}
+              />
+            )}
 
             <div className="flex items-center justify-end gap-2 border-t pt-4">
               <Button variant="outline" onClick={() => onOpenChange(false)}>取消</Button>
@@ -468,8 +607,8 @@ export function CreateProjectDialog({
               <FolderOpen className="mx-auto h-8 w-8 text-primary" />
               <div className="mt-2 text-sm font-medium">选择本地项目文件夹</div>
               <p className="mx-auto mt-1 max-w-md text-[11px] leading-5 text-muted-foreground">
-                在浏览器本地扫描（不会上传代码）：自动识别技术栈、顶层模块、README 启动步骤，并解析 Spring Controller 接口。
-                已自动忽略 node_modules / .git / target / dist 等目录。
+                在浏览器本地扫描（不会上传代码）：自动识别技术栈、顶层模块、README 启动步骤，解析后端 Spring Controller / DTO 字段，
+                以及前端页面、路由与 API 调用，并把前后端关联起来。已自动忽略 node_modules / .git / target / dist 等目录。
               </p>
               <Button variant="outline" className="mt-3" disabled={localLoading} onClick={() => folderRef.current?.click()}>
                 {localLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <FolderOpen className="h-4 w-4" />}
@@ -495,7 +634,14 @@ export function CreateProjectDialog({
               </div>
             )}
 
-            {preview && <ImportPreviewCard preview={preview} />}
+            {preview && (
+              <ImportPreviewPanel
+                preview={preview}
+                enriching={enriching}
+                enriched={enriched}
+                onEnrich={enrichPreview}
+              />
+            )}
 
             <div className="flex items-center justify-end gap-2 border-t pt-4">
               <Button variant="outline" onClick={() => onOpenChange(false)}>取消</Button>

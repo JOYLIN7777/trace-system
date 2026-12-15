@@ -2,8 +2,8 @@ import { useState } from 'react';
 import { NavLink, useNavigate } from 'react-router-dom';
 import {
   LayoutDashboard, ListOrdered, BookA, Workflow, Network, GitCommitHorizontal,
-  Layers, Scale, Rocket, Plug, ListChecks, BookOpenText, Search, Layers3,
-  PanelLeftClose, PanelLeftOpen, Sparkles, FolderKanban, ChevronDown, Check,
+  Layers, Rocket, BookOpenText, Layers3,
+  PanelLeftClose, PanelLeftOpen, FolderKanban, ChevronDown, Check,
   type LucideIcon,
 } from 'lucide-react';
 import { useUIStore } from '@/stores/ui';
@@ -38,33 +38,22 @@ const NAV_GROUPS: Array<{ label: string; items: NavItem[] }> = [
   },
   {
     label: '架构',
-    items: [
-      { suffix: '/architecture', label: '系统架构', icon: Layers },
-      { suffix: '/adr', label: '架构决策', icon: Scale },
-    ],
+    items: [{ suffix: '/architecture', label: '系统架构', icon: Layers }],
   },
   {
     label: '上手',
-    items: [
-      { suffix: '/setup', label: '本地启动', icon: Rocket },
-      { suffix: '/deps', label: '依赖与账号', icon: Plug },
-      { suffix: '/selfcheck', label: '自测验收', icon: ListChecks },
-    ],
+    items: [{ suffix: '/setup', label: '本地启动', icon: Rocket }],
   },
   {
     label: '运维',
     items: [{ suffix: '/ops', label: '运维手册', icon: BookOpenText, count: 'runbooks' }],
-  },
-  {
-    label: '工具',
-    items: [{ suffix: '/search', label: '问题搜索', icon: Search }],
   },
 ];
 
 /** 侧栏：项目内页面树（分组罗列全部主题，一次只进一个主题页） */
 export function Sidebar({ code }: { code: string }) {
   const navigate = useNavigate();
-  const { sidebarCollapsed, toggleSidebar, aiOpen, setAiOpen } = useUIStore();
+  const { sidebarCollapsed, toggleSidebar } = useUIStore();
   const [switching, setSwitching] = useState(false);
   const collapsed = sidebarCollapsed;
 
@@ -187,7 +176,7 @@ export function Sidebar({ code }: { code: string }) {
       )}
 
       {/* 页面树导航 */}
-      <nav className={cn('mt-2 flex-1 overflow-y-auto pb-3', collapsed ? 'px-2' : 'px-3')}>
+      <nav className={cn('mt-2 flex-1 overflow-y-auto pb-4', collapsed ? 'px-2' : 'px-3')}>
         {NAV_GROUPS.map((group, gi) => (
           <div key={group.label} className={gi === 0 ? 'mt-2' : 'mt-4'}>
             {!collapsed && (
@@ -228,30 +217,6 @@ export function Sidebar({ code }: { code: string }) {
           </div>
         ))}
       </nav>
-
-      {/* 底部：知识助手 */}
-      <div className={cn('border-t py-2.5', collapsed ? 'px-2' : 'px-3')}>
-        <button
-          onClick={() => setAiOpen(!aiOpen)}
-          title={aiOpen ? '收起知识助手' : '打开知识助手（右侧停靠，不遮挡页面）'}
-          className={cn(
-            'flex w-full items-center gap-2.5 rounded-lg text-left transition-colors hover:bg-muted',
-            collapsed ? 'justify-center py-2' : 'px-3 py-2',
-          )}
-        >
-          <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-gradient-to-br from-violet-500/15 to-primary/15 text-primary">
-            <Sparkles className="h-3.5 w-3.5" />
-          </span>
-          {!collapsed && (
-            <span className="min-w-0 flex-1">
-              <span className="block text-[13px] font-medium leading-5">知识助手</span>
-              <span className="block text-[10px] leading-4 text-muted-foreground">
-                {aiOpen ? '已打开 · 点击收起' : '右侧停靠 · 工具调用'}
-              </span>
-            </span>
-          )}
-        </button>
-      </div>
     </aside>
   );
 }

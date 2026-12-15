@@ -16,6 +16,10 @@ import {
 import { getAllProjects, getUserProjects, getUserArchive } from '@/lib/projectStore';
 
 export { getAllProjects, getUserProjects };
+export {
+  deleteProject, restoreBuiltinProjects, getDeletedBuiltinProjects,
+  isBuiltinProject, updateProject, builtinProjectCodes,
+} from '@/lib/projectStore';
 import type {
   ProjectArchive,
   InterfaceArchive,
@@ -92,13 +96,10 @@ function buildGenericGuide(project: ProjectArchive, scope: Omit<ProjectScope, 'g
       title: '读懂架构与关键决策',
       goal: '知道系统怎么分层、为什么这么选型。',
       minutes: 3,
-      actions: [
-        { label: '打开系统架构', to: `${base}/architecture` },
-        { label: '打开架构决策', to: `${base}/adr` },
-      ],
+      actions: [{ label: '打开系统架构', to: `${base}/architecture` }],
       keyPoints: listOrTodo(
         adrs.map((a) => `${a.code}：${a.title}`),
-        '还没有登记架构决策（ADR），可在导入 JSON 时补充',
+        '还没有登记架构决策（ADR），可在导入 JSON 或让助手分析补全',
       ),
     },
     {
@@ -150,13 +151,16 @@ function buildGenericGuide(project: ProjectArchive, scope: Omit<ProjectScope, 'g
     },
     {
       id: 'g8',
-      title: '自测验收',
-      goal: '不看资料回答自测题，答不上来就回到对应步骤重读。',
+      title: '把项目在本地跑起来',
+      goal: '按启动步骤在本机跑通，知道依赖、端口与访问入口。',
       minutes: 3,
-      actions: [{ label: '打开自测验收', to: `${base}/selfcheck` }],
+      actions: [{ label: '打开本地启动', to: `${base}/setup` }],
       keyPoints: [
-        '能答出任意接口的"干什么/关联谁/为何改/谁提谁改/有哪些坑"',
-        '能独立按手册完成一次发布与回滚',
+        ...(project.setupSteps && project.setupSteps.length > 0
+          ? project.setupSteps.slice(0, 3)
+          : ['还没有填写启动步骤，可在本地启动页查看依赖与访问入口']),
+        `外部依赖：${(project.dependencies ?? []).length > 0 ? (project.dependencies ?? []).slice(0, 4).join('、') : '未登记'}`,
+        `访问入口：${project.accessEntry || '未登记'}`,
       ],
     },
   ];

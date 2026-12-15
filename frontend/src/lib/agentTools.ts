@@ -1,10 +1,16 @@
 /**
- * 智能体工具层：每个工具都是"前端能真实执行的动作"——查知识库、读档案、打开页面。
+ * 智能体工具层：每个工具都是"前端能真实执行的动作"——查知识库、读档案、分析补全档案、打开页面。
  * 工具定义用 OpenAI function-calling 的 JSON Schema；执行结果回传给模型作为下一轮上下文。
+ * 所有查询都基于「动态多项目知识索引」，因此本地导入 / GitHub 导入的项目同样可查。
  */
-import { searchKnowledge, traceQuestion, runInspection, type KnowledgeType } from '@/lib/knowledge';
-import { getAllProjects, getProjectScope, DEFAULT_PROJECT_CODE } from '@/lib/project';
-import type { ProjectScope } from '@/lib/project';
+import {
+  searchKnowledge, traceQuestion, runInspection, normalizeApiPath, type KnowledgeType,
+} from '@/lib/knowledge';
+import {
+  getAllProjects, getProjectScope, getProject, DEFAULT_PROJECT_CODE, type ProjectScope,
+} from '@/lib/project';
+import { isBuiltinProject, saveUserArchive, updateProject } from '@/lib/projectStore';
+import type { AdrItem, BusinessFlow, OpsRunbook } from '@/types';
 
 /** 工具执行上下文：由页面注入（路由跳转 + 当前所在项目/路径） */
 export interface ToolContext {
@@ -33,13 +39,17 @@ export const AGENT_PAGES: Array<{ key: string; label: string; suffix: string }> 
   { key: 'interfaces', label: '接口档案', suffix: '/interfaces' },
   { key: 'changes', label: '变更记录', suffix: '/changes' },
   { key: 'architecture', label: '系统架构', suffix: '/architecture' },
-  { key: 'adr', label: '架构决策', suffix: '/adr' },
   { key: 'setup', label: '本地启动', suffix: '/setup' },
-  { key: 'deps', label: '依赖与账号', suffix: '/deps' },
-  { key: 'selfcheck', label: '自测验收', suffix: '/selfcheck' },
   { key: 'ops', label: '运维手册', suffix: '/ops' },
-  { key: 'search', label: '问题搜索', suffix: '/search' },
 ];
+
+/** 旧页面 key 兼容映射（模型可能按历史习惯传入） */
+const PAGE_ALIAS: Record<string, string> = {
+  adr: 'architecture',
+  deps: 'setup',
+  selfcheck: 'guide',
+  search: 'overview',
+};
 
 /** OpenAI function-calling 工具定义 */
 export const AGENT_TOOLS = [
@@ -47,7 +57,7 @@ export const AGENT_TOOLS = [
     type: 'function',
     function: {
       name: 'list_projects',
-      description: '列出系统里所有在册项目（编码、名称、描述、规模）。用户问"有哪些项目/系统"或不确定要查哪个项目时先调用。',
+      description: '列出系统里所有在册项目（编码、名称、描述、来源、规模）。用户问"有哪些项目/系统"、不确定要查哪个项目，或当前项目查不到内容时先调用。',
       parameters: { type: 'object', properties: {}, required: [] },
     },
   },
@@ -58,16 +68,14 @@ export const AGENT_TOOLS = [
       description:
         '在界面上打开指定项目的指定页面并自动跳转浏览器（用户不知道页面在哪时直接用这个带过去）。' +
         'page 取值：overview 项目概览 / guide 8步导读 / glossary 术语表 / flows 业务链路 / interfaces 接口档案 / changes 变更记录 / ' +
-        'architecture 系统架构 / adr 架构决策 / setup 本地启动 / deps 依赖与账号 / selfcheck 自测验收 / ops 运维手册 / search 问题搜索。' +
-        '要直接打开某条详情：interfaces 页传 open=接口ID（如 API-CHAT-001）；changes 页传 open=变更编号（如 CHG-20261214-002）；' +
-        'ops 页传 open=手册ID（如 1）；search 页传 q=问题文本。',
+        'architecture 系统架构（含架构决策与前端页面）/ setup 本地启动（含依赖与账号）/ ops 运维手册。' +
+        '要直接打开某条详情：interfaces 页传 open=接口ID（如 API-CHAT-001 或 FE-001）；changes 页传 open=变更编号（如 CHG-20261214-002）；ops 页传 open=手册ID（如 1）。',
       parameters: {
         type: 'object',
         properties: {
           projectCode: { type: 'string', description: '项目编码，不传则用当前所在项目' },
           page: { type: 'string', enum: AGENT_PAGES.map((p) => p.key) },
           open: { type: 'string', description: '要直接打开的档案编号（接口ID/变更编号/手册ID）' },
-          q: { type: 'string', description: 'search 页的搜索问题' },
         },
         required: ['page'],
       },
@@ -78,19 +86,19 @@ export const AGENT_TOOLS = [
     function: {
       name: 'search_knowledge',
       description:
-        '在项目知识库中检索（接口/变更/业务链路/术语/模块/ADR/运维/字段），返回命中列表：类型、编号、标题、摘要、可直接打开的页面地址。' +
-        '回答任何与项目业务相关的问题前，先用它查证据。',
+        '在项目知识库中检索（接口/变更/业务链路/前端页面/术语/模块/ADR/运维/字段），支持按接口路径（如 /engineerScheduleRecord/list）、接口名、功能名、编号检索。' +
+        '返回命中列表：类型、所属项目、编号、标题、摘要、可直接打开的页面地址。回答任何与项目业务相关的问题前，先用它查证据。当前项目查不到时会自动跨项目检索。',
       parameters: {
         type: 'object',
         properties: {
-          query: { type: 'string', description: '检索关键词或问题' },
-          projectCode: { type: 'string', description: '限定项目编码，不传用当前项目' },
+          query: { type: 'string', description: '检索关键词、问题或接口路径' },
+          projectCode: { type: 'string', description: '限定项目编码，不传用当前项目（当前项目无结果会自动查全部项目）' },
           type: {
             type: 'string',
-            enum: ['all', 'interface', 'change', 'term', 'module', 'adr', 'runbook', 'field', 'flow', 'project'],
+            enum: ['all', 'interface', 'change', 'term', 'module', 'adr', 'runbook', 'field', 'flow', 'page', 'project'],
             description: '限定知识类型，默认 all',
           },
-          limit: { type: 'integer', description: '返回条数，默认 8' },
+          limit: { type: 'integer', description: '返回条数，默认 10' },
         },
         required: ['query'],
       },
@@ -99,12 +107,17 @@ export const AGENT_TOOLS = [
   {
     type: 'function',
     function: {
-      name: 'get_change_detail',
-      description: '读取某条变更的完整档案：摘要、为什么改、需求来源、提出人、改动人、评审人、commit、分支、影响接口与页面、是否破坏性、注意事项。',
+      name: 'list_interfaces',
+      description: '列出某个项目的接口档案（可按模块或关键词过滤），返回接口编号、名称、方法、路径、模块、摘要、源码位置。适合回答"这个项目有哪些接口/某模块有哪些接口"。',
       parameters: {
         type: 'object',
-        properties: { changeNo: { type: 'string', description: '变更编号，如 CHG-20261214-002' } },
-        required: ['changeNo'],
+        properties: {
+          projectCode: { type: 'string', description: '项目编码，不传用当前项目' },
+          module: { type: 'string', description: '按模块名过滤（模糊匹配）' },
+          keyword: { type: 'string', description: '按路径/名称/摘要关键词过滤' },
+          limit: { type: 'integer', description: '返回条数，默认 40，最大 100' },
+        },
+        required: [],
       },
     },
   },
@@ -112,10 +125,13 @@ export const AGENT_TOOLS = [
     type: 'function',
     function: {
       name: 'get_interface_detail',
-      description: '读取某个接口的完整档案：一句话描述、详细业务规则、调用了谁、被谁调用、关联数据表、字段字典。',
+      description: '读取某个接口的完整档案：一句话描述、详细业务规则、字段字典、调用了谁、被谁调用（含前端页面）、关联数据表、源码位置。interfaceId 可以传接口编号、接口路径或接口名称。',
       parameters: {
         type: 'object',
-        properties: { interfaceId: { type: 'string', description: '接口ID，如 API-CHAT-001' } },
+        properties: {
+          interfaceId: { type: 'string', description: '接口编号（如 API-CHAT-001）、接口路径（如 /engineerScheduleRecord/list）或接口名称' },
+          projectCode: { type: 'string', description: '项目编码，不传用当前项目（当前项目找不到会自动查全部项目）' },
+        },
         required: ['interfaceId'],
       },
     },
@@ -123,13 +139,29 @@ export const AGENT_TOOLS = [
   {
     type: 'function',
     function: {
+      name: 'get_change_detail',
+      description: '读取某条变更的完整档案：摘要、为什么改、需求来源、提出人、改动人、评审人、commit、分支、影响接口与页面、改动文件、是否破坏性、注意事项。changeNo 可传变更编号、commit hash 或摘要关键词。',
+      parameters: {
+        type: 'object',
+        properties: {
+          changeNo: { type: 'string', description: '变更编号（如 CHG-20261214-002）、commit hash 或关键词' },
+          projectCode: { type: 'string', description: '项目编码，不传用当前项目（找不到会自动查全部项目）' },
+        },
+        required: ['changeNo'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
       name: 'get_runbook',
-      description: '读取运维手册全文（按手册ID或标题关键词）。',
+      description: '读取运维手册全文（按手册ID或标题/正文关键词），不传项目时先在当前项目找、找不到自动查全部项目。',
       parameters: {
         type: 'object',
         properties: {
           id: { type: 'string', description: '手册ID，如 1' },
-          keyword: { type: 'string', description: '按标题关键词查找，如"发布"' },
+          keyword: { type: 'string', description: '按标题或正文关键词查找，如"发布""回滚""健康检查"' },
+          projectCode: { type: 'string', description: '项目编码，不传用当前项目' },
         },
       },
     },
@@ -138,7 +170,7 @@ export const AGENT_TOOLS = [
     type: 'function',
     function: {
       name: 'get_project_overview',
-      description: '读取项目整体档案：描述、技术栈、模块清单、术语表、架构决策、本地启动步骤、外部依赖、账号入口、数据表。',
+      description: '读取项目整体档案：描述、技术栈、模块清单、术语表、架构决策、架构说明与链路、前端页面、本地启动步骤、外部依赖、账号入口、数据表、档案规模。',
       parameters: {
         type: 'object',
         properties: { projectCode: { type: 'string', description: '项目编码，不传用当前项目' } },
@@ -150,12 +182,12 @@ export const AGENT_TOOLS = [
     type: 'function',
     function: {
       name: 'trace_question',
-      description: '问题追溯：针对一个问题返回结论（之前是否改过、最近一次谁改的、相关业务逻辑分组）。适合回答"XX 之前改过吗/为什么改/谁改的"。',
+      description: '问题追溯：针对一个问题返回结论（之前是否改过、最近一次谁改的、相关业务逻辑分组）。适合回答"XX 之前改过吗/为什么改/谁改的/相关业务逻辑是什么"。',
       parameters: {
         type: 'object',
         properties: {
           query: { type: 'string', description: '用户的问题' },
-          projectCode: { type: 'string', description: '项目编码，不传用当前项目' },
+          projectCode: { type: 'string', description: '项目编码，不传用当前项目（当前项目无结果会自动查全部项目）' },
         },
         required: ['query'],
       },
@@ -165,10 +197,89 @@ export const AGENT_TOOLS = [
     type: 'function',
     function: {
       name: 'inspect_archive',
-      description: '档案巡检：找出档案缺口（接口无变更记录、变更缺评审人、缺注意事项等），返回问题清单与处理入口。',
+      description: '档案巡检：找出档案缺口（无接口、接口无变更记录、变更缺评审人/注意事项、缺字段字典、缺业务链路/运维手册等），返回问题清单与处理入口。',
       parameters: {
         type: 'object',
-        properties: { projectCode: { type: 'string', description: '项目编码，不传用当前项目' } },
+        properties: { projectCode: { type: 'string', description: '项目编码，不传则巡检当前项目（当前不在项目内则巡检全部项目）' } },
+        required: [],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'save_project_analysis',
+      description:
+        '把分析结果写入项目档案（自动补全/更新）。用户要求"分析项目/补全档案/自动填入/整理档案"，或你通过工具读完项目后认为可以补全缺失字段时调用。' +
+        '只传需要更新的字段；flows / runbooks 传入会替换该项目原有的业务链路 / 运维手册；内置示例项目不可修改。',
+      parameters: {
+        type: 'object',
+        properties: {
+          projectCode: { type: 'string', description: '项目编码，不传用当前项目' },
+          description: { type: 'string', description: '项目一句话描述' },
+          architecture: { type: 'string', description: '架构说明' },
+          accessEntry: { type: 'string', description: '访问入口' },
+          dependencies: { type: 'array', items: { type: 'string' }, description: '外部依赖清单' },
+          setupSteps: { type: 'array', items: { type: 'string' }, description: '本地启动步骤（一步一条）' },
+          glossary: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: { term: { type: 'string' }, meaning: { type: 'string' } },
+              required: ['term', 'meaning'],
+            },
+            description: '术语表',
+          },
+          adrs: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                code: { type: 'string' }, title: { type: 'string' }, decision: { type: 'string' }, reason: { type: 'string' },
+              },
+              required: ['code', 'title', 'decision', 'reason'],
+            },
+            description: '架构决策（ADR）',
+          },
+          flows: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                id: { type: 'string' },
+                name: { type: 'string' },
+                summary: { type: 'string' },
+                steps: {
+                  type: 'array',
+                  items: {
+                    type: 'object',
+                    properties: {
+                      label: { type: 'string' }, desc: { type: 'string' }, interfaceId: { type: 'string' },
+                    },
+                    required: ['label', 'desc'],
+                  },
+                },
+              },
+              required: ['name', 'summary', 'steps'],
+            },
+            description: '业务链路',
+          },
+          runbooks: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                title: { type: 'string' },
+                category: { type: 'string', enum: ['部署', '监控', '故障', '备份'] },
+                content: { type: 'string' },
+                severity: { type: 'string', enum: ['高', '中', '低'] },
+                owner: { type: 'string' },
+              },
+              required: ['title', 'category', 'content'],
+            },
+            description: '运维手册',
+          },
+        },
         required: [],
       },
     },
@@ -176,22 +287,64 @@ export const AGENT_TOOLS = [
 ] as const;
 
 function resolveProject(ctx: ToolContext, projectCode?: string): string {
-  return projectCode?.trim() || ctx.currentProjectCode || DEFAULT_PROJECT_CODE;
+  return projectCode?.trim() || ctx.currentProjectCode || getAllProjects()[0]?.projectCode || DEFAULT_PROJECT_CODE;
 }
 
-/** 在项目范围内查找某条变更/接口/手册（不指定项目时遍历所有项目） */
-function findInProject<T>(
-  projectCode: string | null,
+/** 在指定项目/当前项目优先查找，找不到时遍历全部项目 */
+function findAcrossProjects<T>(
+  ctx: ToolContext,
+  explicitProject: string | undefined,
   pick: (scope: ProjectScope) => T | undefined,
 ): { item: T; projectCode: string } | null {
-  const codes = projectCode ? [projectCode] : getAllProjects().map((p) => p.projectCode);
-  for (const c of codes) {
+  const order: string[] = [];
+  const pushCode = (c?: string | null) => {
+    if (c && !order.includes(c)) order.push(c);
+  };
+  pushCode(explicitProject);
+  pushCode(ctx.currentProjectCode);
+  getAllProjects().forEach((p) => pushCode(p.projectCode));
+  for (const c of order) {
     const scope = getProjectScope(c);
     if (!scope) continue;
     const item = pick(scope);
     if (item !== undefined) return { item, projectCode: c };
   }
   return null;
+}
+
+function findInterface(scope: ProjectScope, key: string) {
+  const k = key.trim();
+  const kl = k.toLowerCase();
+  const norm = normalizeApiPath(k);
+  const normOk = norm.length > 2;
+  // 1) 编号 / 名称精确
+  let hit = scope.interfaces.find((a) => a.interfaceId.toLowerCase() === kl || a.name.toLowerCase() === kl);
+  if (hit) return hit;
+  // 2) 路径精确
+  if (normOk) {
+    hit = scope.interfaces.find((a) => normalizeApiPath(a.path) === norm);
+    if (hit) return hit;
+  }
+  // 3) 路径/名称包含
+  hit = scope.interfaces.find((a) => {
+    const ap = normalizeApiPath(a.path);
+    return (
+      a.path.toLowerCase().includes(kl) ||
+      a.name.toLowerCase().includes(kl) ||
+      (normOk && (ap.endsWith(norm) || norm.endsWith(ap))) ||
+      a.interfaceId.toLowerCase().includes(kl)
+    );
+  });
+  return hit;
+}
+
+function findChange(scope: ProjectScope, key: string) {
+  const kl = key.trim().toLowerCase();
+  let hit = scope.changes.find((c) => c.changeNo.toLowerCase() === kl || c.commitHash.toLowerCase() === kl);
+  if (hit) return hit;
+  return scope.changes.find(
+    (c) => c.changeNo.toLowerCase().includes(kl) || c.commitHash.toLowerCase().startsWith(kl) || c.summary.toLowerCase().includes(kl),
+  );
 }
 
 /** 执行一个工具调用 */
@@ -208,39 +361,42 @@ export function executeTool(name: string, rawArgs: Record<string, unknown>, ctx:
           description: p.description,
           owner: p.owner,
           status: p.status,
+          sourceType: p.sourceType ?? 'builtin',
           interfaces: s?.interfaces.length ?? 0,
           changes: s?.changes.length ?? 0,
           flows: s?.flows.length ?? 0,
+          runbooks: s?.runbooks.length ?? 0,
+          frontendPages: p.frontendPages?.length ?? 0,
           openUrl: `/projects/${p.projectCode}`,
         };
       });
       return {
         ok: true,
         summary: `列出全部项目（${list.length} 个）`,
-        content: JSON.stringify({ projects: list }),
+        content: JSON.stringify({ currentProject: ctx.currentProjectCode, projects: list }),
       };
     }
 
     case 'open_page': {
-      const pageKey = String(args.page ?? 'overview');
+      let pageKey = String(args.page ?? 'overview');
+      if (PAGE_ALIAS[pageKey]) pageKey = PAGE_ALIAS[pageKey];
       const page = AGENT_PAGES.find((p) => p.key === pageKey) ?? AGENT_PAGES[0];
       const code = args.projectCode ? String(args.projectCode) : ctx.currentProjectCode;
       if (!code) {
-        return { ok: false, summary: '打开页面失败：缺少项目编码', content: JSON.stringify({ error: '缺少 projectCode，且当前不在任何项目内' }) };
+        return { ok: false, summary: '打开页面失败：缺少项目编码', content: JSON.stringify({ error: '缺少 projectCode，且当前不在任何项目内；可先调用 list_projects 获取项目编码' }) };
       }
       if (!getProjectScope(code)) {
         return { ok: false, summary: `打开页面失败：项目 ${code} 不存在`, content: JSON.stringify({ error: `项目 ${code} 不存在` }) };
       }
       const params = new URLSearchParams();
       if (args.open) params.set('open', String(args.open));
-      if (args.q) params.set('q', String(args.q));
       const qs = params.toString();
       const to = `/projects/${code}${page.suffix}${qs ? `?${qs}` : ''}`;
 
       if (ctx.autoNavigate) ctx.navigate(to);
       return {
         ok: true,
-        summary: `${ctx.autoNavigate ? '已切换页面' : '已生成链接'}：${page.label}${args.open ? ` · ${args.open}` : ''}${args.q ? ` · 「${args.q}」` : ''}`,
+        summary: `${ctx.autoNavigate ? '已切换页面' : '已生成链接'}：${page.label}${args.open ? ` · ${args.open}` : ''}`,
         link: { label: `${page.label}${args.open ? ` ${args.open}` : ''}`, to },
         content: JSON.stringify({
           opened: to,
@@ -253,12 +409,20 @@ export function executeTool(name: string, rawArgs: Record<string, unknown>, ctx:
     case 'search_knowledge': {
       const query = String(args.query ?? '').trim();
       if (!query) return { ok: false, summary: '检索失败：缺少关键词', content: JSON.stringify({ error: 'query 不能为空' }) };
-      const project = args.projectCode ? String(args.projectCode) : ctx.currentProjectCode ?? undefined;
+      const explicit = args.projectCode ? String(args.projectCode) : undefined;
+      const project = explicit ?? ctx.currentProjectCode ?? undefined;
       const type = (args.type as KnowledgeType | 'all' | undefined) ?? 'all';
-      const limit = typeof args.limit === 'number' ? Math.min(Math.max(args.limit, 1), 20) : 8;
-      const hits = searchKnowledge(query, { type, limit, project });
+      const limit = typeof args.limit === 'number' ? Math.min(Math.max(args.limit, 1), 20) : 10;
+      let hits = searchKnowledge(query, { type, limit, project });
+      let searchedAll = false;
+      if (hits.length === 0 && !explicit) {
+        hits = searchKnowledge(query, { type, limit });
+        searchedAll = true;
+      }
       const items = hits.map((h) => ({
         type: h.type,
+        projectCode: h.projectCode,
+        projectName: h.projectName,
         code: h.code,
         title: h.title,
         subtitle: h.subtitle,
@@ -267,60 +431,104 @@ export function executeTool(name: string, rawArgs: Record<string, unknown>, ctx:
       }));
       return {
         ok: true,
-        summary: `检索「${query}」命中 ${items.length} 条`,
-        content: JSON.stringify({ query, project: project ?? '全部', total: items.length, hits: items }),
-        link: project ? { label: '打开问题搜索', to: `/projects/${project}/search?q=${encodeURIComponent(query)}` } : undefined,
+        summary: `检索「${query}」命中 ${items.length} 条${searchedAll ? '（跨项目）' : ''}`,
+        content: JSON.stringify({ query, project: explicit ?? (searchedAll ? '全部项目' : project ?? '全部'), total: items.length, hits: items }),
+        link: hits[0] && hits[0].type === 'interface'
+          ? { label: `查看接口 ${hits[0].code}`, to: hits[0].route }
+          : undefined,
       };
     }
 
-    case 'trace_question': {
-      const query = String(args.query ?? '').trim();
-      if (!query) return { ok: false, summary: '追溯失败：缺少问题', content: JSON.stringify({ error: 'query 不能为空' }) };
-      const project = args.projectCode ? String(args.projectCode) : ctx.currentProjectCode ?? DEFAULT_PROJECT_CODE;
-      const r = traceQuestion(query, project);
+    case 'list_interfaces': {
+      const code = resolveProject(ctx, args.projectCode as string | undefined);
+      const scope = getProjectScope(code);
+      if (!scope) return { ok: false, summary: `未找到项目 ${code}`, content: JSON.stringify({ error: `未找到项目 ${code}，可用项目：${getAllProjects().map((p) => p.projectCode).join('、')}` }) };
+      const moduleKw = args.module ? String(args.module).toLowerCase() : '';
+      const kw = args.keyword ? String(args.keyword).toLowerCase() : '';
+      const limit = typeof args.limit === 'number' ? Math.min(Math.max(args.limit, 1), 100) : 40;
+      const all = scope.interfaces.filter((a) => {
+        if (moduleKw && !a.module.toLowerCase().includes(moduleKw)) return false;
+        if (kw && ![a.interfaceId, a.name, a.path, a.summary, a.module].join(' ').toLowerCase().includes(kw)) return false;
+        return true;
+      });
+      const list = all.slice(0, limit).map((a) => ({
+        interfaceId: a.interfaceId,
+        name: a.name,
+        method: a.method,
+        path: a.path,
+        module: a.module,
+        summary: a.summary.slice(0, 100),
+        sourceFile: a.sourceFile,
+        openUrl: `/projects/${code}/interfaces?open=${encodeURIComponent(a.interfaceId)}`,
+      }));
       return {
         ok: true,
-        summary: `追溯「${query}」：${r.hasChanges ? '之前改过' : '未找到相关变更'}`,
+        summary: `列出项目 ${code} 的接口（匹配 ${all.length} 个，返回 ${list.length} 个）`,
+        link: { label: '打开接口档案', to: `/projects/${code}/interfaces` },
+        content: JSON.stringify({ projectCode: code, total: all.length, returned: list.length, interfaces: list }),
+      };
+    }
+
+    case 'get_interface_detail': {
+      const key = String(args.interfaceId ?? '').trim();
+      if (!key) return { ok: false, summary: '读取接口失败：缺少 interfaceId', content: JSON.stringify({ error: 'interfaceId 不能为空，可传接口编号、路径或名称' }) };
+      const found = findAcrossProjects<ProjectScope['interfaces'][number]>(
+        ctx,
+        args.projectCode ? String(args.projectCode) : undefined,
+        (s) => findInterface(s, key),
+      );
+      if (!found) {
+        return { ok: false, summary: `未找到接口 ${key}`, content: JSON.stringify({ error: `未找到接口 ${key}`, hint: '可用 search_knowledge 或 list_interfaces 先查接口编号/路径' }) };
+      }
+      const a = found.item;
+      const code = found.projectCode;
+      const to = `/projects/${code}/interfaces?open=${encodeURIComponent(a.interfaceId)}`;
+      return {
+        ok: true,
+        summary: `读取接口 ${a.interfaceId} ${a.name}`,
+        link: { label: `查看接口 ${a.interfaceId}`, to },
         content: JSON.stringify({
-          query,
-          verdict: r.verdict,
-          hasChanges: r.hasChanges,
-          latestChange: r.latestChange
-            ? {
-                changeNo: r.latestChange.changeNo,
-                summary: r.latestChange.summary,
-                author: r.latestChange.author,
-                date: r.latestChange.date,
-                openUrl: `/projects/${project}/changes?open=${r.latestChange.changeNo}`,
-              }
-            : null,
-          groups: r.groups.map((g) => ({
-            type: g.type,
-            label: g.label,
-            hits: g.hits.slice(0, 5).map((h) => ({ code: h.code, title: h.title, subtitle: h.subtitle, route: h.route })),
-          })),
+          projectCode: code,
+          interfaceId: a.interfaceId,
+          name: a.name,
+          method: a.method,
+          path: a.path,
+          module: a.module,
+          summary: a.summary,
+          detailRules: a.detailRules,
+          fields: a.fields ?? [],
+          calls: a.calls,
+          calledBy: a.calledBy,
+          relatedTables: a.relatedTables,
+          owner: a.owner,
+          status: a.status,
+          updatedAt: a.updatedAt,
+          sourceFile: a.sourceFile,
+          openUrl: to,
         }),
-        link: r.latestChange
-          ? { label: `查看变更 ${r.latestChange.changeNo}`, to: `/projects/${project}/changes?open=${r.latestChange.changeNo}` }
-          : { label: '打开问题搜索', to: `/projects/${project}/search?q=${encodeURIComponent(query)}` },
       };
     }
 
     case 'get_change_detail': {
-      const changeNo = String(args.changeNo ?? '').trim();
-      const found = findInProject<ProjectScope['changes'][number]>(ctx.currentProjectCode, (s) =>
-        s.changes.find((c) => c.changeNo === changeNo || c.commitHash === changeNo),
+      const key = String(args.changeNo ?? '').trim();
+      if (!key) return { ok: false, summary: '读取变更失败：缺少 changeNo', content: JSON.stringify({ error: 'changeNo 不能为空，可传变更编号、commit hash 或关键词' }) };
+      const found = findAcrossProjects<ProjectScope['changes'][number]>(
+        ctx,
+        args.projectCode ? String(args.projectCode) : undefined,
+        (s) => findChange(s, key),
       );
       if (!found) {
-        return { ok: false, summary: `未找到变更 ${changeNo}`, content: JSON.stringify({ error: `未找到变更 ${changeNo}` }) };
+        return { ok: false, summary: `未找到变更 ${key}`, content: JSON.stringify({ error: `未找到变更 ${key}` }) };
       }
       const c = found.item;
-      const to = `/projects/${found.projectCode}/changes?open=${c.changeNo}`;
+      const code = found.projectCode;
+      const to = `/projects/${code}/changes?open=${encodeURIComponent(c.changeNo)}`;
       return {
         ok: true,
         summary: `读取变更 ${c.changeNo}`,
         link: { label: `查看变更 ${c.changeNo}`, to },
         content: JSON.stringify({
+          projectCode: code,
           changeNo: c.changeNo,
           summary: c.summary,
           changeType: c.changeType,
@@ -334,6 +542,7 @@ export function executeTool(name: string, rawArgs: Record<string, unknown>, ctx:
           branch: c.branch,
           affectedApis: c.affectedApis,
           affectedPages: c.affectedPages ?? [],
+          changedFiles: (c.changedFiles ?? []).slice(0, 30),
           breaking: c.breaking,
           notes: c.notes ?? '',
           createdAt: c.createdAt,
@@ -342,56 +551,27 @@ export function executeTool(name: string, rawArgs: Record<string, unknown>, ctx:
       };
     }
 
-    case 'get_interface_detail': {
-      const interfaceId = String(args.interfaceId ?? '').trim();
-      const found = findInProject<ProjectScope['interfaces'][number]>(ctx.currentProjectCode, (s) =>
-        s.interfaces.find((a) => a.interfaceId === interfaceId || a.name === interfaceId),
-      );
-      if (!found) {
-        return { ok: false, summary: `未找到接口 ${interfaceId}`, content: JSON.stringify({ error: `未找到接口 ${interfaceId}` }) };
-      }
-      const a = found.item;
-      const to = `/projects/${found.projectCode}/interfaces?open=${a.interfaceId}`;
-      return {
-        ok: true,
-        summary: `读取接口 ${a.interfaceId} ${a.name}`,
-        link: { label: `查看接口 ${a.interfaceId}`, to },
-        content: JSON.stringify({
-          interfaceId: a.interfaceId,
-          name: a.name,
-          method: a.method,
-          path: a.path,
-          module: a.module,
-          summary: a.summary,
-          detailRules: a.detailRules,
-          calls: a.calls,
-          calledBy: a.calledBy,
-          relatedTables: a.relatedTables,
-          fields: a.fields ?? [],
-          owner: a.owner,
-          status: a.status,
-          updatedAt: a.updatedAt,
-          openUrl: to,
-        }),
-      };
-    }
-
     case 'get_runbook': {
       const id = args.id ? String(args.id) : '';
       const keyword = args.keyword ? String(args.keyword) : '';
-      const found = findInProject<ProjectScope['runbooks'][number]>(ctx.currentProjectCode, (s) =>
-        s.runbooks.find((r) => (id ? String(r.id) === id : r.title.includes(keyword) || r.content.includes(keyword))),
+      if (!id && !keyword) return { ok: false, summary: '读取手册失败：缺少 id 或 keyword', content: JSON.stringify({ error: '请提供 id 或 keyword' }) };
+      const found = findAcrossProjects<ProjectScope['runbooks'][number]>(
+        ctx,
+        args.projectCode ? String(args.projectCode) : undefined,
+        (s) => s.runbooks.find((r) => (id ? String(r.id) === id : r.title.includes(keyword) || r.content.includes(keyword))),
       );
       if (!found) {
-        return { ok: false, summary: `未找到运维手册${id ? ` ${id}` : keyword ? `「${keyword}」` : ''}`, content: JSON.stringify({ error: '未找到对应运维手册' }) };
+        return { ok: false, summary: `未找到运维手册${id ? ` ${id}` : keyword ? `「${keyword}」` : ''}`, content: JSON.stringify({ error: '未找到对应运维手册，可先用 search_knowledge 检索' }) };
       }
       const r = found.item;
-      const to = `/projects/${found.projectCode}/ops?open=${r.id}`;
+      const code = found.projectCode;
+      const to = `/projects/${code}/ops?open=${r.id}`;
       return {
         ok: true,
         summary: `读取运维手册：${r.title}`,
         link: { label: `查看手册：${r.title}`, to },
         content: JSON.stringify({
+          projectCode: code,
           id: r.id,
           title: r.title,
           category: r.category,
@@ -407,7 +587,7 @@ export function executeTool(name: string, rawArgs: Record<string, unknown>, ctx:
     case 'get_project_overview': {
       const code = resolveProject(ctx, args.projectCode as string | undefined);
       const s = getProjectScope(code);
-      if (!s) return { ok: false, summary: `未找到项目 ${code}`, content: JSON.stringify({ error: `未找到项目 ${code}` }) };
+      if (!s) return { ok: false, summary: `未找到项目 ${code}`, content: JSON.stringify({ error: `未找到项目 ${code}`, available: getAllProjects().map((p) => p.projectCode) }) };
       const p = s.project;
       return {
         ok: true,
@@ -419,6 +599,7 @@ export function executeTool(name: string, rawArgs: Record<string, unknown>, ctx:
           status: p.status,
           owner: p.owner,
           description: p.description,
+          sourceType: p.sourceType ?? 'builtin',
           techStack: p.techStack,
           architecture: p.architecture ?? '',
           chains: p.chains ?? [],
@@ -428,24 +609,191 @@ export function executeTool(name: string, rawArgs: Record<string, unknown>, ctx:
           setupSteps: p.setupSteps ?? [],
           dependencies: p.dependencies ?? [],
           accessEntry: p.accessEntry ?? '',
+          frontendPages: (p.frontendPages ?? []).map((pg) => ({
+            path: pg.path,
+            name: pg.name,
+            sourceFile: pg.sourceFile,
+            apis: pg.apis.slice(0, 8).map((a) => `${a.method} ${a.path}${a.interfaceId ? ` → ${a.interfaceId}` : ''}`),
+          })),
           tables: s.tables,
           counts: {
             interfaces: s.interfaces.length,
             changes: s.changes.length,
             flows: s.flows.length,
             runbooks: s.runbooks.length,
+            frontendPages: p.frontendPages?.length ?? 0,
           },
           openUrl: `/projects/${p.projectCode}`,
         }),
       };
     }
 
+    case 'trace_question': {
+      const query = String(args.query ?? '').trim();
+      if (!query) return { ok: false, summary: '追溯失败：缺少问题', content: JSON.stringify({ error: 'query 不能为空' }) };
+      const project = args.projectCode ? String(args.projectCode) : ctx.currentProjectCode ?? undefined;
+      const r = traceQuestion(query, project);
+      return {
+        ok: true,
+        summary: `追溯「${query}」：${r.hasChanges ? '之前改过' : '未找到相关变更'}`,
+        content: JSON.stringify({
+          query,
+          verdict: r.verdict,
+          hasChanges: r.hasChanges,
+          latestChange: r.latestChange
+            ? {
+                projectCode: r.latestChange.projectCode,
+                changeNo: r.latestChange.changeNo,
+                summary: r.latestChange.summary,
+                author: r.latestChange.author,
+                date: r.latestChange.date,
+                openUrl: `/projects/${r.latestChange.projectCode ?? project ?? ''}/changes?open=${encodeURIComponent(r.latestChange.changeNo)}`,
+              }
+            : null,
+          groups: r.groups.map((g) => ({
+            type: g.type,
+            label: g.label,
+            hits: g.hits.slice(0, 5).map((h) => ({ projectCode: h.projectCode, code: h.code, title: h.title, subtitle: h.subtitle, route: h.route })),
+          })),
+        }),
+        link: r.latestChange
+          ? { label: `查看变更 ${r.latestChange.changeNo}`, to: `/projects/${r.latestChange.projectCode ?? project ?? ''}/changes?open=${encodeURIComponent(r.latestChange.changeNo)}` }
+          : undefined,
+      };
+    }
+
     case 'inspect_archive': {
-      const findings = runInspection();
+      const project = args.projectCode ? String(args.projectCode) : ctx.currentProjectCode ?? undefined;
+      const findings = runInspection(project);
       return {
         ok: true,
         summary: `档案巡检：发现 ${findings.length} 项待完善`,
-        content: JSON.stringify({ total: findings.length, findings }),
+        content: JSON.stringify({ project: project ?? '全部项目', total: findings.length, findings }),
+      };
+    }
+
+    case 'save_project_analysis': {
+      const code = resolveProject(ctx, args.projectCode as string | undefined);
+      const project = getProject(code);
+      if (!project) {
+        return { ok: false, summary: `写入失败：项目 ${code} 不存在`, content: JSON.stringify({ error: `项目 ${code} 不存在` }) };
+      }
+      if (isBuiltinProject(code)) {
+        return { ok: false, summary: '写入失败：内置示例项目不可修改', content: JSON.stringify({ error: '内置示例项目（water-kb-rag）是只读样例，不能写入；请对导入/新建的项目调用' }) };
+      }
+      const written: string[] = [];
+
+      // 项目级字段
+      const patch: Record<string, unknown> = {};
+      if (typeof args.description === 'string' && args.description.trim()) {
+        patch.description = args.description.trim();
+        written.push('项目描述');
+      }
+      if (typeof args.architecture === 'string' && args.architecture.trim()) {
+        patch.architecture = args.architecture.trim();
+        written.push('架构说明');
+      }
+      if (typeof args.accessEntry === 'string' && args.accessEntry.trim()) {
+        patch.accessEntry = args.accessEntry.trim();
+        written.push('访问入口');
+      }
+      if (Array.isArray(args.dependencies)) {
+        const deps = (args.dependencies as unknown[]).map((x) => String(x ?? '').trim()).filter(Boolean);
+        if (deps.length > 0) {
+          patch.dependencies = deps;
+          written.push(`依赖（${deps.length} 项）`);
+        }
+      }
+      if (Array.isArray(args.setupSteps)) {
+        const steps = (args.setupSteps as unknown[]).map((x) => String(x ?? '').trim()).filter(Boolean);
+        if (steps.length > 0) {
+          patch.setupSteps = steps;
+          written.push(`启动步骤（${steps.length} 步）`);
+        }
+      }
+      if (Array.isArray(args.glossary)) {
+        const glossary = (args.glossary as Array<Record<string, unknown>>)
+          .map((g) => ({ term: String(g?.term ?? '').trim(), meaning: String(g?.meaning ?? '').trim() }))
+          .filter((g) => g.term && g.meaning);
+        if (glossary.length > 0) {
+          patch.glossary = glossary;
+          written.push(`术语（${glossary.length} 条）`);
+        }
+      }
+      if (Array.isArray(args.adrs)) {
+        const adrs: AdrItem[] = (args.adrs as Array<Record<string, unknown>>)
+          .map((a, i) => ({
+            code: String(a?.code ?? `ADR-${String(i + 1).padStart(3, '0')}`).trim(),
+            title: String(a?.title ?? '').trim(),
+            decision: String(a?.decision ?? '').trim(),
+            reason: String(a?.reason ?? '').trim(),
+          }))
+          .filter((a) => a.title && a.decision);
+        if (adrs.length > 0) {
+          patch.adrs = adrs;
+          written.push(`架构决策（${adrs.length} 条）`);
+        }
+      }
+      if (Object.keys(patch).length > 0) {
+        updateProject(code, patch);
+      }
+
+      // 档案分桶：业务链路 / 运维手册
+      const archivePatch: { flows?: BusinessFlow[]; runbooks?: OpsRunbook[] } = {};
+      if (Array.isArray(args.flows)) {
+        const flows: BusinessFlow[] = (args.flows as Array<Record<string, unknown>>)
+          .map((f, i) => ({
+            id: String(f?.id ?? `flow-ai-${i + 1}`),
+            projectCode: code,
+            name: String(f?.name ?? '').trim(),
+            summary: String(f?.summary ?? '').trim(),
+            steps: (Array.isArray(f?.steps) ? (f.steps as Array<Record<string, unknown>>) : [])
+              .map((s) => ({
+                label: String(s?.label ?? '').trim(),
+                desc: String(s?.desc ?? '').trim(),
+                interfaceId: s?.interfaceId ? String(s.interfaceId) : undefined,
+              }))
+              .filter((s) => s.label),
+          }))
+          .filter((f) => f.name && f.steps.length > 0);
+        if (flows.length > 0) {
+          archivePatch.flows = flows;
+          written.push(`业务链路（${flows.length} 条）`);
+        }
+      }
+      if (Array.isArray(args.runbooks)) {
+        const allowedCat = new Set(['部署', '监控', '故障', '备份']);
+        const allowedSev = new Set(['高', '中', '低']);
+        const now = new Date().toISOString().slice(0, 19);
+        const runbooks: OpsRunbook[] = (args.runbooks as Array<Record<string, unknown>>)
+          .map((r, i) => ({
+            id: i + 1,
+            projectCode: code,
+            title: String(r?.title ?? '').trim(),
+            category: (allowedCat.has(String(r?.category)) ? String(r.category) : '部署') as OpsRunbook['category'],
+            content: String(r?.content ?? '').trim(),
+            severity: (allowedSev.has(String(r?.severity)) ? String(r.severity) : '中') as OpsRunbook['severity'],
+            owner: String(r?.owner ?? 'AI 分析').trim() || 'AI 分析',
+            updatedAt: now,
+          }))
+          .filter((r) => r.title && r.content);
+        if (runbooks.length > 0) {
+          archivePatch.runbooks = runbooks;
+          written.push(`运维手册（${runbooks.length} 篇）`);
+        }
+      }
+      if (Object.keys(archivePatch).length > 0) {
+        saveUserArchive(code, archivePatch);
+      }
+
+      if (written.length === 0) {
+        return { ok: false, summary: '没有可写入的字段', content: JSON.stringify({ error: '未提供任何有效字段（description/glossary/dependencies/setupSteps/architecture/adrs/flows/runbooks 等）' }) };
+      }
+      return {
+        ok: true,
+        summary: `已写入项目档案：${written.join('、')}`,
+        link: { label: `查看 ${project.projectName} 概览`, to: `/projects/${code}` },
+        content: JSON.stringify({ projectCode: code, written, message: '已保存到本机浏览器档案，页面数据会在下次渲染时读取到最新内容。' }),
       };
     }
 

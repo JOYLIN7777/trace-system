@@ -13,55 +13,54 @@
 参考 DeepWiki-Open（`AsyncFuncAI/deepwiki-open`）、GitBook、Docusaurus 的文档站版式：左侧是完整的页面树（一眼看到全部主题），主区一次只渲染一个主题页，右侧是"本页目录"（滚动高亮）。
 
 ```
-/                              项目列表：统一表格式列表（搜索 / 状态与来源筛选 / 规模与最近变更 / 新增项目（GitHub 地址或本地文件夹导入）/ 删除自建）
+/                              项目列表：统一表格式列表（搜索 / 状态与来源筛选 / 规模与最近变更 / 新增项目（GitHub 地址或本地文件夹导入）/ 全部项目可删除，内置示例可恢复）
 /projects/:code                项目概览（默认页）：是什么 + 关键数字 + 核心业务链路 + 最近变更 + 从这里开始
-/projects/:code/guide          8步导读：每步一张卡（编号/目标/要点/直达入口/已读勾选）
-/projects/:code/glossary       术语表：逐条解释 + 一键搜相关
+/projects/:code/guide          8步导读：每步一张卡（编号/目标/要点/直达入口/已读勾选）+ 自测验收
+/projects/:code/glossary       术语表：逐条解释 + 一键问助手查相关
 /projects/:code/flows          业务链路：每条链路一页块，步骤纵向编号，可点接口/变更标签
 /projects/:code/interfaces     接口档案（?open=接口ID 自动打开详情抽屉）
 /projects/:code/changes        变更记录（?open=变更编号 自动打开详情抽屉）
-/projects/:code/architecture   系统架构：两条核心链路 / 技术分层 / 模块地图 / 数据表（右侧目录跳转）
-/projects/:code/adr            架构决策：每条 ADR 的决策与原因
-/projects/:code/setup          本地启动：有序步骤
-/projects/:code/deps           依赖与账号
-/projects/:code/selfcheck      自测验收：题目 + 答案 + 可点依据
+/projects/:code/architecture   系统架构：核心链路 / 技术分层 / 架构决策 / 前端页面（前后端关联）/ 模块地图 / 数据表
+/projects/:code/setup          本地启动：启动步骤 / 外部依赖 / 访问入口与账号
 /projects/:code/ops            运维手册（?open=手册ID 自动打开手册弹窗）
-/projects/:code/search         问题搜索（?q=问题）
 ```
 
-- **左侧侧栏（页面树，可折叠）**：品牌 + 项目列表入口 + 当前项目卡片（可切换）+ 6 组导航：开始（项目概览/8步导读/术语表）、业务（业务链路/接口档案/变更记录）、架构（系统架构/架构决策）、上手（本地启动/依赖与账号/自测验收）、运维（运维手册）、工具（问题搜索）+ 底部知识助手。
-- **顶栏**：面包屑（项目列表 / 项目名 / 当前页）+ 常驻搜索框（回车即跳问题搜索页）+ 问助手按钮。
-- **深链**：`?open=` 打开对应档案详情（关闭即清参数）；`?q=` 问题搜索；`?sec=` 兼容旧链接。
+- **左侧侧栏（页面树，可折叠）**：品牌 + 项目列表入口 + 当前项目卡片（可切换）+ 5 组导航：开始（项目概览/8步导读/术语表）、业务（业务链路/接口档案/变更记录）、架构（系统架构）、上手（本地启动）、运维（运维手册）。侧栏底部不再有重复的「知识助手」入口（顶栏已有「问助手」）。
+- **顶栏**：面包屑（项目列表 / 项目名 / 当前页）+ 常驻搜索框（回车把问题交给知识助手自动发送）+ 问助手按钮。
+- **深链**：`?open=` 打开对应档案详情（关闭即清参数）；`?sec=` 兼容旧链接。
 
 ## 关键实现
 
 - **Wiki 版式外壳**：`src/components/wiki/WikiPage.tsx`（标题区 + 内容区 + 右侧"本页目录"滚动高亮 + `WikiSection` 小节锚点）。
-- **布局与路由**：`src/App.tsx`、`src/components/layout/{AppShell,Sidebar,ProjectHeader}.tsx`；页面：`pages/Project{List,Overview,Guide,Glossary,Flows,Interfaces,Changes,Architecture,Adr,Setup,Deps,Selfcheck,Ops,Search}.tsx`。
+- **布局与路由**：`src/App.tsx`、`src/components/layout/{AppShell,Sidebar,ProjectHeader}.tsx`；页面：`pages/Project{List,Overview,Guide,Glossary,Flows,Interfaces,Changes,Architecture,Setup,Ops}.tsx`（原 ADR / 依赖与账号 / 自测验收 / 问题搜索 4 页已分别并入系统架构、本地启动、8步导读，问题搜索改为交给助手问答）。
 - **数据范围与派生**：`src/lib/project.ts`（`getProjectScope` 返回 project/interfaces/changes/runbooks/flows/guideSteps/selfChecks/tables）。
-- **统一知识检索**：`src/lib/knowledge.ts`
-  - 覆盖项目/接口/变更/业务链路/术语/模块/ADR/运维/字段 9 类知识单元，中文 bigram + 英文/编号切分、字段加权 + IDF、命中高亮片段、按 `projectCode` 过滤。
-  - `searchKnowledge`（搜索）、`traceQuestion`（问题追溯：verdict + 分组）、`answerQuestion`（本地检索增强问答，强制附引用）、`runInspection`（规则巡检）。
-- **问题追溯**：`pages/ProjectSearch.tsx`，输入问题 → 结论卡（之前改过/未找到、最近一次变更+查看按钮）→ 分组结果（变更/接口/链路/术语/模块/ADR/运维/字段），点结果跳到对应页面并自动打开详情。
+- **动态多项目知识索引**：`src/lib/knowledge.ts`
+  - 基于 localStorage 签名缓存，实时索引**全部项目**（内置样例 + 本地/GitHub 导入）：项目/术语/模块/架构决策/接口/字段/变更/运维手册/业务链路/前端页面 10 类知识单元；项目导入/删除/智能体补全后自动失效重建。
+  - `searchKnowledge` 支持接口路径精确命中（`/engineerScheduleRecord/list` 这类路径模板变量归一化）、驼峰分词（`engineerScheduleRecord` → engineer/schedule/record）、字段加权 + IDF；`answerQuestion(query, projectCode?)` / `traceQuestion` 当前项目优先、无结果跨项目兜底；`runInspection(projectCode?)` 按项目巡检并聚合；`knowledgeStats(projectCode?)`。
+- **问题追溯（入口已并入助手）**：`traceQuestion` 保留在 `knowledge.ts`；术语表「问助手」、项目概览「问助手」、顶栏搜索框都会把问题排队给助手自动发送（`stores/ui.ts` 的 `askAssistant` / `pendingQuestion`）。
 - **数据内容**：`src/api/mock.ts` + `src/api/rag-archive.generated.ts`，全部取自真实项目 water-kb-rag：
   - **94 个接口**（6 个人工精选带完整字段字典 + 88 个从 16 个 Controller 源码扫描生成，带源码位置 `sourceFile`）
   - **421 条变更**（5 条人工精选带 diff + 416 条从全部 421 次 git 提交自动采集，带改动文件清单 `changedFiles`，类型分布：修复 186 / 修改 81 / 新增 52 / 重构 45 / 删除 42 / 配置 10）
   - 另有 5 业务链路、4 运维手册、8 导读步、7 自测题、13 条术语、4 条 ADR、6 张数据表、8 个模块、2 条架构链路
   - 生成脚本：`python scripts/generate_rag_archive.py`（解析 Controller 注解 + git log，重新生成 `rag-archive.generated.ts`）
-- **新增项目（对标 DeepWiki「Add Repo」的四种入口）**：`src/pages/ProjectList.tsx` + `src/components/features/CreateProjectDialog.tsx` + `src/lib/projectImport.ts` + `src/lib/projectStore.ts`
-  - 项目列表为统一紧凑列表（项目/状态/负责人/档案规模/最近变更/操作），支持搜索、状态与来源筛选（含「GitHub 导入」「本地导入」Badge）。
-  - **① GitHub 地址导入**（默认页签）：粘贴 `https://github.com/owner/repo`、`owner/repo` 或带 `/tree/...` 的地址；可选填 Token（仅本次使用不保存，用于私有仓库或提高限流额度）。调用 GitHub 公开 REST API 读取仓库信息、递归文件树、README、最近提交、Controller 源码 → 解析接口、模块、技术栈、启动步骤 → 预览确认后写入项目与档案。
-  - **② 本地文件夹导入**：`webkitdirectory` 选择本地项目文件夹，浏览器本地扫描（不上传任何代码），识别 `package.json`/`pom.xml`/README、Controller 接口、模块与启动步骤。
+- **新增项目（对标 DeepWiki「Add Repo」的四种入口）**：`src/pages/ProjectList.tsx` + `src/components/features/CreateProjectDialog.tsx` + `src/lib/projectImport.ts` + `src/lib/archiveEnrich.ts` + `src/lib/projectStore.ts`
+  - 项目列表为统一紧凑列表（项目/状态/负责人/档案规模/最近变更/操作），支持搜索、状态与来源筛选（含「GitHub 导入」「本地导入」Badge）；**全部项目均可删除**：内置示例删除后可从「恢复示例项目」找回，自建/导入项目删除后不可恢复。
+  - **① GitHub 地址导入**（默认页签）：粘贴 `https://github.com/owner/repo`、`owner/repo` 或带 `/tree/...` 的地址；可选填 Token（仅本次使用不保存，用于私有仓库或提高限流额度）。公开仓库优先走 `raw.githubusercontent.com` 读取源码（不占 API 限流），带 Token 时走 contents API。
+  - **② 本地文件夹导入**：`webkitdirectory` 选择本地项目文件夹，浏览器本地扫描（不上传任何代码），识别 `package.json`/`pom.xml`/`application.yml`/`vite.config`/README。
   - **③ 手动填写**：编码、名称、负责人、状态、描述、技术栈、模块、术语、启动步骤、依赖、访问入口；编码实时校验与查重。
   - **④ 导入 JSON**：粘贴或选择 `.json`，必填 `projectCode` / `projectName`，可带 modules / glossary / setupSteps / dependencies / accessEntry / adrs / chains；内置示例模板。
-  - 自建/导入项目存 `localStorage`（项目 `trace-user-projects`，档案 `trace-user-archives`：interfaces / changes / runbooks / flows），可删除（带确认弹窗），内置样例不可删；非内置项目各页均有空态兜底（`WikiEmpty`）。
-- **知识助手（真实智能体，停靠式常驻面板 + 工具调用 + 页面联动）**：`src/components/features/AiAssistant.tsx` + `src/lib/agent.ts` + `src/lib/agentTools.ts` + `src/components/features/AgentSettingsDialog.tsx`
-  - **形态**：不再是 Dialog 抽屉，而是布局右侧独立一列（桌面端 `lg:sticky lg:top-0 lg:h-screen`），主内容区自动让位；跳转页面时助手保持打开可继续追问（此前"抽屉 + 跳页"冲突已解决）。宽度可拖拽（380~760px，持久化 `trace-ai-width`），窄屏自动变为右侧浮层。
-  - **对话体验**：对话持久化 `trace-ai-chat-v1`；消息支持 Markdown（代码块/标题/列表/行内代码/加粗，`MarkdownLite.tsx`）；工具步骤条显示"工具调用 · N 步"并可点开查看结果；回答可一键复制；头部显示当前项目/页面上下文与「可自动跳转 / 仅给链接」状态；按当前页面给出快捷问题；「新对话」与收起按钮；输入框自适应高度，Enter 发送 / Shift+Enter 换行；未打开时右下角悬浮「问助手」。
+  - **前后端一起解析**：后端解析 Spring Controller 接口（路径/方法/摘要）+ DTO 字段字典（展开 `@RequestBody` 参数）；前端解析 React/Vue 页面路由（`<Route path>`、路由配置、Next.js 约定）、页面里的 API 调用（axios/request/fetch/url+method 对象）并沿 import 递归收集 API 封装文件；`matchInterface` 把前端调用关联到后端接口（填充 `calledBy` 与 `FrontendApiCall.interfaceId`），未匹配的前端调用单独登记为 `FE-001…` 接口。
+  - **自动补全项目档案**：`deriveSetupSteps / deriveAccessEntry / deriveAdrs / deriveArchitecture / deriveChains / deriveFlows / deriveRunbooks / extractGlossary` 从 README/源码/配置自动生成启动步骤、访问入口、依赖、架构说明、架构决策、业务链路、运维手册与术语。
+  - **AI 分析补全（自动填入）**：预览卡片下方「AI 分析补全档案」调用已配置大模型（`archiveEnrich.ts` 的 `analyzeProjectWithAgent`），单轮 JSON 输出描述/术语/依赖/启动步骤/访问入口/架构/ADR/业务链路/运维手册，`sanitize` 校验 interfaceId 必须真实存在、枚举兜底、数量上限，严格不编造；未配置大模型时提示去助手设置里接入。
+  - 自建/导入项目存 `localStorage`（项目 `trace-user-projects`，档案 `trace-user-archives`：interfaces / changes / runbooks / flows，被删除的内置项目记录在 `trace-deleted-projects`）。
+- **知识助手（真实智能体，可拖拽浮动窗口 + 工具调用 + 页面联动）**：`src/components/features/AiAssistant.tsx` + `src/lib/agent.ts` + `src/lib/agentTools.ts` + `src/components/features/AgentSettingsDialog.tsx`
+  - **形态**：可任意拖拽移动的浮动窗口（`fixed` 定位不挤压布局，按住顶部空白处拖动、右下角手柄调宽高，位置与大小持久化 `trace-ai-window`，自动限制在视口内）；默认停在右上角；跳转页面时窗口保持打开可继续追问；底部不再有冗余状态栏与重复的「设置」按钮（设置统一在头部齿轮）；输入框提示语精简为「问业务、接口或变更…」；示例问题只在欢迎语下方以卡片列表展示，不再常驻占位。
+  - **对话体验**：对话持久化 `trace-ai-chat-v1`；消息支持 Markdown（`MarkdownLite.tsx`）；工具步骤条显示「工具调用 · N 步」；回答可一键复制；头部显示当前项目/页面上下文与「可自动跳转 / 仅给链接」；「新对话」与收起按钮；输入框自适应高度，Enter 发送 / Shift+Enter 换行；未打开时右下角悬浮「问助手」。
   - 右上角齿轮 → 智能体设置：服务商（DeepSeek / 通义千问 DashScope / 腾讯混元 / OpenAI / 自定义 OpenAI 兼容网关）、Base URL、模型、API Key、是否允许自动跳转页面，支持「测试连接」；配置只存本机 `localStorage`（key `trace-agent-config`）。
-  - **运行时**：`runAgent` 实现 OpenAI 兼容 function-calling 循环（最多 6 轮）：system prompt → 模型返回 `tool_calls` → 前端真实执行工具 → `tool` 消息回传 → 最终回答；支持停止（`AbortController`）、错误可读提示（401/403/404/429/400）。
-  - **9 个工具**：`list_projects`、`open_page`（打开指定项目指定页面，可带 `open`/`q`，受「自动跳转」开关控制，真实调用 `navigate`）、`search_knowledge`、`get_change_detail`、`get_interface_detail`、`get_runbook`、`get_project_overview`、`trace_question`、`inspect_archive`。
-  - **页面联动**：自动跳转后助手面板不收起，仅 toast「已切换到…助手保持打开可继续追问」；回答里的落地页/引用按钮也可点击直达。
-  - **降级模式**：未配置 API Key 时自动走本地检索（`answerQuestion` 强制附引用）+ 本地跳转意图识别 + 巡检页签，不影响任何页面功能。
+  - **运行时**：`runAgent` 实现 OpenAI 兼容 function-calling 循环（最多 8 轮）：system prompt（通用 Agent 工作方法：判断项目→查接口/变更→打开页面→分析补全→不编造）→ 模型返回 `tool_calls` → 前端真实执行工具 → `tool` 消息回传 → 最终回答；支持停止（`AbortController`）、错误可读提示（401/403/404/429/400）。
+  - **11 个工具**：`list_projects`、`open_page`（9 个页面 + 旧 key 别名兼容）、`search_knowledge`（当前项目无结果自动跨项目）、`list_interfaces`（按模块/关键词列出接口）、`get_interface_detail`（支持编号/路径/名称匹配，返回字段与「被谁调用」）、`get_change_detail`（支持编号/commit/关键词）、`get_runbook`（支持关键词）、`get_project_overview`、`trace_question`、`inspect_archive`（按项目巡检）、`save_project_analysis`（把分析结果写回项目字段与档案：flows/runbooks 替换；内置样例只读）。
+  - **页面联动**：自动跳转后助手窗口不收起，仅 toast「已切换到…助手窗口保持打开可继续追问」；回答里的落地页/引用按钮也可点击直达。
+  - **降级模式**：未配置 API Key 时自动走本地检索（`answerQuestion(q, projectCode)` 强制附引用、当前项目优先跨项目兜底）+ 本地跳转意图识别 + 巡检页签，不影响任何页面功能。
   - **代理**：开发环境与生产 Nginx 统一走同源 `/llm/<provider>/...`（`vite.config.ts` 与 `frontend/nginx.conf` 均已配置），`custom` 直连 `${baseUrl}/chat/completions`。
 - **档案详情与列表打磨**：`InterfaceDetail.tsx` 重写为 4 页签（业务说明 / 关联关系 / 字段字典 / 关联变更），支持源码位置与关联变更直达；`ChangeDetail.tsx` 增加 git 自动采集标识、改动文件清单、受影响接口可点击，无精选 diff 时提示 `git show <hash>`；接口列表默认 40 条、变更列表默认 30 条分页加载（加载更多 / 全部展开）。
 - **代码对比**：`src/components/features/CodeDiff.tsx` 基于 CodeMirror 6 官方 MergeView，`React.lazy` 按需加载（586KB 独立 chunk）。
@@ -203,21 +202,25 @@ cd backend && mvn -DskipTests compile   # 已通过
 - 项目仓库 + 9 个工具：23 项全部通过（新建/导入校验、通用 8 步导读、open_page 自动跳转与关闭开关、检索/追溯/详情/巡检等）。
 - `runAgent` function-calling 循环：15 项全部通过（工具调用→结果回传→最终回答、事件顺序、非法参数不崩、401 提示、轮次上限）。
 - 多源导入（`projectImport.ts`）：19 项全部通过；真实调用 GitHub API 导入 water-kb-rag 得到 61 接口 / 100 提交 / 7 模块 / 技术栈 Java+React+TypeScript+Docker+Vite+Spring Boot / 启动步骤 2。
+- 最新一轮（动态索引 + 前后端导入解析 + 智能体工具）：**30 项全部通过** —— 本地文件夹导入（后端接口 / DTO 字段、前端路由与 API 调用、`../` 相对 import 折叠与前后端关联、术语/链路/运维/ADR/启动步骤/依赖自动补全、README 标题作项目名、文件夹名作项目编码）、动态索引按路径 `/api/orders/list` 命中、本地问答能查到导入项目接口、`list_interfaces / get_interface_detail / search_knowledge / save_project_analysis` 工具、内置样例只读保护、项目删除与恢复、项目字段更新。
 
 ## 智能体使用说明
 
-1. 点任意项目页顶栏「问助手」或侧栏底部「知识助手」，右侧停靠面板打开（跳页不收起，可拖左边缘调宽）。
-2. 点面板右上角齿轮 → 选服务商 → 填 API Key（服务商预设会自动带出 Base URL 与模型，可改）→「测试连接」→「保存并启用」。
+1. 点任意项目页顶栏「问助手」、项目概览「问助手」、或右下角悬浮「问助手」按钮打开助手浮动窗口；按住窗口顶部空白处可拖到任意位置，右下角手柄可调大小（位置与大小自动记忆）。
+2. 点窗口右上角齿轮 → 选服务商 → 填 API Key（服务商预设会自动带出 Base URL 与模型，可改）→「测试连接」→「保存并启用」。
 3. 直接问，例如：
    - "打开流式问答的接口档案"（模型调用 `open_page`，页面自动跳到 `/interfaces?open=API-CHAT-001`）
    - "带我去看最近一次变更"
    - "上下文压缩为什么改？"（模型调用 `search_knowledge` / `get_change_detail` 后回答并附落地页）
    - "巡检一下档案缺口"
+   - "分析并补全当前项目的档案"（模型调用 `list_interfaces` / `get_project_overview` 后用 `save_project_analysis` 写回；导入项目可在导入预览里点「AI 分析补全档案」）
 4. 不想自动跳转可在设置里关掉「允许智能体自动跳转页面」，此时只在回答里给出链接按钮。
+5. 顶栏搜索框输入问题回车 → 窗口自动打开并发送该问题；未配置大模型时走本地检索 + 本地跳转意图识别。
 
 ## 已清理的旧文件
 
-当前架构为"项目列表 + 左侧页面树侧栏 + 13 个独立主题页 + 右侧本页目录"。历次重构中删除的旧文件：
+当前架构为"项目列表 + 左侧页面树侧栏 + 9 个独立主题页 + 右侧本页目录 + 可拖拽浮动助手"。历次重构中删除的旧文件：
 - 第一版"侧栏 + 7子页"：`pages/Dashboard.tsx`、`ProjectHome.tsx`、`ProjectSearch.tsx`、`BusinessMap.tsx`、`Onboarding.tsx`、`Changes.tsx`、`Interfaces.tsx`、`Ops.tsx`、`Projects.tsx`、`components/layout/Sidebar.tsx`、`Header.tsx`、`components/features/ProjectDetail.tsx`、`components/common/GlobalSearch.tsx`
 - 第二版"单页工作区 + 5页签"：`pages/ProjectWorkspace.tsx`、`components/workspace/{OverviewTab,SearchTab,InterfacesTab,ChangesTab,OpsTab}.tsx`
 - 第三版"侧栏 + 5页（导读8区块合并长页）"：`pages/ProjectOverview.tsx` 的旧长页版本已被重写为概览页
+- 第四版"13 页"精简：`pages/ProjectAdr.tsx`、`pages/ProjectDeps.tsx`、`pages/ProjectSelfcheck.tsx`、`pages/ProjectSearch.tsx`（内容分别并入系统架构 / 本地启动 / 8步导读，搜索改为助手问答）；无用组件 `components/common/StateViews.tsx`、`components/common/Highlight.tsx`、`components/ui/skeleton.tsx`

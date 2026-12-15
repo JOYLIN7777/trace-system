@@ -1,11 +1,15 @@
 /**
- * 项目导入：
- * 1) GitHub 地址导入——调用 GitHub 公开 API 读取仓库信息、文件树、README、Controller 源码与最近提交，生成项目档案；
- * 2) 本地文件夹导入——浏览器本地扫描（webkitdirectory，不上传代码），识别技术栈、模块、Controller 接口。
- * 与 DeepWiki 等同类工具的「Add Repo（仓库地址 / 本地目录）」思路一致；纯前端实现，无需后端。
+ * 项目导入与源码分析（纯前端，浏览器本地完成）：
+ * 1) GitHub 地址导入：GitHub REST API + raw.githubusercontent 读取仓库信息、文件树、README、Controller、前端源码与最近提交；
+ * 2) 本地文件夹导入：webkitdirectory 本地扫描（不上传代码），分析后端 Spring Controller / DTO 字段与前端页面 / 路由 / API 调用；
+ * 3) 自动补全项目档案：技术栈、模块、依赖、启动步骤、访问入口、架构说明、术语、ADR、业务链路、运维手册、前端页面；
+ * 4) 前后端关联：把前端 API 调用匹配到后端接口（填充「被谁调用」），未匹配的单独登记为前端调用。
  */
 import { getAllProjects } from '@/lib/projectStore';
-import type { ChangeRecord, ChangeType, FieldDictItem, HttpMethod, InterfaceArchive, ModuleItem } from '@/types';
+import type {
+  AdrItem, ArchitectureChain, BusinessFlow, ChangeRecord, ChangeType, FieldDictItem,
+  FrontendApiCall, FrontendPageArchive, HttpMethod, InterfaceArchive, ModuleItem, OpsRunbook,
+} from '@/types';
 
 export type ImportSourceType = 'github' | 'local';
 
@@ -19,10 +23,21 @@ export interface ImportPreview {
   techStack: string[];
   modules: ModuleItem[];
   setupSteps: string[];
+  dependencies: string[];
+  accessEntry?: string;
+  glossary: Array<{ term: string; meaning: string }>;
+  adrs: AdrItem[];
+  architecture?: string;
+  chains: ArchitectureChain[];
   interfaces: InterfaceArchive[];
   changes: ChangeRecord[];
+  flows: BusinessFlow[];
+  runbooks: OpsRunbook[];
+  frontendPages: FrontendPageArchive[];
   /** 仓库补充信息（star / 语言 / 默认分支等） */
   repoInfo?: { fullName: string; language: string; stars: number; defaultBranch: string; htmlUrl: string };
+  /** 解析摘要 */
+  stats?: { backendFiles: number; frontendFiles: number; routes: number; apiCalls: number };
 }
 
 /** 把项目名转成合法且不重复的项目编码 */
@@ -41,12 +56,28 @@ export function slugifyProjectCode(name: string): string {
   return `${c}-${i}`;
 }
 
-// ---------- 技术栈识别 ----------
+// ---------- 通用工具 ----------
 
 const IGNORED_DIRS = new Set([
   'node_modules', '.git', '.svn', '.hg', 'target', 'dist', 'build', 'out', '.idea', '.vscode',
   '.next', '.nuxt', 'coverage', 'vendor', '.gradle', '.mvn', '__pycache__', '.venv', 'venv', 'bin', 'obj',
 ]);
+
+function normalizeSlashes(p: string): string {
+  return p.replace(/\\/g, '/').replace(/^\/+/, '').replace(/\/+/g, '/');
+}
+
+function baseName(p: string): string {
+  return p.split('/').pop() ?? p;
+}
+
+function dirName(p: string): string {
+  const parts = p.split('/');
+  parts.pop();
+  return parts.join('/');
+}
+
+// ---------- 技术栈 / 模块 ----------
 
 const TECH_BY_PATH: Array<{ re: RegExp; tech: string }> = [
   { re: /(^|\/)pom\.xml$/, tech: 'Java' },
@@ -75,9 +106,9 @@ function detectTechStack(paths: string[], hints: string[] = []): string[] {
     const t = h.trim();
     if (t) set.add(t);
   }
-  // 去掉被更具体技术覆盖的泛化项
   if (set.has('React') && set.has('Node.js')) set.delete('Node.js');
-  return Array.from(set).slice(0, 8);
+  if (set.has('Vue') && set.has('Node.js')) set.delete('Node.js');
+  return Array.from(set).slice(0, 10);
 }
 
 function detectModules(paths: string[]): ModuleItem[] {
@@ -95,7 +126,7 @@ function detectModules(paths: string[]): ModuleItem[] {
     .map(([name, n]) => ({ name, desc: `顶层目录，共 ${n} 个文件`, owner: '' }));
 }
 
-// ---------- Spring Controller 解析（与 scripts/generate_rag_archive.py 同思路） ----------
+// ---------- Java / Spring 解析 ----------
 
 interface ParsedEndpoint {
   controller: string;
@@ -111,7 +142,10 @@ interface ParsedEndpoint {
 }
 
 const HTTP_MAP: Record<string, HttpMethod> = { Get: 'GET', Post: 'POST', Put: 'PUT', Delete: 'DELETE', Patch: 'PATCH' };
-const SKIP_PARAM_TYPES = new Set(['HttpServletRequest', 'HttpServletResponse', 'HttpSession', 'Principal', 'Authentication', 'Model', 'ModelMap']);
+const SKIP_PARAM_TYPES = new Set([
+  'HttpServletRequest', 'HttpServletResponse', 'HttpSession', 'Principal', 'Authentication',
+  'Model', 'ModelMap', 'BindingResult', 'Errors', 'Locale', 'WebRequest', 'UriComponentsBuilder',
+]);
 
 function balanced(text: string, openIdx: number): [string, number] {
   let depth = 0;
@@ -178,7 +212,32 @@ function splitTop(s: string): string[] {
   return out;
 }
 
-function parseParams(paramText: string): FieldDictItem[] {
+/** 从 Java 类（DTO / Entity / VO）中提取字段，用于展开 @RequestBody 参数 */
+function parseJavaFields(src: string): FieldDictItem[] {
+  const out: FieldDictItem[] = [];
+  const open = src.indexOf('{');
+  if (open < 0) return out;
+  const body = src.slice(open + 1);
+  const re = /(?:\/\*\*([\s\S]*?)\*\/\s*)?((?:@\w+(?:\([^)]*\))?\s*)*)(?:private|protected|public)\s+(?!static\b)([\w<>\[\],.?\s]+?)\s+(\w+)\s*(?:=[^;]*)?;/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(body))) {
+    const doc = m[1] ? cleanJavadoc(m[1]) : '';
+    const anns = m[2] ?? '';
+    const type = m[3].trim().replace(/\s+/g, ' ');
+    const name = m[4];
+    if (!name || name === 'serialVersionUID') continue;
+    if (type.includes('class') || type.includes('interface') || type.length > 40) continue;
+    const required =
+      /@NotNull|@NotBlank|@NotEmpty|required\s*=\s*true/.test(anns) ||
+      /^(int|long|double|float|boolean|Integer|Long|Double|Boolean|BigDecimal)$/.test(type);
+    const descMatch = /@(?:Schema|ApiModelProperty)\(\s*(?:description\s*=\s*)?"([^"]*)"/.exec(anns);
+    out.push({ name, type, required, description: descMatch ? descMatch[1] : doc || '字段' });
+    if (out.length >= 40) break;
+  }
+  return out;
+}
+
+function parseParams(paramText: string, dtoFields: Map<string, FieldDictItem[]>): FieldDictItem[] {
   const fields: FieldDictItem[] = [];
   if (!paramText.trim()) return fields;
   for (const raw of splitTop(paramText)) {
@@ -203,6 +262,22 @@ function parseParams(paramText: string): FieldDictItem[] {
       /@(?:RequestParam|PathVariable|RequestPart|RequestHeader)\("([^"]+)"/.exec(p);
     if (named) pname = named[1];
 
+    // 请求体 / 查询对象是自定义 DTO：展开成字段列表
+    const simpleType = ptype.replace(/<.*>$/, '');
+    if (dtoFields.has(simpleType)) {
+      const expanded = dtoFields.get(simpleType)!;
+      const isBody = kind.startsWith('请求体');
+      expanded.forEach((f) => {
+        fields.push({
+          name: f.name,
+          type: f.type,
+          required: isBody ? f.required : false,
+          description: `${kind || '对象参数'} ${simpleType}.${f.name}${f.description && f.description !== '字段' ? `：${f.description}` : ''}`,
+        });
+      });
+      continue;
+    }
+
     let required = !!kind && !kind.startsWith('请求头');
     if (/required\s*=\s*false|defaultValue/.test(p)) required = false;
     if (kind.startsWith('请求体')) required = true;
@@ -211,7 +286,11 @@ function parseParams(paramText: string): FieldDictItem[] {
   return fields;
 }
 
-function parseController(src: string, controller: string, sourceFile: string): ParsedEndpoint[] {
+function parseController(
+  src: string,
+  controller: string,
+  dtoFields: Map<string, FieldDictItem[]>,
+): ParsedEndpoint[] {
   const out: ParsedEndpoint[] = [];
   const clsIdx = src.indexOf('public class');
   const head = clsIdx > 0 ? src.slice(0, clsIdx) : '';
@@ -260,7 +339,7 @@ function parseController(src: string, controller: string, sourceFile: string): P
       pos = declStart;
       continue;
     }
-    const preStart = Math.max(body.lastIndexOf('}', m.index) , body.lastIndexOf(';', m.index), prevEnd - 1) + 1;
+    const preStart = Math.max(body.lastIndexOf('}', m.index), body.lastIndexOf(';', m.index), prevEnd - 1) + 1;
     const pre = body.slice(preStart, m.index);
     const annBlock = `${pre}\n${seg}`;
 
@@ -290,8 +369,8 @@ function parseController(src: string, controller: string, sourceFile: string): P
     const rules: string[] = [];
     if (doc && doc !== name) rules.push(doc);
     if (perm) rules.push(`权限：${perm[1].trim()}`);
-    const fields = parseParams(paramText);
-    if (fields.length > 0) rules.push(`参数：${fields.map((f) => `${f.name}（${f.required ? '必填' : '选填'}）`).join('、')}`);
+    const fields = parseParams(paramText, dtoFields);
+    if (fields.length > 0) rules.push(`参数：${fields.slice(0, 10).map((f) => `${f.name}（${f.required ? '必填' : '选填'}）`).join('、')}${fields.length > 10 ? ' 等' : ''}`);
 
     out.push({
       controller,
@@ -308,8 +387,6 @@ function parseController(src: string, controller: string, sourceFile: string): P
     prevEnd = sigClose;
     pos = sigClose;
   }
-  // sourceFile 仅用于后续组装，挂在返回值外由调用方补齐
-  void sourceFile;
   return out;
 }
 
@@ -345,7 +422,7 @@ export function extractSetupSteps(md: string): string[] {
   if (!md) return [];
   const lines = md.split(/\r?\n/);
   const steps: string[] = [];
-  let sectionLevel = 0; // 0 表示当前不在启动相关章节内
+  let sectionLevel = 0;
   let inCode = false;
   let buf: string[] = [];
   const flush = () => {
@@ -355,7 +432,6 @@ export function extractSetupSteps(md: string): string[] {
     }
   };
   for (const line of lines) {
-    // 代码块优先判断：块内的 "# 注释" 不能当成标题
     if (/^\s*```/.test(line)) {
       if (inCode) {
         inCode = false;
@@ -376,7 +452,6 @@ export function extractSetupSteps(md: string): string[] {
     if (hm) {
       const level = hm[1].length;
       if (sectionLevel > 0 && level > sectionLevel) {
-        // 启动章节内的子标题（如「方式 A / 方式 B」）：继续留在本节
         flush();
         continue;
       }
@@ -403,6 +478,876 @@ function firstParagraph(md: string): string {
     if (para.join(' ').length > 120) break;
   }
   return para.join(' ').slice(0, 200);
+}
+
+/** 取 README 的一级标题作为项目名（去掉 Markdown 修饰，过长或空则忽略） */
+function readmeTitle(md: string): string | undefined {
+  if (!md) return undefined;
+  const m = /^\s*#\s+(.+?)\s*$/m.exec(md);
+  const t = m?.[1]?.replace(/[#*`_]/g, '').replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').trim();
+  if (!t || t.length > 40) return undefined;
+  return t;
+}
+
+/** 从 README 的「术语 / 名词 / 概念」章节提取术语表（支持表格与列表写法） */
+export function extractGlossary(md: string): Array<{ term: string; meaning: string }> {
+  if (!md) return [];
+  const lines = md.split(/\r?\n/);
+  const out: Array<{ term: string; meaning: string }> = [];
+  const seen = new Set<string>();
+  let inSection = false;
+  let sectionLevel = 0;
+  const push = (term: string, meaning: string) => {
+    const t = term.replace(/[*`]/g, '').trim();
+    const m = meaning.replace(/[*`]/g, '').trim();
+    if (!t || !m || t.length > 30 || seen.has(t)) return;
+    seen.add(t);
+    out.push({ term: t, meaning: m });
+  };
+  for (const line of lines) {
+    const hm = /^(#{1,4})\s+(.*)$/.exec(line);
+    if (hm) {
+      const level = hm[1].length;
+      if (inSection && level <= sectionLevel) inSection = false;
+      if (/术语|名词|概念|glossary|词汇/i.test(hm[2])) {
+        inSection = true;
+        sectionLevel = level;
+      }
+      continue;
+    }
+    if (!inSection) continue;
+    const l = line.trim();
+    if (!l) continue;
+    if (l.startsWith('|')) {
+      const cells = l.split('|').map((c) => c.trim()).filter(Boolean);
+      if (cells.length >= 2 && !/^[-:]+$/.test(cells[0]) && !/术语|名词|term/i.test(cells[0])) {
+        push(cells[0], cells.slice(1).join(' '));
+      }
+      continue;
+    }
+    const lm = /^[-*+]\s+(?:\*\*)?([^：:*]+)(?:\*\*)?\s*[：:]\s*(.+)$/.exec(l);
+    if (lm) push(lm[1], lm[2]);
+  }
+  return out.slice(0, 12);
+}
+
+// ---------- 前端解析：页面路由 + API 调用 ----------
+
+interface RawApiCall {
+  method: HttpMethod;
+  path: string;
+  sourceFile: string;
+  name?: string;
+}
+
+const FRONTEND_EXT = /\.(tsx|jsx|vue|ts|js)$/i;
+const FRONTEND_EXCLUDE = /(\.d\.ts$|\.config\.(ts|js|mjs|cjs)$|\.test\.|\.spec\.|vite\.config|tailwind\.config|postcss\.config|eslint|prettier|__tests__|\/dist\/|\/build\/|\/coverage\/|src[\\/]main[\\/]java|src[\\/]test[\\/]java)/i;
+
+function isFrontendSource(rel: string): boolean {
+  if (!FRONTEND_EXT.test(rel)) return false;
+  if (FRONTEND_EXCLUDE.test(rel)) return false;
+  return true;
+}
+
+function normalizeFrontPath(raw: string): string | null {
+  let s = raw.trim();
+  if (!s) return null;
+  if (/^(https?:)?\/\//i.test(s)) {
+    if (!/^https?:\/\/(localhost|127\.0\.0\.1)/i.test(s)) return null;
+    s = s.replace(/^https?:\/\/[^/]+/i, '');
+  }
+  if (!s.startsWith('/')) {
+    if (/^(api|v\d)\//i.test(s)) s = `/${s}`;
+    else return null;
+  }
+  s = s.split('?')[0].split('#')[0];
+  s = s.replace(/\$\{[^}]+\}/g, ':p');
+  s = s.replace(/\/+/g, '/');
+  if (s.length > 1) s = s.replace(/\/+$/, '');
+  if (s.length < 2) return null;
+  if (/\.(png|jpe?g|gif|svg|css|js|woff2?|ico|html?)$/i.test(s)) return null;
+  return s;
+}
+
+/** 从单个前端源码文件提取 API 调用 */
+export function extractFrontendApiCalls(src: string, sourceFile: string): RawApiCall[] {
+  const out: RawApiCall[] = [];
+  const seen = new Set<string>();
+  const add = (method: string, rawPath: string, name?: string) => {
+    const m = method.toUpperCase() as HttpMethod;
+    if (!['GET', 'POST', 'PUT', 'DELETE', 'PATCH'].includes(m)) return;
+    const p = normalizeFrontPath(rawPath);
+    if (!p) return;
+    const key = `${m} ${p}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push({ method: m, path: p, sourceFile, name });
+  };
+
+  // 1) axios.get('/api/x') / request.post(`/api/x/${id}`) / api.put(...)
+  for (const m of src.matchAll(/\b(?:axios|request|http|api|service|client)\s*\.\s*(get|post|put|delete|patch)\s*(?:<[^>]*>)?\s*\(\s*([`'"])([^`'"]+)\2/gi)) {
+    add(m[1], m[3]);
+  }
+  // 2) axios({ url: '/api/x', method: 'post' }) / request({ ... })
+  for (const m of src.matchAll(/\b(?:axios|request|http|api|service)\s*\(\s*\{([\s\S]{0,400}?)\}\s*\)/gi)) {
+    const block = m[1];
+    const url = /url\s*:\s*([`'"])([^`'"]+)\1/.exec(block);
+    if (!url) continue;
+    const method = /method\s*:\s*['"`]([a-z]+)['"`]/i.exec(block)?.[1] ?? 'get';
+    add(method, url[2]);
+  }
+  // 3) fetch('/api/x', { method: 'POST' })
+  for (const m of src.matchAll(/\bfetch\s*\(\s*([`'"])([^`'"]+)\1\s*(?:,\s*\{([\s\S]{0,300}?)\})?/gi)) {
+    const method = m[3] ? /method\s*:\s*['"`]([a-z]+)['"`]/i.exec(m[3])?.[1] ?? 'get' : 'get';
+    add(method, m[2]);
+  }
+  // 4) { url: '/api/x', method: 'post' } 或顺序相反
+  for (const m of src.matchAll(/url\s*:\s*([`'"])([^`'"]+)\1[\s\S]{0,100}?method\s*:\s*['"`]([a-z]+)['"`]/gi)) {
+    add(m[3], m[2]);
+  }
+  for (const m of src.matchAll(/method\s*:\s*['"`]([a-z]+)['"`][\s\S]{0,100}?url\s*:\s*([`'"])([^`'"]+)\2/gi)) {
+    add(m[1], m[3]);
+  }
+  return out;
+}
+
+/** 从单个前端源码文件提取路由路径 */
+export function extractFrontendRoutes(src: string, rel: string): string[] {
+  const routes = new Set<string>();
+  const add = (raw: string) => {
+    let r = raw.trim();
+    if (!r || r === '*' || r === '/*' || /^https?:/i.test(r) || r.startsWith('#')) return;
+    if (!r.startsWith('/')) r = `/${r}`;
+    r = r.replace(/\/+/g, '/');
+    if (r.length > 1) r = r.replace(/\/+$/, '');
+    routes.add(r);
+  };
+
+  // React Router: <Route path="/x" ...>
+  for (const m of src.matchAll(/<Route\b[^>]*\bpath\s*=\s*["'`]([^"'`]+)["'`]/g)) add(m[1]);
+
+  // 路由配置对象：只在路由相关文件里提取 path: '...'
+  const isRouteFile =
+    /(router|routes|route|menu|nav|sidebar)/i.test(rel) ||
+    /createBrowserRouter|createRoutesFromElements|<Routes\b|RouterView|createRouter|routes\s*[:=]\s*\[/.test(src);
+  if (isRouteFile) {
+    for (const m of src.matchAll(/\bpath\s*:\s*["'`]([^"'`]+)["'`]/g)) add(m[1]);
+    // 嵌套路由的 children 相对路径（没有前导 /）也接受
+    for (const m of src.matchAll(/\bpath\s*:\s*["'`]([a-z][a-z0-9_\-/]*)["'`]/gi)) add(`/${m[1]}`);
+  }
+
+  // Next.js / Nuxt 约定式路由（只在项目根或 src 下的 pages / app 目录生效，避免误判 Vite 的 frontend/src/pages）
+  const nextPages = /^(?:src\/)?pages\/(.+)\.(tsx|jsx|ts|js)$/i.exec(rel);
+  if (nextPages && !nextPages[1].startsWith('_') && !nextPages[1].startsWith('api/')) {
+    add(`/${nextPages[1].replace(/\/index$/, '')}`);
+  }
+  const nextApp = /^(?:src\/)?app\/(.+)\/page\.(tsx|jsx|ts|js)$/i.exec(rel);
+  if (nextApp) add(`/${nextApp[1]}`);
+
+  return [...routes];
+}
+
+function resolveImportPath(spec: string, fromRel: string, allPaths: Set<string>): string | null {
+  let raw = '';
+  if (spec.startsWith('@/')) raw = `src/${spec.slice(2)}`;
+  else if (spec.startsWith('.')) raw = `${dirName(fromRel)}/${spec}`;
+  else return null;
+  // 折叠 ./ 与 ../ 段，得到真实的相对路径
+  const parts: string[] = [];
+  for (const seg of normalizeSlashes(raw).split('/')) {
+    if (!seg || seg === '.') continue;
+    if (seg === '..') {
+      parts.pop();
+      continue;
+    }
+    parts.push(seg);
+  }
+  const base = parts.join('/');
+  const exts = ['', '.ts', '.tsx', '.js', '.jsx', '.vue', '/index.ts', '/index.tsx', '/index.js'];
+  for (const e of exts) {
+    const cand = base + e;
+    if (allPaths.has(cand)) return cand;
+    for (const p of allPaths) {
+      if (p === cand || p.endsWith(`/${cand}`)) return p;
+    }
+  }
+  return null;
+}
+
+interface FrontendFileInfo {
+  rel: string;
+  src: string;
+  calls: RawApiCall[];
+  routes: string[];
+}
+
+/** 组装前端页面档案：路由页面 → 页面直接调用 + 通过 import 引入的 API 封装文件里的调用 */
+function buildFrontendPages(files: FrontendFileInfo[]): FrontendPageArchive[] {
+  const allPaths = new Set(files.map((f) => f.rel));
+  const byRel = new Map(files.map((f) => [f.rel, f]));
+  const collectCalls = (file: FrontendFileInfo, depth: number, acc: RawApiCall[], visited: Set<string>) => {
+    if (visited.has(file.rel)) return;
+    visited.add(file.rel);
+    acc.push(...file.calls);
+    if (depth <= 0) return;
+    for (const m of file.src.matchAll(/(?:import\s+[\s\S]{0,120}?from\s+|import\s*\(\s*|require\s*\(\s*)['"]([^'"]+)['"]/g)) {
+      const resolved = resolveImportPath(m[1], file.rel, allPaths);
+      if (!resolved) continue;
+      const target = byRel.get(resolved);
+      if (target) collectCalls(target, depth - 1, acc, visited);
+    }
+  };
+
+  const pages: FrontendPageArchive[] = [];
+  const seenRoute = new Set<string>();
+  for (const f of files) {
+    for (const route of f.routes) {
+      const key = `${route}::${f.rel}`;
+      if (seenRoute.has(key)) continue;
+      seenRoute.add(key);
+      const calls: RawApiCall[] = [];
+      collectCalls(f, 2, calls, new Set());
+      const uniq = new Map<string, FrontendApiCall>();
+      calls.forEach((c) => {
+        const k = `${c.method} ${c.path}`;
+        if (!uniq.has(k)) uniq.set(k, { method: c.method, path: c.path, sourceFile: c.sourceFile, name: c.name });
+      });
+      pages.push({
+        path: route,
+        name: pageNameFromRoute(route),
+        sourceFile: f.rel,
+        apis: [...uniq.values()],
+      });
+    }
+  }
+  // 没有任何路由定义时：用带 API 调用的文件合成页面
+  if (pages.length === 0) {
+    for (const f of files) {
+      if (f.calls.length === 0) continue;
+      const uniq = new Map<string, FrontendApiCall>();
+      f.calls.forEach((c) => {
+        const k = `${c.method} ${c.path}`;
+        if (!uniq.has(k)) uniq.set(k, { method: c.method, path: c.path, sourceFile: c.sourceFile });
+      });
+      pages.push({
+        path: `/${baseName(f.rel).replace(/\.[^.]+$/, '')}`,
+        name: baseName(f.rel).replace(/\.[^.]+$/, ''),
+        sourceFile: f.rel,
+        apis: [...uniq.values()],
+      });
+      if (pages.length >= 12) break;
+    }
+  }
+  return pages.slice(0, 40);
+}
+
+function pageNameFromRoute(route: string): string {
+  if (route === '/' || route === '') return '首页';
+  const seg = route.split('/').filter(Boolean).pop() ?? route;
+  return seg.replace(/[:*]/g, '').replace(/[-_]/g, ' ');
+}
+
+/** 匹配前端调用与后端接口（路径归一化 + 去 /api 前缀 + 后缀匹配） */
+function matchInterface(call: { method: HttpMethod; path: string }, interfaces: InterfaceArchive[]): InterfaceArchive | undefined {
+  const strip = (p: string) => p.replace(/^\/api(\/v\d+)?/, '');
+  const cp = normalizePath(call.path);
+  for (const a of interfaces) {
+    if (a.method !== call.method) continue;
+    const ap = normalizePath(a.path);
+    if (ap === cp || strip(ap) === strip(cp) || ap === strip(cp) || strip(ap) === cp) return a;
+  }
+  for (const a of interfaces) {
+    if (a.method !== call.method) continue;
+    const ap = normalizePath(a.path);
+    if (cp.length > 4 && ap.length > 4 && (ap.endsWith(cp) || cp.endsWith(ap))) return a;
+  }
+  return undefined;
+}
+
+function normalizePath(p: string): string {
+  let s = (p ?? '').trim().toLowerCase();
+  s = s.replace(/\$\{[^}]+\}|\{[^}]+\}/g, ':p');
+  s = s.replace(/\/+/g, '/');
+  if (s.length > 1) s = s.replace(/\/+$/, '');
+  return s;
+}
+
+// ---------- 自动补全档案（无大模型也能把页面填满） ----------
+
+function extractPomInfo(xml: string): { artifactId?: string; deps: string[]; dbs: string[]; springBoot: boolean } {
+  const deps: string[] = [];
+  const dbs = new Set<string>();
+  for (const m of xml.matchAll(/<dependency>([\s\S]*?)<\/dependency>/g)) {
+    const art = /<artifactId>([^<]+)<\/artifactId>/.exec(m[1])?.[1]?.trim();
+    if (!art) continue;
+    const ver = /<version>([^<]+)<\/version>/.exec(m[1])?.[1]?.trim();
+    deps.push(`${art}${ver ? ` ${ver}` : ''}`);
+    const low = art.toLowerCase();
+    if (/postgresql/.test(low)) dbs.add('PostgreSQL');
+    if (/mysql/.test(low)) dbs.add('MySQL');
+    if (/redis/.test(low)) dbs.add('Redis');
+    if (/elasticsearch/.test(low)) dbs.add('Elasticsearch');
+    if (/mongodb/.test(low)) dbs.add('MongoDB');
+    if (deps.length >= 24) break;
+  }
+  // 项目自身 artifactId 在 <dependencies> / <dependencyManagement> 之前（跳过 <parent> 里的父工程 artifactId）
+  const head = xml.split(/<dependencies>|<dependencyManagement>/)[0] ?? xml;
+  const artifactId = /<artifactId>([^<]+)<\/artifactId>/.exec(head.replace(/<parent>[\s\S]*?<\/parent>/, ''))?.[1]?.trim();
+  return { artifactId, deps, dbs: [...dbs], springBoot: /spring-boot/i.test(xml) };
+}
+
+interface PackageJsonInfo {
+  name?: string;
+  description?: string;
+  author?: string;
+  deps: string[];
+  depNames: Record<string, string>;
+  scripts: Record<string, string>;
+  hints: string[];
+}
+
+function parsePackageJson(text: string): PackageJsonInfo | null {
+  try {
+    const j = JSON.parse(text) as {
+      name?: string; description?: string; author?: string | { name?: string };
+      dependencies?: Record<string, string>; devDependencies?: Record<string, string>;
+      scripts?: Record<string, string>;
+    };
+    const depNames = { ...(j.dependencies ?? {}), ...(j.devDependencies ?? {}) };
+    const deps = Object.entries(depNames).map(([k, v]) => `${k} ${String(v).replace(/^[\^~]/, '')}`);
+    const hints: string[] = [];
+    if (depNames.react) hints.push('React');
+    if (depNames.vue) hints.push('Vue');
+    if (depNames.vite) hints.push('Vite');
+    if (depNames.next) hints.push('Next.js');
+    if (depNames.express || depNames.koa || depNames.fastify) hints.push('Node.js');
+    if (depNames.typescript) hints.push('TypeScript');
+    if (depNames.tailwindcss) hints.push('Tailwind CSS');
+    if (depNames.axios) hints.push('Axios');
+    if (depNames['react-router-dom'] || depNames['react-router']) hints.push('React Router');
+    return {
+      name: j.name,
+      description: j.description,
+      author: typeof j.author === 'string' ? j.author : j.author?.name,
+      deps,
+      depNames,
+      scripts: j.scripts ?? {},
+      hints,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function extractPorts(yml: string, viteConf: string, pkg: PackageJsonInfo | null): { backendPort?: number; frontendPort?: number } {
+  let backendPort: number | undefined;
+  let frontendPort: number | undefined;
+  if (yml) {
+    const m1 = /server:\s*\n\s*port:\s*(\d+)/.exec(yml) ?? /server\.port\s*=\s*(\d+)/.exec(yml);
+    if (m1) backendPort = Number(m1[1]);
+  }
+  if (viteConf) {
+    const m2 = /port\s*:\s*(\d+)/.exec(viteConf);
+    if (m2) frontendPort = Number(m2[1]);
+  }
+  if (!frontendPort && pkg?.scripts?.dev) {
+    const m3 = /--port\s+(\d+)/.exec(pkg.scripts.dev);
+    if (m3) frontendPort = Number(m3[1]);
+  }
+  if (!frontendPort && pkg?.depNames?.vite) frontendPort = 5173;
+  if (!backendPort && pkg?.scripts?.start) {
+    const m4 = /--port\s+(\d+)/.exec(pkg.scripts.start);
+    if (m4) backendPort = Number(m4[1]);
+  }
+  return { backendPort, frontendPort };
+}
+
+function deriveSetupSteps(opts: {
+  readme: string;
+  hasBackend: boolean;
+  hasFrontend: boolean;
+  pkg: PackageJsonInfo | null;
+  frontendDir?: string;
+  backendPort?: number;
+  frontendPort?: number;
+}): string[] {
+  const fromReadme = extractSetupSteps(opts.readme);
+  if (fromReadme.length > 0) return fromReadme;
+  const steps: string[] = [];
+  const { pkg, hasBackend, hasFrontend } = opts;
+  if (hasBackend) {
+    steps.push(`后端启动：在项目根目录执行 mvn spring-boot:run（或 mvn -DskipTests package 后 java -jar target/*.jar），默认端口 ${opts.backendPort ?? 8080}`);
+  }
+  if (hasFrontend) {
+    const dir = opts.frontendDir ? `进入 ${opts.frontendDir} 目录，` : '';
+    if (pkg) steps.push(`前端依赖：${dir}执行 npm install`);
+    if (pkg?.scripts?.dev) steps.push(`前端启动：${dir}执行 npm run dev${opts.frontendPort ? `（默认端口 ${opts.frontendPort}）` : ''}`);
+    else if (pkg?.scripts?.start) steps.push(`前端启动：${dir}执行 npm start${opts.frontendPort ? `（默认端口 ${opts.frontendPort}）` : ''}`);
+    if (pkg?.scripts?.build) steps.push(`前端构建：${dir}执行 npm run build`);
+  }
+  if (steps.length === 0) {
+    steps.push('未从 README 解析到启动步骤：请根据项目构建文件（pom.xml / package.json / Dockerfile）安装依赖并启动服务');
+  }
+  return steps.slice(0, 6);
+}
+
+function deriveAccessEntry(opts: {
+  readme: string;
+  hasBackend: boolean;
+  hasFrontend: boolean;
+  backendPort?: number;
+  frontendPort?: number;
+}): string | undefined {
+  const m = /https?:\/\/(?:localhost|127\.0\.0\.1):\d+[^\s)）`"']*/.exec(opts.readme);
+  if (m) return m[0];
+  if (opts.hasFrontend && opts.frontendPort) return `http://localhost:${opts.frontendPort}`;
+  if (opts.hasBackend) return `http://localhost:${opts.backendPort ?? 8080}`;
+  return undefined;
+}
+
+function deriveAdrs(opts: {
+  techStack: string[];
+  hasFrontend: boolean;
+  hasBackend: boolean;
+  dbs: string[];
+  apiCallCount: number;
+  controllerCount: number;
+}): AdrItem[] {
+  const adrs: AdrItem[] = [];
+  if (opts.techStack.length > 0) {
+    adrs.push({
+      code: 'ADR-001',
+      title: '技术栈选型',
+      decision: `采用 ${opts.techStack.join(' + ')}`,
+      reason: `由源码目录与依赖文件（pom.xml / package.json）自动识别，选型原因待人工补充确认`,
+    });
+  }
+  if (opts.hasFrontend && opts.hasBackend) {
+    adrs.push({
+      code: 'ADR-002',
+      title: '前后端分离架构',
+      decision: '前端页面通过 HTTP 调用后端 REST 接口，前后端独立构建部署',
+      reason: `源码同时包含前端工程与后端 Controller（解析出 ${opts.controllerCount} 个控制器、${opts.apiCallCount} 处前端 API 调用）`,
+    });
+  }
+  if (opts.dbs.length > 0) {
+    adrs.push({
+      code: 'ADR-003',
+      title: '数据存储与中间件',
+      decision: `使用 ${opts.dbs.join('、')}`,
+      reason: '由后端依赖清单（pom.xml / application 配置）自动识别，具体用途待人工确认',
+    });
+  }
+  return adrs;
+}
+
+function deriveArchitecture(opts: {
+  techStack: string[];
+  hasFrontend: boolean;
+  hasBackend: boolean;
+  dbs: string[];
+  frontendPages: number;
+  apiCalls: number;
+  controllers: number;
+  interfaces: number;
+}): string {
+  const parts: string[] = [];
+  if (opts.hasFrontend) parts.push(`前端工程（${opts.frontendPages} 个页面路由、${opts.apiCalls} 处 API 调用）`);
+  if (opts.hasBackend) parts.push(`后端服务（${opts.controllers} 个 Controller、${opts.interfaces} 个接口）`);
+  if (opts.dbs.length > 0) parts.push(`数据与中间件（${opts.dbs.join('、')}）`);
+  if (parts.length === 0) return `技术栈：${opts.techStack.join(' / ') || '未识别'}`;
+  return `由导入解析自动生成：${parts.join(' → ')}。`;
+}
+
+function deriveChains(opts: { hasFrontend: boolean; hasBackend: boolean; dbs: string[]; frontendPages: number; apiCalls: number; controllers: number }): ArchitectureChain[] {
+  if (!opts.hasFrontend && !opts.hasBackend) return [];
+  const steps: string[] = [];
+  if (opts.hasFrontend) steps.push(`前端页面（${opts.frontendPages} 个路由页面）`);
+  if (opts.hasFrontend && opts.hasBackend) steps.push(`HTTP API 调用（${opts.apiCalls} 处）→ 后端 Controller（${opts.controllers} 个）`);
+  if (opts.hasBackend) steps.push('后端 Service / Mapper 处理业务逻辑');
+  if (opts.dbs.length > 0) steps.push(`数据与中间件：${opts.dbs.join('、')}`);
+  return [
+    {
+      id: 'chain-auto-1',
+      name: opts.hasFrontend && opts.hasBackend ? '前后端调用链路' : opts.hasBackend ? '后端请求处理链路' : '前端页面调用链路',
+      desc: '由导入解析自动生成的架构链路，可按需补充细节。',
+      steps,
+    },
+  ];
+}
+
+function deriveFlows(opts: { frontendPages: FrontendPageArchive[]; interfaces: InterfaceArchive[] }): BusinessFlow[] {
+  const flows: BusinessFlow[] = [];
+  const pagesWithApis = opts.frontendPages.filter((p) => p.apis.length > 0).slice(0, 8);
+  if (pagesWithApis.length > 0) {
+    pagesWithApis.forEach((p, i) => {
+      flows.push({
+        id: `flow-page-${i + 1}`,
+        name: `页面 ${p.path}（${p.name}）`,
+        summary: `前端页面 ${p.sourceFile}，调用 ${p.apis.length} 个接口`,
+        steps: p.apis.slice(0, 8).map((a) => {
+          const iface = a.interfaceId ? opts.interfaces.find((x) => x.interfaceId === a.interfaceId) : undefined;
+          return {
+            label: a.name || `${a.method} ${a.path}`,
+            desc: iface
+              ? `${a.method} ${a.path} → ${iface.interfaceId} ${iface.name}：${iface.summary}`
+              : `${a.method} ${a.path}（未匹配到后端接口）`,
+            interfaceId: a.interfaceId,
+          };
+        }),
+      });
+    });
+    return flows;
+  }
+  // 没有前端页面调用时，按后端模块聚合
+  const byModule = new Map<string, InterfaceArchive[]>();
+  opts.interfaces.forEach((a) => {
+    const arr = byModule.get(a.module) ?? [];
+    arr.push(a);
+    byModule.set(a.module, arr);
+  });
+  Array.from(byModule.entries())
+    .sort((a, b) => b[1].length - a[1].length)
+    .slice(0, 8)
+    .forEach(([mod, apis], i) => {
+      flows.push({
+        id: `flow-mod-${i + 1}`,
+        name: `${mod}接口链路`,
+        summary: `按模块聚合：${mod} 下共 ${apis.length} 个接口`,
+        steps: apis.slice(0, 8).map((a) => ({
+          label: a.name,
+          desc: `${a.method} ${a.path}：${a.summary}`,
+          interfaceId: a.interfaceId,
+        })),
+      });
+    });
+  return flows;
+}
+
+function deriveRunbooks(opts: {
+  setupSteps: string[];
+  dependencies: string[];
+  accessEntry?: string;
+  interfaceCount: number;
+  updatedAt: string;
+}): OpsRunbook[] {
+  const stepsText = opts.setupSteps.map((s, i) => `${i + 1}. ${s}`).join('\n') || '1. 见 README 或构建文件';
+  const runbooks: OpsRunbook[] = [
+    {
+      id: 1,
+      title: '本地启动与部署',
+      category: '部署',
+      content: [
+        '【由导入解析自动生成，请人工确认后使用】',
+        '',
+        '## 启动步骤',
+        stepsText,
+        '',
+        '## 依赖',
+        opts.dependencies.slice(0, 10).join('、') || '见 pom.xml / package.json',
+        '',
+        '## 访问入口',
+        opts.accessEntry || '见 README / 启动日志',
+      ].join('\n'),
+      severity: '中',
+      owner: '自动生成',
+      updatedAt: opts.updatedAt,
+    },
+    {
+      id: 2,
+      title: '服务健康检查与日志排查',
+      category: '故障',
+      content: [
+        '【由导入解析自动生成，请人工确认后使用】',
+        '',
+        '## 检查顺序',
+        `1. 访问入口是否可打开：${opts.accessEntry || '见 README / 启动日志'}`,
+        `2. 后端服务是否存活：已解析 ${opts.interfaceCount} 个接口，可先用健康检查接口或 Swagger 页面确认`,
+        '3. 查看启动日志：确认端口是否被占用、数据库/中间件连接是否成功',
+        '4. 前端报错时：对照接口路径与后端 Controller 路径是否一致（注意 /api 前缀）',
+      ].join('\n'),
+      severity: '中',
+      owner: '自动生成',
+      updatedAt: opts.updatedAt,
+    },
+    {
+      id: 3,
+      title: '发布与回滚注意事项',
+      category: '部署',
+      content: [
+        '【由导入解析自动生成，请人工确认后使用】',
+        '',
+        '## 发布前',
+        '1. 后端执行 mvn -DskipTests package 生成可执行 jar（如为 Maven 项目）',
+        '2. 前端执行 npm run build 生成静态资源（如为 Node 前端项目）',
+        '3. 记录本次发布版本号与 commit，便于回滚',
+        '',
+        '## 回滚',
+        '保留上一版本的构建产物与配置，出现问题时回退到上一版本并重启服务。',
+      ].join('\n'),
+      severity: '中',
+      owner: '自动生成',
+      updatedAt: opts.updatedAt,
+    },
+  ];
+  return runbooks;
+}
+
+// ---------- 核心分析流水线（本地 / GitHub 共用） ----------
+
+interface AnalyzeMeta {
+  rootName: string;
+  sourceType: ImportSourceType;
+  sourceUrl: string;
+  projectName?: string;
+  description?: string;
+  owner?: string;
+  changes?: ChangeRecord[];
+  repoInfo?: ImportPreview['repoInfo'];
+  /** 读取上限（GitHub 受限，本地可放大） */
+  limits?: { controllers?: number; dtos?: number; frontend?: number };
+}
+
+async function analyzeSource(paths: string[], readFile: (rel: string) => Promise<string>, meta: AnalyzeMeta): Promise<ImportPreview> {
+  const limits = { controllers: 30, dtos: 80, frontend: 150, ...(meta.limits ?? {}) };
+
+  const findPath = (re: RegExp, maxDepth = 3) =>
+    paths.find((p) => re.test(p) && p.split('/').length <= maxDepth);
+
+  // 1) 基础文件读取
+  const readmePath = paths.find((p) => /(^|\/)readme(\.md|\.txt)?$/i.test(p) && p.split('/').length <= 2) ?? findPath(/(^|\/)readme\.md$/i, 4);
+  const readme = readmePath ? await readFile(readmePath).catch(() => '') : '';
+
+  const pomPath = findPath(/(^|\/)pom\.xml$/);
+  const pomXml = pomPath ? await readFile(pomPath).catch(() => '') : '';
+
+  const pkgPath = findPath(/(^|\/)package\.json$/);
+  const pkgText = pkgPath ? await readFile(pkgPath).catch(() => '') : '';
+  const pkg = pkgText ? parsePackageJson(pkgText) : null;
+
+  const ymlPath = paths.find((p) => /(^|\/)application(-prod)?\.(ya?ml|properties)$/.test(p) && p.split('/').length <= 6);
+  const yml = ymlPath ? await readFile(ymlPath).catch(() => '') : '';
+
+  const vitePath = findPath(/(^|\/)vite\.config\.(ts|js|mjs)$/);
+  const viteConf = vitePath ? await readFile(vitePath).catch(() => '') : '';
+
+  const pomInfo = pomXml ? extractPomInfo(pomXml) : { deps: [], dbs: [], springBoot: false };
+  const ports = extractPorts(yml, viteConf, pkg);
+
+  // 2) 技术栈 / 模块
+  const hints = [...(pkg?.hints ?? [])];
+  if (pomInfo.springBoot) hints.push('Spring Boot');
+  const techStack = detectTechStack(paths, hints);
+  const modules = detectModules(paths);
+
+  // 3) 后端：DTO 字段 + Controller 接口
+  const controllerPaths = paths.filter((p) => /Controller\.java$/i.test(p) && !IGNORED_DIRS.has(p.split('/')[0])).slice(0, limits.controllers);
+  const dtoPaths = paths
+    .filter((p) => /(Req|Request|DTO|Dto|VO|Vo|Param|Query|Entity|Model)\.java$/.test(p) && !/Controller\.java$/i.test(p) && !IGNORED_DIRS.has(p.split('/')[0]))
+    .slice(0, limits.dtos);
+  const dtoFields = new Map<string, FieldDictItem[]>();
+  for (const p of dtoPaths) {
+    const src = await readFile(p).catch(() => '');
+    if (!src) continue;
+    const clsName = /(?:class|record)\s+(\w+)/.exec(src)?.[1];
+    if (!clsName) continue;
+    const fields = parseJavaFields(src);
+    if (fields.length > 0) dtoFields.set(clsName, fields);
+  }
+
+  const endpoints: ParsedEndpoint[] = [];
+  const sourceFiles = new Map<string, string>();
+  for (const p of controllerPaths) {
+    const src = await readFile(p).catch(() => '');
+    if (!src || !/@RestController|@Controller/.test(src)) continue;
+    const controller = baseName(p).replace(/\.java$/, '');
+    sourceFiles.set(controller, p);
+    endpoints.push(...parseController(src, controller, dtoFields));
+  }
+  const updatedAt = new Date().toISOString().slice(0, 19);
+  const owner = meta.owner || pkg?.author || '导入解析';
+  const interfaces = buildInterfaces(endpoints, sourceFiles, updatedAt, owner);
+
+  // 4) 前端：页面路由 + API 调用
+  const frontendPaths = paths.filter(isFrontendSource).slice(0, limits.frontend);
+  const frontendFiles: FrontendFileInfo[] = [];
+  for (const p of frontendPaths) {
+    const src = await readFile(p).catch(() => '');
+    if (!src) continue;
+    // 跳过明显不是前端业务代码的文件（如纯配置文件）
+    if (p.endsWith('.ts') && !/import\s|export\s|require\(/.test(src)) continue;
+    frontendFiles.push({
+      rel: p,
+      src,
+      calls: extractFrontendApiCalls(src, p),
+      routes: extractFrontendRoutes(src, p),
+    });
+  }
+  const frontendPages = buildFrontendPages(frontendFiles);
+  const allCalls: RawApiCall[] = [];
+  const callSeen = new Set<string>();
+  frontendFiles.forEach((f) =>
+    f.calls.forEach((c) => {
+      const k = `${c.method} ${c.path} ${c.sourceFile}`;
+      if (!callSeen.has(k)) {
+        callSeen.add(k);
+        allCalls.push(c);
+      }
+    }),
+  );
+
+  // 5) 前后端关联：填充接口的 calledBy；未匹配的前端调用单独登记
+  const unmatched = new Map<string, { method: HttpMethod; path: string; sources: string[] }>();
+  for (const call of allCalls) {
+    const matched = matchInterface(call, interfaces);
+    const page = frontendPages.find((pg) => pg.apis.some((a) => a.method === call.method && a.path === call.path && a.sourceFile === call.sourceFile));
+    const callerLabel = page ? `页面 ${page.path}（${call.sourceFile}）` : `前端 ${call.sourceFile}`;
+    if (matched) {
+      if (!matched.calledBy.includes(callerLabel)) matched.calledBy.push(callerLabel);
+      if (page) {
+        const api = page.apis.find((a) => a.method === call.method && a.path === call.path && a.sourceFile === call.sourceFile);
+        if (api) api.interfaceId = matched.interfaceId;
+      }
+    } else {
+      const k = `${call.method} ${call.path}`;
+      const cur = unmatched.get(k) ?? { method: call.method, path: call.path, sources: [] };
+      if (!cur.sources.includes(call.sourceFile)) cur.sources.push(call.sourceFile);
+      unmatched.set(k, cur);
+    }
+  }
+  // 同步前端页面里未匹配调用的 interfaceId（如果之后生成了 FE 接口）
+  let feSeq = 0;
+  const feInterfaces: InterfaceArchive[] = [];
+  for (const u of Array.from(unmatched.values()).slice(0, 40)) {
+    feSeq++;
+    const interfaceId = `FE-${String(feSeq).padStart(3, '0')}`;
+    feInterfaces.push({
+      id: 5000 + feSeq,
+      interfaceId,
+      name: `前端调用 ${u.path.split('/').filter(Boolean).pop() ?? u.path}`,
+      path: u.path,
+      method: u.method,
+      module: '前端 API 调用（未匹配后端）',
+      summary: `前端发起的 ${u.method} ${u.path}，未匹配到后端 Controller 接口（可能是外部服务、网关前缀或路径写法不同）`,
+      detailRules: `调用位置：${u.sources.slice(0, 5).join('、')}；如需追踪后端实现，请确认网关转发规则或后端路径前缀`,
+      calls: [],
+      calledBy: u.sources.slice(0, 5),
+      relatedTables: [],
+      fields: [],
+      owner,
+      status: '使用中',
+      updatedAt,
+      sourceFile: u.sources[0],
+    });
+    frontendPages.forEach((pg) =>
+      pg.apis.forEach((a) => {
+        if (a.method === u.method && a.path === u.path && u.sources.includes(a.sourceFile)) a.interfaceId = interfaceId;
+      }),
+    );
+  }
+  const allInterfaces = [...interfaces, ...feInterfaces];
+
+  // 6) 自动补全项目档案
+  const readmeName = readmeTitle(readme);
+  const projectName = meta.projectName || pkg?.name || pomInfo.artifactId || readmeName || meta.rootName;
+  // 项目编码优先取 ASCII 的仓库名 / 包名 / 目录名；README 中文标题转不出编码时回退到目录名
+  const codeSource = [meta.projectName, pkg?.name, pomInfo.artifactId, meta.rootName].find(
+    (s) => !!s && /[a-z0-9]/i.test(s),
+  ) ?? projectName;
+  const projectCode = slugifyProjectCode(codeSource);
+  const description =
+    meta.description ||
+    pkg?.description ||
+    firstParagraph(readme) ||
+    `从${meta.sourceType === 'github' ? ' GitHub ' : '本地文件夹'}导入的项目：${meta.rootName}`;
+
+  const dependencies = [...pomInfo.deps, ...(pkg?.deps ?? [])].slice(0, 32);
+  const hasBackend = endpoints.length > 0 || Boolean(pomXml) || Boolean(pomInfo.springBoot);
+  const hasFrontend = frontendFiles.length > 0 || Boolean(pkg) || paths.some((p) => /\.(tsx|jsx|vue)$/.test(p));
+  const frontendDir = frontendFiles[0] ? frontendFiles[0].rel.split('/').slice(0, -2).join('/') || undefined : pkgPath ? dirName(pkgPath) || undefined : undefined;
+  const apiCallCount = allCalls.length;
+
+  const setupSteps = deriveSetupSteps({
+    readme,
+    hasBackend,
+    hasFrontend,
+    pkg,
+    frontendDir,
+    backendPort: ports.backendPort,
+    frontendPort: ports.frontendPort,
+  });
+  const accessEntry = deriveAccessEntry({
+    readme,
+    hasBackend,
+    hasFrontend,
+    backendPort: ports.backendPort,
+    frontendPort: ports.frontendPort,
+  });
+  const glossary = extractGlossary(readme);
+  const adrs = deriveAdrs({
+    techStack,
+    hasFrontend,
+    hasBackend,
+    dbs: pomInfo.dbs,
+    apiCallCount,
+    controllerCount: controllerPaths.length,
+  });
+  const architecture = deriveArchitecture({
+    techStack,
+    hasFrontend,
+    hasBackend,
+    dbs: pomInfo.dbs,
+    frontendPages: frontendPages.length,
+    apiCalls: apiCallCount,
+    controllers: controllerPaths.length,
+    interfaces: interfaces.length,
+  });
+  const chains = deriveChains({
+    hasFrontend,
+    hasBackend,
+    dbs: pomInfo.dbs,
+    frontendPages: frontendPages.length,
+    apiCalls: apiCallCount,
+    controllers: controllerPaths.length,
+  });
+  const flows = deriveFlows({ frontendPages, interfaces }).map((f) => ({ ...f, projectCode }));
+  const runbooks = deriveRunbooks({
+    setupSteps,
+    dependencies,
+    accessEntry,
+    interfaceCount: interfaces.length,
+    updatedAt,
+  }).map((r) => ({ ...r, projectCode }));
+
+  return {
+    sourceType: meta.sourceType,
+    sourceUrl: meta.sourceUrl,
+    projectCode,
+    projectName,
+    description,
+    owner,
+    techStack,
+    modules,
+    setupSteps,
+    dependencies,
+    accessEntry,
+    glossary,
+    adrs,
+    architecture,
+    chains,
+    interfaces: allInterfaces,
+    changes: meta.changes ?? [],
+    flows,
+    runbooks,
+    frontendPages,
+    repoInfo: meta.repoInfo,
+    stats: {
+      backendFiles: controllerPaths.length,
+      frontendFiles: frontendFiles.length,
+      routes: frontendPages.length,
+      apiCalls: apiCallCount,
+    },
+  };
 }
 
 // ---------- GitHub 地址导入 ----------
@@ -503,7 +1448,6 @@ export async function importFromGitHub(input: string, token?: string): Promise<I
 
   const meta = await ghFetch<GhRepo>(`/repos/${owner}/${repo}`, token);
   const branch = meta.default_branch || 'main';
-  const projectCode = slugifyProjectCode(meta.name);
 
   // 文件树
   let tree: GhTree = { tree: [] };
@@ -512,19 +1456,14 @@ export async function importFromGitHub(input: string, token?: string): Promise<I
   } catch {
     tree = { tree: [] };
   }
-  const paths = (tree.tree ?? []).filter((t) => t.type === 'blob').map((t) => t.path);
-
-  // README（可选）
-  let readme = '';
-  try {
-    const rd = await ghFetch<GhContent>(`/repos/${owner}/${repo}/readme`, token);
-    readme = rd.content ? decodeBase64Utf8(rd.content) : '';
-  } catch {
-    readme = '';
-  }
+  const paths = (tree.tree ?? [])
+    .filter((t) => t.type === 'blob')
+    .map((t) => normalizeSlashes(t.path))
+    .filter((p) => !p.split('/').some((seg) => IGNORED_DIRS.has(seg)));
 
   // 最近提交 → 变更记录（最多 100 条）
   let changes: ChangeRecord[] = [];
+  const projectCode = slugifyProjectCode(meta.name || repo);
   try {
     const commits = await ghFetch<GhCommit[]>(`/repos/${owner}/${repo}/commits?per_page=100`, token);
     changes = commits.map((c, i) => {
@@ -560,38 +1499,36 @@ export async function importFromGitHub(input: string, token?: string): Promise<I
     changes = [];
   }
 
-  // Controller 源码（最多取 8 个）→ 接口档案
-  const controllerPaths = paths.filter((p) => /Controller\.java$/.test(p) && !IGNORED_DIRS.has(p.split('/')[0])).slice(0, 8);
-  const endpoints: ParsedEndpoint[] = [];
-  const sourceFiles = new Map<string, string>();
-  for (const p of controllerPaths) {
-    try {
-      const file = await ghFetch<GhContent>(`/repos/${owner}/${repo}/contents/${encodeURIComponent(p).replace(/%2F/g, '/')}?ref=${encodeURIComponent(branch)}`, token);
-      const src = file.content ? decodeBase64Utf8(file.content) : '';
-      if (!src) continue;
-      const controller = p.split('/').pop()!.replace(/\.java$/, '');
-      sourceFiles.set(controller, p);
-      endpoints.push(...parseController(src, controller, p));
-    } catch {
-      // 单个文件失败不影响整体导入
+  // 文件读取：公开仓库优先走 raw.githubusercontent（不占 API 限流），私有仓库带 Token 走 contents API
+  const rawBase = `https://raw.githubusercontent.com/${owner}/${repo}/${encodeURIComponent(branch)}`;
+  const readFile = async (rel: string): Promise<string> => {
+    if (!token?.trim()) {
+      try {
+        const res = await fetch(`${rawBase}/${rel.split('/').map(encodeURIComponent).join('/')}`);
+        if (!res.ok) return '';
+        return await res.text();
+      } catch {
+        return '';
+      }
     }
-  }
-  const interfaces = buildInterfaces(endpoints, sourceFiles, new Date().toISOString().slice(0, 19), meta.owner?.login ?? 'GitHub');
+    try {
+      const file = await ghFetch<GhContent>(
+        `/repos/${owner}/${repo}/contents/${rel.split('/').map(encodeURIComponent).join('/')}?ref=${encodeURIComponent(branch)}`,
+        token,
+      );
+      return file.content ? decodeBase64Utf8(file.content) : '';
+    } catch {
+      return '';
+    }
+  };
 
-  const projectName = meta.name || repo;
-  const description = (meta.description ?? '').trim() || firstParagraph(readme) || `从 GitHub 导入的项目：${meta.full_name}`;
-
-  return {
+  const preview = await analyzeSource(paths, readFile, {
+    rootName: repo,
     sourceType: 'github',
     sourceUrl: meta.html_url || `https://github.com/${owner}/${repo}`,
-    projectCode,
-    projectName,
-    description,
+    projectName: meta.name || repo,
+    description: (meta.description ?? '').trim() || undefined,
     owner: meta.owner?.login ?? owner,
-    techStack: detectTechStack(paths, meta.language ? [meta.language] : []),
-    modules: detectModules(paths),
-    setupSteps: extractSetupSteps(readme),
-    interfaces,
     changes,
     repoInfo: {
       fullName: meta.full_name,
@@ -600,7 +1537,10 @@ export async function importFromGitHub(input: string, token?: string): Promise<I
       defaultBranch: branch,
       htmlUrl: meta.html_url,
     },
-  };
+    limits: { controllers: 20, dtos: 15, frontend: 60 },
+  });
+
+  return preview;
 }
 
 // ---------- 本地文件夹导入（浏览器本地扫描，不上传代码） ----------
@@ -620,7 +1560,7 @@ function readTextFile(file: File, maxBytes = 400_000): Promise<string> {
 
 /**
  * 扫描本地项目文件夹（<input type="file" webkitdirectory> 或拖拽文件夹）：
- * 只读取文件名与少量小文本文件（README / package.json / pom.xml / Controller.java），全部在浏览器本地完成。
+ * 读取前端/后端源码与配置（README / package.json / pom.xml / Controller / DTO / 前端页面），全部在浏览器本地完成。
  */
 export async function scanLocalFolder(fileList: FileList | File[]): Promise<ImportPreview> {
   const all = Array.from(fileList);
@@ -629,7 +1569,7 @@ export async function scanLocalFolder(fileList: FileList | File[]): Promise<Impo
   // 统一成「相对项目根目录」的路径
   const entries = all
     .map((f) => {
-      const rel = ((f as File & { webkitRelativePath?: string }).webkitRelativePath || f.name).replace(/\\/g, '/');
+      const rel = normalizeSlashes((f as File & { webkitRelativePath?: string }).webkitRelativePath || f.name);
       return { file: f, rel };
     })
     .filter((e) => {
@@ -640,90 +1580,28 @@ export async function scanLocalFolder(fileList: FileList | File[]): Promise<Impo
   if (entries.length === 0) throw new Error('所选文件夹里没有可识别的源码文件（已忽略 node_modules/.git/target 等目录）');
 
   const rootName = entries[0].rel.includes('/') ? entries[0].rel.split('/')[0] : 'local-project';
-  const paths = entries.map((e) => {
+  const byRel = new Map<string, File>();
+  const paths: string[] = [];
+  entries.forEach((e) => {
     const segs = e.rel.split('/');
-    return segs.length > 1 ? segs.slice(1).join('/') : segs[0];
+    const rel = segs.length > 1 ? segs.slice(1).join('/') : segs[0];
+    if (!rel) return;
+    paths.push(rel);
+    byRel.set(rel, e.file);
   });
 
-  const hints: string[] = [];
-  let projectName = rootName;
-  let description = '';
-  let owner = '';
+  const readFile = (rel: string): Promise<string> => {
+    const f = byRel.get(rel);
+    if (!f) return Promise.resolve('');
+    return readTextFile(f);
+  };
 
-  // package.json
-  const pkg = entries.find((e) => /(^|\/)package\.json$/.test(e.rel) && e.rel.split('/').length <= 3);
-  if (pkg) {
-    try {
-      const j = JSON.parse(await readTextFile(pkg.file)) as {
-        name?: string; description?: string; author?: string | { name?: string };
-        dependencies?: Record<string, string>; devDependencies?: Record<string, string>;
-      };
-      if (j.name) projectName = j.name;
-      if (j.description) description = j.description;
-      if (typeof j.author === 'string') owner = j.author;
-      else if (j.author?.name) owner = j.author.name;
-      const deps = { ...(j.dependencies ?? {}), ...(j.devDependencies ?? {}) };
-      if (deps.react) hints.push('React');
-      if (deps.vue) hints.push('Vue');
-      if (deps.vite) hints.push('Vite');
-      if (deps.next) hints.push('Next.js');
-      if (deps.express || deps.koa || deps.fastify) hints.push('Node.js');
-      if (deps.typescript) hints.push('TypeScript');
-      if (deps.tailwindcss) hints.push('Tailwind CSS');
-    } catch {
-      // 忽略解析失败
-    }
-  }
-
-  // pom.xml
-  const pom = entries.find((e) => /(^|\/)pom\.xml$/.test(e.rel) && e.rel.split('/').length <= 3);
-  if (pom) {
-    const xml = await readTextFile(pom.file);
-    const artifact = /<artifactId>([^<]+)<\/artifactId>/.exec(xml);
-    if (artifact && projectName === rootName) projectName = artifact[1];
-    if (/spring-boot/i.test(xml)) hints.push('Spring Boot');
-    if (/mybatis/i.test(xml)) hints.push('MyBatis');
-    if (/postgresql/i.test(xml)) hints.push('PostgreSQL');
-    if (/mysql/i.test(xml)) hints.push('MySQL');
-    if (/redis/i.test(xml)) hints.push('Redis');
-    if (/elasticsearch/i.test(xml)) hints.push('Elasticsearch');
-  }
-
-  // README
-  const readmeEntry = entries.find((e) => /(^|\/)readme(\.md|\.txt)?$/i.test(e.rel) && e.rel.split('/').length <= 2);
-  let readme = '';
-  if (readmeEntry) {
-    readme = await readTextFile(readmeEntry.file);
-    if (!description) description = firstParagraph(readme);
-  }
-
-  // Controller 接口解析（最多 20 个文件）
-  const controllerEntries = entries.filter((e) => /Controller\.java$/.test(e.rel)).slice(0, 20);
-  const endpoints: ParsedEndpoint[] = [];
-  const sourceFiles = new Map<string, string>();
-  for (const e of controllerEntries) {
-    const src = await readTextFile(e.file);
-    if (!src || !/@RestController|@Controller/.test(src)) continue;
-    const controller = e.rel.split('/').pop()!.replace(/\.java$/, '');
-    const rel = e.rel.split('/').slice(1).join('/');
-    sourceFiles.set(controller, rel);
-    endpoints.push(...parseController(src, controller, rel));
-  }
-  const projectCode = slugifyProjectCode(projectName);
-  const updatedAt = new Date().toISOString().slice(0, 19);
-  const interfaces = buildInterfaces(endpoints, sourceFiles, updatedAt, owner || '本地导入');
-
-  return {
+  const preview = await analyzeSource(paths, readFile, {
+    rootName,
     sourceType: 'local',
     sourceUrl: `本地文件夹：${rootName}`,
-    projectCode,
-    projectName,
-    description: description || `从本地文件夹导入的项目：${rootName}（共 ${paths.length} 个文件）`,
-    owner: owner || '本地导入',
-    techStack: detectTechStack(paths, hints),
-    modules: detectModules(paths),
-    setupSteps: extractSetupSteps(readme),
-    interfaces,
-    changes: [],
-  };
+    owner: '本地导入',
+  });
+
+  return preview;
 }

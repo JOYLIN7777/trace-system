@@ -87,6 +87,26 @@ export interface ModuleItem {
   owner: string;
 }
 
+/** 前端页面调用的一条后端接口 */
+export interface FrontendApiCall {
+  method: HttpMethod;
+  path: string;
+  /** 匹配到的后端接口编号（未匹配则为空） */
+  interfaceId?: string;
+  /** 调用所在源码文件 */
+  sourceFile: string;
+  /** 调用处的函数/变量名或注释 */
+  name?: string;
+}
+
+/** 前端页面档案：由导入解析出的路由页面及其调用的接口 */
+export interface FrontendPageArchive {
+  path: string;
+  name: string;
+  sourceFile: string;
+  apis: FrontendApiCall[];
+}
+
 /** 架构决策记录（ADR） */
 export interface AdrItem {
   code: string;
@@ -122,6 +142,8 @@ export interface ProjectArchive {
   accessEntry?: string;
   /** 架构决策记录 */
   adrs?: AdrItem[];
+  /** 前端页面档案（导入时由路由与 API 调用解析生成） */
+  frontendPages?: FrontendPageArchive[];
   /** 项目来源：手动填写 / 本地文件夹导入 / GitHub 地址导入 */
   sourceType?: 'manual' | 'local' | 'github';
   /** 来源地址（GitHub 仓库地址或本地文件夹名） */

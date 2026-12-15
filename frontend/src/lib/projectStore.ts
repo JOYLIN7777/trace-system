@@ -11,11 +11,12 @@ import {
   dataTables,
 } from '@/api/mock';
 import type {
-  ProjectArchive, ArchiveStatus, ModuleItem, AdrItem,
+  ProjectArchive, ArchiveStatus, ModuleItem, AdrItem, ArchitectureChain, FrontendPageArchive,
   InterfaceArchive, ChangeRecord, OpsRunbook, BusinessFlow,
 } from '@/types';
 
 const STORAGE_KEY = 'trace-user-projects';
+const HIDDEN_KEY = 'trace-deleted-projects';
 
 /** 新建项目表单 */
 export interface CreateProjectInput {
@@ -31,6 +32,9 @@ export interface CreateProjectInput {
   dependencies?: string[];
   accessEntry?: string;
   adrs?: AdrItem[];
+  architecture?: string;
+  chains?: ArchitectureChain[];
+  frontendPages?: FrontendPageArchive[];
   sourceType?: 'manual' | 'local' | 'github';
   sourceUrl?: string;
 }
@@ -63,15 +67,56 @@ function writeStore(list: ProjectArchive[]) {
   }
 }
 
+/** 被用户删除的内置样例项目编码（内置项目也可删除，记录在这里以便恢复） */
+function readHidden(): string[] {
+  try {
+    const raw = localStorage.getItem(HIDDEN_KEY);
+    if (!raw) return [];
+    const list = JSON.parse(raw);
+    return Array.isArray(list) ? list.filter((x): x is string => typeof x === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeHidden(list: string[]) {
+  try {
+    localStorage.setItem(HIDDEN_KEY, JSON.stringify(list));
+  } catch {
+    // 忽略
+  }
+}
+
+/** 内置样例项目编码列表（来自 mock） */
+export function builtinProjectCodes(): string[] {
+  return projectArchives.map((p) => p.projectCode);
+}
+
+export function isBuiltinProject(code: string): boolean {
+  return projectArchives.some((p) => p.projectCode === code);
+}
+
+/** 被删除的内置样例项目（用于「恢复示例项目」） */
+export function getDeletedBuiltinProjects(): ProjectArchive[] {
+  const hidden = new Set(readHidden());
+  return projectArchives.filter((p) => hidden.has(p.projectCode));
+}
+
+/** 恢复全部被删除的内置样例项目 */
+export function restoreBuiltinProjects() {
+  writeHidden([]);
+}
+
 /** 用户自建/导入的项目 */
 export function getUserProjects(): ProjectArchive[] {
   return readStore();
 }
 
-/** 全部项目：内置样例在前，自建项目按创建时间倒序在后 */
+/** 全部项目：内置样例在前（已删除的内置样例不返回），自建项目按创建时间倒序在后 */
 export function getAllProjects(): ProjectArchive[] {
+  const hidden = new Set(readHidden());
   const user = getUserProjects().sort((a, b) => (b.createdAt ?? '').localeCompare(a.createdAt ?? ''));
-  return [...projectArchives, ...user];
+  return [...projectArchives.filter((p) => !hidden.has(p.projectCode)), ...user];
 }
 
 export function isUserProject(code: string): boolean {
@@ -97,6 +142,9 @@ export function createProject(input: CreateProjectInput): ProjectArchive {
     dependencies: input.dependencies?.filter(Boolean) ?? [],
     accessEntry: input.accessEntry?.trim() || undefined,
     adrs: input.adrs?.filter((a) => a.code.trim() || a.title.trim()) ?? [],
+    architecture: input.architecture?.trim() || undefined,
+    chains: input.chains ?? [],
+    frontendPages: input.frontendPages ?? [],
     sourceType: input.sourceType ?? 'manual',
     sourceUrl: input.sourceUrl,
   };
@@ -104,6 +152,19 @@ export function createProject(input: CreateProjectInput): ProjectArchive {
   list.push(project);
   writeStore(list);
   return project;
+}
+
+/** 更新自建/导入项目的档案字段（智能体补全档案、人工编辑时使用） */
+export function updateProject(code: string, patch: Partial<ProjectArchive>): ProjectArchive | null {
+  if (isBuiltinProject(code)) return null;
+  const list = readStore();
+  const idx = list.findIndex((p) => p.projectCode === code);
+  if (idx < 0) return null;
+  const merged: ProjectArchive = { ...list[idx], ...patch, projectCode: list[idx].projectCode, id: list[idx].id };
+  if (patch.modules) merged.moduleCount = patch.modules.length;
+  list[idx] = merged;
+  writeStore(list);
+  return merged;
 }
 
 /** 导入 JSON 项目档案（结构同 ProjectArchive，至少要有 projectCode / projectName） */
@@ -131,6 +192,7 @@ export function importProject(raw: unknown): ProjectArchive {
     dependencies: r.dependencies ?? [],
     accessEntry: r.accessEntry,
     adrs: r.adrs ?? [],
+    frontendPages: r.frontendPages ?? [],
     sourceType: r.sourceType ?? 'manual',
     sourceUrl: r.sourceUrl,
   };
@@ -194,14 +256,27 @@ export function saveUserArchive(code: string, archive: Partial<UserArchive>) {
   writeArchives(map);
 }
 
-/** 删除自建项目（内置样例不可删），同时清理其档案 */
-export function deleteUserProject(code: string) {
-  writeStore(readStore().filter((p) => p.projectCode !== code));
+/** 删除项目：自建项目直接移除；内置样例项目记录到隐藏列表（可恢复），同时清理其档案 */
+export function deleteProject(code: string) {
+  if (isBuiltinProject(code)) {
+    const hidden = readHidden();
+    if (!hidden.includes(code)) {
+      hidden.push(code);
+      writeHidden(hidden);
+    }
+  } else {
+    writeStore(readStore().filter((p) => p.projectCode !== code));
+  }
   const map = readArchives();
   if (map[code]) {
     delete map[code];
     writeArchives(map);
   }
+}
+
+/** 兼容旧调用：删除项目（现在内置样例也可删除） */
+export function deleteUserProject(code: string) {
+  deleteProject(code);
 }
 
 /** 项目规模统计（与 lib/project.ts 的 listProjectSummaries 同口径） */

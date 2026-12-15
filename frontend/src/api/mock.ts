@@ -521,7 +521,7 @@ export const guideSteps: GuideStep[] = [
     title: '读懂架构与关键决策',
     goal: '理解为什么用ES替代pgvector、为什么默认通义千问、为什么输入区换TipTap。',
     minutes: 4,
-    actions: [{ label: '打开架构决策', to: '/projects/water-kb-rag/adr' }],
+    actions: [{ label: '打开系统架构（含架构决策）', to: '/projects/water-kb-rag/architecture' }],
     keyPoints: [
       'ADR-0001：DeepSeek无embedding接口，默认DashScope',
       'ADR-0002：ES同引擎完成BM25+kNN+RRF',
@@ -591,7 +591,7 @@ export const guideSteps: GuideStep[] = [
     title: '自测验收',
     goal: '不看资料回答自测题，答不上来就回到对应步骤重读。',
     minutes: 5,
-    actions: [{ label: '打开自测验收', to: '/projects/water-kb-rag/selfcheck' }],
+    actions: [{ label: '打开 8 步导读（含自测验收）', to: '/projects/water-kb-rag/guide' }],
     keyPoints: [
       '能答出任意接口的"干什么/关联谁/为何改/谁提谁改/有哪些坑"',
       '能独立按手册完成一次发布与回滚',

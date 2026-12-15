@@ -4,6 +4,7 @@
  * 配置（服务商 / API Key / 模型）保存在浏览器 localStorage，开发环境通过 Vite 代理转发规避跨域。
  */
 import { AGENT_TOOLS, executeTool, type ToolContext, type ToolExecutionResult } from '@/lib/agentTools';
+import { getAllProjects, getProject, getProjectScope } from '@/lib/project';
 
 export type AgentProvider = 'deepseek' | 'dashscope' | 'hunyuan' | 'openai' | 'custom';
 
@@ -164,29 +165,43 @@ export const TOOL_LABELS: Record<string, string> = {
   list_projects: '列出项目',
   open_page: '打开页面',
   search_knowledge: '检索知识库',
-  get_change_detail: '读取变更档案',
+  list_interfaces: '列出接口',
   get_interface_detail: '读取接口档案',
+  get_change_detail: '读取变更档案',
   get_runbook: '读取运维手册',
   get_project_overview: '读取项目档案',
   trace_question: '问题追溯',
   inspect_archive: '档案巡检',
+  save_project_analysis: '写入项目档案',
 };
 
 function buildSystemPrompt(ctx: ToolContext): string {
-  const projectLine = ctx.currentProjectCode
-    ? `当前所在项目编码：${ctx.currentProjectCode}`
-    : '当前不在任何项目内（在项目列表页）';
+  const projects = getAllProjects();
+  let projectLine = '当前不在任何项目内（在项目列表页）';
+  let projectDetail = '';
+  if (ctx.currentProjectCode) {
+    const p = getProject(ctx.currentProjectCode);
+    const scope = getProjectScope(ctx.currentProjectCode);
+    projectLine = `当前所在项目：${p?.projectName ?? ''}（编码 ${ctx.currentProjectCode}）`;
+    if (scope) {
+      projectDetail = `当前项目规模：${scope.interfaces.length} 个接口、${scope.changes.length} 条变更、${scope.flows.length} 条业务链路、${scope.runbooks.length} 篇运维手册、${p?.frontendPages?.length ?? 0} 个前端页面。`;
+    }
+  }
   return [
-    '你是「全链路追溯」系统的智能体，服务对象是接手项目开发与运维的工程师。',
-    '你可以调用工具：查项目知识库、读变更/接口/运维手册/项目档案、问题追溯、档案巡检，以及直接打开系统页面（open_page 会自动让浏览器跳转到对应页面）。',
+    '你是「全链路追溯」系统的通用项目分析 Agent，服务对象是接手项目开发与运维的工程师。你具备多步规划与工具调用能力，可以自己决定调用哪些工具、调用几次，直到拿到足够证据再回答。',
     '',
-    '工作规则：',
-    '1. 回答必须基于工具返回的真实档案内容，禁止编造；查不到就明确说"档案里没有找到"，并给出下一步建议。',
-    '2. 用户问业务/接口/变更/运维问题：先用 search_knowledge 或 trace_question 拿证据，需要细节时再调用 get_change_detail / get_interface_detail / get_runbook / get_project_overview。',
-    '3. 用户说"打开/带我去/看一下 XX 页面/在哪个页面看"，或你判断某个页面能更好展示答案时，调用 open_page 切换主内容区页面。助手是停靠式面板，跳转后依然常驻可见，用户能同时看到页面和你的回答；你可以在回答里说明页面上应该重点看什么。',
-    '4. 回答用中文，简洁、分点，可使用 Markdown（标题、列表、加粗、行内代码）；提到具体变更/接口/手册时带上编号；如果调用了 open_page，结尾说一句"已为你打开 XX 页面"。',
-    `5. 用户当前位置：${ctx.currentPath}；${projectLine}。若用户没指明项目且当前不在项目内，先调用 list_projects 确认或直接询问。`,
-    '6. 档案里查不到的内容不要编造；涉及代码对比但工具没返回 diff 时，直接说明"档案未收录该提交的 diff，可到仓库按 commit 查看"。',
+    '可用工具：查项目列表、检索知识库、列接口、读接口/变更/运维手册/项目档案、问题追溯、档案巡检、打开系统页面（open_page 会真实跳转）、把分析结果写入项目档案（save_project_analysis）。',
+    '',
+    '工作方法（请按这个流程思考与行动）：',
+    '1. 先判断问题属于哪个项目、需要哪些证据；不确定项目时先 list_projects；当前项目查不到时用 search_knowledge / list_interfaces 换关键词、按接口路径（如 /engineerScheduleRecord/list）或跨项目再查。',
+    '2. 查接口：可用 list_interfaces 看清单，用 get_interface_detail 读完整档案（业务规则、字段字典、前端调用方、源码位置）；interfaceId 支持传接口编号、接口路径或名称。',
+    '3. 查历史：问"改过吗/为什么改/谁改的"先用 trace_question，再用 get_change_detail 读细节；问"有哪些接口/规则/字段"先 search_knowledge 或 list_interfaces，再 get_interface_detail。',
+    '4. 用户说"打开/带我去/看一下 XX 页面/在哪个页面看"，或你判断某个页面能更好展示答案时，调用 open_page 切换主内容区页面。助手是浮动面板，跳转后仍可见，用户能同时看到页面和你的回答；回答里说明页面上应该重点看什么。',
+    '5. 用户要求"分析项目/补全档案/自动填入/整理档案"时：先 get_project_overview + list_interfaces 了解现状，再调用 save_project_analysis 写入缺失或需要完善的字段（描述、架构、依赖、启动步骤、术语、ADR、业务链路、运维手册），只写有依据的内容，不确定的标注「待确认」，最后汇报写了哪些字段。内置示例项目只读，不能写入。',
+    '6. 回答必须基于工具返回的真实档案内容，禁止编造；确实查不到时，先说明你查了哪些范围（项目、关键词），再给出下一步建议，而不是直接说"没有"。',
+    '7. 回答用中文，结论先行、分点简洁，可使用 Markdown（标题、列表、加粗、行内代码）；提到具体接口/变更/手册时带上编号；如果调用了 open_page，结尾说一句"已为你打开 XX 页面"。',
+    `8. 用户当前位置：${ctx.currentPath}；${projectLine}${projectDetail ? ' ' + projectDetail : ''}。系统共有 ${projects.length} 个项目：${projects.map((p) => `${p.projectCode}（${p.projectName}）`).join('、') || '无'}。`,
+    '9. 涉及代码对比但工具没返回 diff 时，直接说明"档案未收录该提交的 diff，可到仓库按 commit 查看"。',
   ].join('\n');
 }
 
@@ -219,7 +234,7 @@ export interface RunAgentResult {
 
 /** 运行智能体：工具调用循环，直到模型给出最终回答或达到最大轮次 */
 export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
-  const { config, history, userText, context, onEvent, maxRounds = 6, signal } = opts;
+  const { config, history, userText, context, onEvent, maxRounds = 8, signal } = opts;
   const endpoint = resolveChatEndpoint(config);
 
   const messages: AgentChatMessage[] = [

@@ -1,22 +1,17 @@
 /**
- * 统一知识检索层：把项目档案/接口/变更/术语/模块/ADR/运维/字段/业务链路
- * 全部拆成可检索的知识单元，提供：
- *  1) searchKnowledge —— 关键词检索（中文bigram + 英文/编号分词 + 字段加权 + IDF + 片段）
- *  2) answerQuestion  —— 本地检索增强问答（抽取式回答 + 强制附引用，不编造）
- *  3) runInspection   —— 规则巡检（找出档案缺口，对应"巡检智能体"的离线版）
+ * 统一知识检索层（动态多项目索引）：
+ * 把「全部项目」的档案（项目/接口/变更/术语/模块/ADR/运维/字段/业务链路/前端页面）
+ * 实时构建成可检索的知识单元，提供：
+ *  1) searchKnowledge —— 关键词 + 接口路径检索（中文bigram + 英文/编号/驼峰分词 + 字段加权 + IDF + 片段）
+ *  2) answerQuestion  —— 本地检索增强问答（抽取式回答 + 强制附引用，不编造；支持当前项目优先、跨项目兜底）
+ *  3) traceQuestion   —— 问题追溯（是否改过 / 最近一次谁改的 / 相关业务逻辑）
+ *  4) runInspection   —— 规则巡检（找出档案缺口）
  *
- * 说明：该层是 AI 能力的"检索底座"。接入大模型后，answerQuestion 的检索结果
- * 可直接作为 Prompt 上下文交给 /api/ai/ask，前端交互与引用协议保持不变。
+ * 索引基于 localStorage 里的项目与档案实时重建（带签名缓存），
+ * 因此本地导入 / GitHub 导入 / 智能体补全后的项目都能立刻被检索与问答命中。
  */
-import {
-  projectArchives,
-  interfaceArchives,
-  changeRecords,
-  opsRunbooks,
-  businessFlows,
-} from '@/api/mock';
-import type { ChangeRecord, InterfaceArchive } from '@/types';
-import { DEFAULT_PROJECT_CODE } from '@/lib/project';
+import { getAllProjects, getProjectScope, DEFAULT_PROJECT_CODE, type ProjectScope } from '@/lib/project';
+import type { ChangeRecord, InterfaceArchive, OpsRunbook, BusinessFlow } from '@/types';
 
 export type KnowledgeType =
   | 'interface'
@@ -27,13 +22,16 @@ export type KnowledgeType =
   | 'runbook'
   | 'field'
   | 'flow'
+  | 'page'
   | 'project';
 
 export interface KnowledgeItem {
-  /** 全局唯一键：type:业务ID */
+  /** 全局唯一键：type:项目编码:业务ID */
   key: string;
   /** 所属项目编码（用于项目内检索范围限定） */
   projectCode: string;
+  /** 所属项目名称（展示用） */
+  projectName: string;
   type: KnowledgeType;
   /** 展示用业务编号，如 API-CHAT-001 / CHG-20261214-002 / ADR-0003 */
   code: string;
@@ -45,6 +43,8 @@ export interface KnowledgeItem {
   keywords: string;
   /** 点击后跳转的深链，能自动打开对应详情 */
   route: string;
+  /** 接口路径（用于按路径精确命中，如 /engineerScheduleRecord/list） */
+  apiPath?: string;
 }
 
 /** 各类型展示元信息（标签名与色系 class） */
@@ -57,25 +57,65 @@ export const KNOWLEDGE_TYPE_META: Record<KnowledgeType, { label: string; badge: 
   runbook: { label: '运维', badge: 'bg-destructive/10 text-destructive' },
   field: { label: '字段', badge: 'bg-muted text-muted-foreground' },
   flow: { label: '业务链路', badge: 'bg-sky-500/10 text-sky-600' },
+  page: { label: '前端页面', badge: 'bg-teal-500/10 text-teal-700' },
   project: { label: '项目', badge: 'bg-primary/10 text-primary' },
 };
 
-const project = projectArchives[0];
+// ---------- 动态索引（带签名缓存） ----------
 
-/** 构建全量知识索引（模块加载时执行一次） */
-function buildKnowledgeIndex(): KnowledgeItem[] {
-  const items: Array<Omit<KnowledgeItem, 'projectCode'>> = [];
+interface IndexBundle {
+  sig: string;
+  items: KnowledgeItem[];
+  changes: Map<string, ChangeRecord>;
+  interfaces: Map<string, InterfaceArchive>;
+  runbooks: Map<string, OpsRunbook>;
+  flows: Map<string, BusinessFlow>;
+  projectNames: Map<string, string>;
+}
 
-  // 1) 项目级档案
-  if (project) {
+const mapKey = (projectCode: string, id: string | number) => `${projectCode}::${id}`;
+
+function storageSig(): string {
+  try {
+    return [
+      localStorage.getItem('trace-user-projects') ?? '',
+      localStorage.getItem('trace-user-archives') ?? '',
+      localStorage.getItem('trace-deleted-projects') ?? '',
+    ].join('\n');
+  } catch {
+    return '';
+  }
+}
+
+function buildBundle(): IndexBundle {
+  const items: KnowledgeItem[] = [];
+  const changes = new Map<string, ChangeRecord>();
+  const interfaces = new Map<string, InterfaceArchive>();
+  const runbooks = new Map<string, OpsRunbook>();
+  const flows = new Map<string, BusinessFlow>();
+  const projectNames = new Map<string, string>();
+
+  const projects = getAllProjects();
+  for (const project of projects) {
+    const scope: ProjectScope | null = getProjectScope(project.projectCode);
+    if (!scope) continue;
+    const code = project.projectCode;
+    const pname = project.projectName;
+    projectNames.set(code, pname);
+
+    const push = (item: Omit<KnowledgeItem, 'projectCode' | 'projectName'>) => {
+      items.push({ ...item, projectCode: code, projectName: pname });
+    };
+
+    // 1) 项目级档案
     const glossaryText = (project.glossary ?? []).map((g) => `${g.term}：${g.meaning}`).join('\n');
     const modulesText = (project.modules ?? []).map((m) => `${m.name}：${m.desc}（负责人${m.owner}）`).join('\n');
     const adrText = (project.adrs ?? []).map((a) => `${a.code} ${a.title}：决策${a.decision}；原因${a.reason}`).join('\n');
-    items.push({
-      key: `project:${project.projectCode}`,
+    push({
+      key: `project:${code}`,
       type: 'project',
-      code: project.projectCode,
-      title: project.projectName,
+      code,
+      title: pname,
       subtitle: `${project.owner} · ${project.moduleCount}个模块 · ${project.status}`,
       body: [
         project.description,
@@ -88,154 +128,193 @@ function buildKnowledgeIndex(): KnowledgeItem[] {
         modulesText,
         adrText,
       ].join('\n'),
-      keywords: `${project.projectCode} ${project.owner} ${project.techStack.join(' ')}`,
-      route: `/projects/${project.projectCode}`,
+      keywords: `${code} ${pname} ${project.owner} ${project.techStack.join(' ')}`,
+      route: `/projects/${code}`,
     });
 
     // 2) 术语表
     (project.glossary ?? []).forEach((g) => {
-      items.push({
-        key: `term:${g.term}`,
+      push({
+        key: `term:${code}:${g.term}`,
         type: 'term',
         code: `TERM-${g.term}`,
         title: g.term,
         subtitle: `术语 · ${g.meaning}`,
         body: g.meaning,
         keywords: `术语 ${g.term}`,
-        route: `/projects/${project.projectCode}/glossary`,
+        route: `/projects/${code}/glossary`,
       });
     });
 
     // 3) 模块地图
     (project.modules ?? []).forEach((m) => {
-      items.push({
-        key: `module:${m.name}`,
+      push({
+        key: `module:${code}:${m.name}`,
         type: 'module',
         code: `MOD-${m.name}`,
         title: m.name,
-        subtitle: `模块 · 负责人${m.owner}`,
-        body: `${m.desc}。负责人：${m.owner}`,
+        subtitle: `模块 · 负责人${m.owner || '未指定'}`,
+        body: `${m.desc}。负责人：${m.owner || '未指定'}`,
         keywords: `模块 ${m.name} ${m.owner}`,
-        route: `/projects/${project.projectCode}/architecture`,
+        route: `/projects/${code}/architecture`,
       });
     });
 
-    // 4) 架构决策 ADR
+    // 4) 架构决策 ADR（展示在系统架构页的架构决策小节）
     (project.adrs ?? []).forEach((a) => {
-      items.push({
-        key: `adr:${a.code}`,
+      push({
+        key: `adr:${code}:${a.code}`,
         type: 'adr',
         code: a.code,
         title: a.title,
         subtitle: `架构决策 · ${a.decision}`,
         body: `决策：${a.decision}\n原因：${a.reason}`,
         keywords: `${a.code} ADR 架构决策 ${a.title}`,
-        route: `/projects/${project.projectCode}/adr`,
+        route: `/projects/${code}/architecture`,
+      });
+    });
+
+    // 5) 接口档案
+    scope.interfaces.forEach((a) => {
+      interfaces.set(mapKey(code, a.interfaceId), a);
+      const fieldsText = (a.fields ?? []).map((f) => `${f.name}(${f.type}${f.required ? '，必填' : '，选填'})`).join('、');
+      push({
+        key: `interface:${code}:${a.interfaceId}`,
+        type: 'interface',
+        code: a.interfaceId,
+        title: a.name,
+        subtitle: `${a.method} ${a.path} · ${a.module} · ${a.owner}`,
+        body: [
+          a.summary,
+          a.detailRules,
+          fieldsText ? `字段：${fieldsText}` : '',
+          `调用：${a.calls.join('、') || '无'}`,
+          `被调用：${a.calledBy.join('、') || '无'}`,
+          `关联数据表：${a.relatedTables.join('、') || '无'}`,
+          `状态：${a.status}；负责人：${a.owner}；所属模块：${a.module}`,
+          a.sourceFile ? `源码位置：${a.sourceFile}` : '',
+        ]
+          .filter(Boolean)
+          .join('\n'),
+        keywords: `${a.interfaceId} ${a.path} ${a.method} ${a.module} ${a.name} ${a.sourceFile ?? ''}`,
+        route: `/projects/${code}/interfaces?open=${encodeURIComponent(a.interfaceId)}`,
+        apiPath: a.path,
+      });
+
+      // 字段字典
+      (a.fields ?? []).forEach((f) => {
+        push({
+          key: `field:${code}:${a.interfaceId}:${f.name}`,
+          type: 'field',
+          code: `FIELD-${f.name}`,
+          title: f.name,
+          subtitle: `字段 · ${f.type} · ${f.required ? '必填' : '选填'} · ${a.name}`,
+          body: `${f.description}（所属接口：${a.name} ${a.interfaceId}，${a.method} ${a.path}）`,
+          keywords: `字段字典 参数 ${f.name} ${a.interfaceId} ${a.name} ${a.path}`,
+          route: `/projects/${code}/interfaces?open=${encodeURIComponent(a.interfaceId)}`,
+        });
+      });
+    });
+
+    // 6) 变更记录
+    scope.changes.forEach((c) => {
+      changes.set(mapKey(code, c.changeNo), c);
+      push({
+        key: `change:${code}:${c.changeNo}`,
+        type: 'change',
+        code: c.changeNo,
+        title: c.summary,
+        subtitle: `${c.changeType} · ${c.author} · ${c.status} · ${c.createdAt.slice(0, 10)}`,
+        body: [
+          `为什么改：${c.reason}`,
+          `需求来源：${c.source}`,
+          `需求提出人：${c.requester}`,
+          `代码改动人：${c.author}`,
+          `评审人：${c.reviewer || '待指定'}`,
+          `Commit：${c.commitHash}（分支 ${c.branch}）`,
+          `受影响接口：${c.affectedApis.join('、') || '未登记'}`,
+          c.affectedPages?.length ? `受影响页面：${c.affectedPages.join('、')}` : '',
+          c.changedFiles?.length ? `改动文件：${c.changedFiles.slice(0, 12).join('、')}` : '',
+          c.breaking ? '破坏性变更' : '',
+          c.notes ? `注意事项与已知坑：${c.notes}` : '',
+        ]
+          .filter(Boolean)
+          .join('\n'),
+        keywords: `${c.changeNo} ${c.commitHash} ${c.branch} ${c.affectedApis.join(' ')} ${c.changeType} ${c.author}`,
+        route: `/projects/${code}/changes?open=${encodeURIComponent(c.changeNo)}`,
+      });
+    });
+
+    // 7) 运维手册
+    scope.runbooks.forEach((r) => {
+      runbooks.set(mapKey(code, r.id), r);
+      push({
+        key: `runbook:${code}:${r.id}`,
+        type: 'runbook',
+        code: `RUNBOOK-${r.id}`,
+        title: r.title,
+        subtitle: `运维手册 · ${r.category} · 严重度${r.severity} · ${r.owner}`,
+        body: r.content,
+        keywords: `运维手册 runbook ${r.category} ${r.title} ${r.severity}`,
+        route: `/projects/${code}/ops?open=${r.id}`,
+      });
+    });
+
+    // 8) 业务链路
+    scope.flows.forEach((f) => {
+      flows.set(mapKey(code, f.id), f);
+      push({
+        key: `flow:${code}:${f.id}`,
+        type: 'flow',
+        code: f.id,
+        title: f.name,
+        subtitle: `业务链路 · ${f.steps.length}个环节`,
+        body: [
+          f.summary,
+          ...f.steps.map(
+            (s) => `${s.label}：${s.desc}${s.interfaceId ? `（接口 ${s.interfaceId}）` : ''}${s.changeNo ? `（变更 ${s.changeNo}）` : ''}`,
+          ),
+        ].join('\n'),
+        keywords: `${f.id} 业务链路 流程 链路 ${f.steps.map((s) => s.label).join(' ')}`,
+        route: `/projects/${code}/flows`,
+      });
+    });
+
+    // 9) 前端页面（导入解析出的路由页面及其 API 调用）
+    (project.frontendPages ?? []).forEach((p) => {
+      const apiText = p.apis
+        .map((a) => `${a.method} ${a.path}${a.interfaceId ? `（接口 ${a.interfaceId}）` : ''}`)
+        .join('；');
+      push({
+        key: `page:${code}:${p.path}`,
+        type: 'page',
+        code: `PAGE-${p.path}`,
+        title: `${p.name || p.path}`,
+        subtitle: `前端页面 · ${p.path} · ${p.apis.length} 个接口调用 · ${p.sourceFile}`,
+        body: `页面路径：${p.path}\n源码文件：${p.sourceFile}\n调用接口：${apiText || '未解析到 API 调用'}`,
+        keywords: `前端页面 路由 ${p.path} ${p.name} ${p.sourceFile} ${p.apis.map((a) => a.path).join(' ')}`,
+        route: `/projects/${code}/architecture`,
       });
     });
   }
 
-  // 5) 接口档案
-  interfaceArchives.forEach((a) => {
-    items.push({
-      key: `interface:${a.interfaceId}`,
-      type: 'interface',
-      code: a.interfaceId,
-      title: a.name,
-      subtitle: `${a.method} ${a.path} · ${a.module} · ${a.owner}`,
-      body: [
-        a.summary,
-        a.detailRules,
-        `调用：${a.calls.join('、')}`,
-        `被调用：${a.calledBy.join('、')}`,
-        `关联数据表：${a.relatedTables.join('、')}`,
-        `状态：${a.status}；负责人：${a.owner}；所属模块：${a.module}`,
-      ].join('\n'),
-      keywords: `${a.interfaceId} ${a.path} ${a.method} ${a.module} ${a.name}`,
-      route: `/projects/${DEFAULT_PROJECT_CODE}/interfaces?open=${a.interfaceId}`,
-    });
-  });
-
-  // 6) 变更记录
-  changeRecords.forEach((c) => {
-    items.push({
-      key: `change:${c.changeNo}`,
-      type: 'change',
-      code: c.changeNo,
-      title: c.summary,
-      subtitle: `${c.changeType} · ${c.author} · ${c.status} · ${c.createdAt.slice(0, 10)}`,
-      body: [
-        `为什么改：${c.reason}`,
-        `需求来源：${c.source}`,
-        `需求提出人：${c.requester}`,
-        `代码改动人：${c.author}`,
-        `评审人：${c.reviewer || '待指定'}`,
-        `Commit：${c.commitHash}（分支 ${c.branch}）`,
-        `受影响接口：${c.affectedApis.join('、')}`,
-        c.affectedPages?.length ? `受影响页面：${c.affectedPages.join('、')}` : '',
-        c.breaking ? '破坏性变更' : '',
-        c.notes ? `注意事项与已知坑：${c.notes}` : '',
-      ]
-        .filter(Boolean)
-        .join('\n'),
-      keywords: `${c.changeNo} ${c.commitHash} ${c.branch} ${c.affectedApis.join(' ')} ${c.changeType}`,
-      route: `/projects/${DEFAULT_PROJECT_CODE}/changes?open=${c.changeNo}`,
-    });
-  });
-
-  // 7) 运维手册
-  opsRunbooks.forEach((r) => {
-    items.push({
-      key: `runbook:${r.id}`,
-      type: 'runbook',
-      code: `RUNBOOK-${r.id}`,
-      title: r.title,
-      subtitle: `运维手册 · ${r.category} · 严重度${r.severity} · ${r.owner}`,
-      body: r.content,
-      keywords: `运维手册 runbook ${r.category} ${r.title} ${r.severity}`,
-      route: `/projects/${DEFAULT_PROJECT_CODE}/ops?open=${r.id}`,
-    });
-  });
-
-  // 8) 字段字典：遍历每个接口档案上的 fields
-  interfaceArchives.forEach((a) => {
-    (a.fields ?? []).forEach((f) => {
-      items.push({
-        key: `field:${a.interfaceId}:${f.name}`,
-        type: 'field',
-        code: `FIELD-${f.name}`,
-        title: f.name,
-        subtitle: `字段 · ${f.type} · ${f.required ? '必填' : '选填'} · ${a.name}`,
-        body: `${f.description}（所属接口：${a.name} ${a.interfaceId}）`,
-        keywords: `字段字典 参数 ${f.name} ${a.interfaceId} ${a.name}`,
-        route: `/projects/${DEFAULT_PROJECT_CODE}/interfaces?open=${a.interfaceId}`,
-      });
-    });
-  });
-
-  // 9) 业务链路
-  businessFlows.forEach((f) => {
-    items.push({
-      key: `flow:${f.id}`,
-      type: 'flow',
-      code: f.id,
-      title: f.name,
-      subtitle: `业务链路 · ${f.steps.length}个环节`,
-      body: [
-        f.summary,
-        ...f.steps.map(
-          (s) => `${s.label}：${s.desc}${s.interfaceId ? `（接口 ${s.interfaceId}）` : ''}${s.changeNo ? `（变更 ${s.changeNo}）` : ''}`,
-        ),
-      ].join('\n'),
-      keywords: `${f.id} 业务链路 流程 链路 ${f.steps.map((s) => s.label).join(' ')}`,
-      route: `/projects/${DEFAULT_PROJECT_CODE}/flows`,
-    });
-  });
-
-  return items.map((i) => ({ ...i, projectCode: DEFAULT_PROJECT_CODE }));
+  return { sig: storageSig(), items, changes, interfaces, runbooks, flows, projectNames };
 }
 
-const INDEX: KnowledgeItem[] = buildKnowledgeIndex();
+let cache: IndexBundle | null = null;
+
+function getBundle(): IndexBundle {
+  const sig = storageSig();
+  if (!cache || cache.sig !== sig) {
+    cache = buildBundle();
+  }
+  return cache;
+}
+
+/** 手动失效缓存（导入/删除/更新档案后调用，也可依赖签名自动失效） */
+export function invalidateKnowledgeIndex() {
+  cache = null;
+}
 
 /** 停用词：问句里的虚词与高频疑问词，避免拉低检索精度 */
 const STOP_WORDS = new Set([
@@ -244,18 +323,24 @@ const STOP_WORDS = new Set([
   '是什么', '是谁', '怎么改', '怎么用', '是什么原因', '为什么改', '吗', '呢', '的', '了', '和', '与', '及',
 ]);
 
-/** 分词：英文/编号按词切分（并拆出编号分段），中文取整段 + 相邻二字bigram */
+/** 分词：英文/编号按词切分（拆编号分段 + 驼峰），中文取整段 + 相邻二字bigram */
 export function tokenize(text: string): string[] {
-  const lower = text.toLowerCase();
   const tokens = new Set<string>();
-  for (const m of lower.matchAll(/[a-z0-9][a-z0-9_\-./]*/g)) {
-    const t = m[0];
-    if (t.length >= 2) tokens.add(t);
-    t.split(/[_\-./]/).forEach((seg) => {
+  for (const m of text.matchAll(/[A-Za-z0-9][A-Za-z0-9_\-./]*/g)) {
+    const raw = m[0];
+    const lower = raw.toLowerCase();
+    if (lower.length >= 2) tokens.add(lower);
+    lower.split(/[_\-./]/).forEach((seg) => {
       if (seg.length >= 2) tokens.add(seg);
     });
+    // 驼峰拆分：engineerScheduleRecord -> engineer / schedule / record
+    raw.split(/(?=[A-Z])/).forEach((part) => {
+      const p = part.toLowerCase().replace(/[^a-z0-9]/g, '');
+      if (p.length >= 2) tokens.add(p);
+    });
   }
-  for (const m of lower.matchAll(/[\u4e00-\u9fa5]+/g)) {
+  const lowerAll = text.toLowerCase();
+  for (const m of lowerAll.matchAll(/[\u4e00-\u9fa5]+/g)) {
     const seg = m[0];
     if (seg.length === 1) {
       tokens.add(seg);
@@ -270,21 +355,36 @@ export function tokenize(text: string): string[] {
   return [...tokens];
 }
 
-/** 文档频率：用于IDF加权，让"接口"这类到处都有的词降权、"压缩"这类稀缺词升权 */
-const DF = (() => {
+/** 归一化接口路径：模板变量统一成 :p，去掉 query 与尾部斜杠 */
+export function normalizeApiPath(p: string): string {
+  let s = (p ?? '').trim();
+  s = s.replace(/^https?:\/\/[^/]+/i, '');
+  s = s.split('?')[0].split('#')[0];
+  s = s.replace(/\$\{[^}]+\}|\{[^}]+\}/g, ':p');
+  s = s.replace(/\/+/g, '/');
+  if (s.length > 1) s = s.replace(/\/+$/, '');
+  return s.toLowerCase();
+}
+
+/** 从查询里抽出路径片段（如 /engineerScheduleRecord/list） */
+function extractPathTokens(q: string): string[] {
+  const out = new Set<string>();
+  for (const m of q.matchAll(/\/[A-Za-z0-9_\-/{}$:.]+/g)) {
+    const n = normalizeApiPath(m[0]);
+    if (n.length >= 3) out.add(n);
+  }
+  return [...out];
+}
+
+/** 文档频率（IDF 加权） */
+function buildDf(items: KnowledgeItem[]): Map<string, number> {
   const df = new Map<string, number>();
-  for (const item of INDEX) {
-    const haystack = `${item.title} ${item.keywords} ${item.subtitle} ${item.body}`.toLowerCase();
+  for (const item of items) {
+    const haystack = `${item.title} ${item.keywords} ${item.subtitle} ${item.body}`;
     const seen = new Set(tokenize(haystack));
     seen.forEach((t) => df.set(t, (df.get(t) ?? 0) + 1));
   }
   return df;
-})();
-
-function idf(token: string): number {
-  const df = DF.get(token) ?? 0;
-  if (df === 0) return 0;
-  return Math.log(1 + INDEX.length / (1 + df)) + 0.25;
 }
 
 export interface SearchHit extends KnowledgeItem {
@@ -318,9 +418,10 @@ function buildSnippet(item: KnowledgeItem, matched: string[]): string {
 }
 
 /**
- * 统一检索：字段加权（标题 > 编号/关键词 > 副标题 > 正文）+ IDF + 整句命中加分
+ * 统一检索：字段加权（标题 > 编号/关键词 > 副标题 > 正文）+ 路径精确命中 + IDF + 整句命中加分
  * @param query 用户输入
  * @param opts.type 限定类型（默认全类型）
+ * @param opts.project 限定项目编码（默认全部项目）
  */
 export function searchKnowledge(
   query: string,
@@ -328,11 +429,24 @@ export function searchKnowledge(
 ): SearchHit[] {
   const q = query.trim().toLowerCase();
   if (!q) return [];
+  const bundle = getBundle();
   const tokens = tokenize(q).filter((t) => t.length >= 2 && !STOP_WORDS.has(t));
+  const pathTokens = extractPathTokens(q);
   const { type = 'all', limit = 30, project } = opts;
 
+  // 路径类查询（如 /engineerScheduleRecord/list）即使分词后为空也要能命中
+  if (tokens.length === 0 && pathTokens.length === 0) return [];
+
+  const df = buildDf(bundle.items);
+  const total = bundle.items.length;
+  const idf = (token: string): number => {
+    const d = df.get(token) ?? 0;
+    if (d === 0) return 0;
+    return Math.log(1 + total / (1 + d)) + 0.25;
+  };
+
   const hits: SearchHit[] = [];
-  for (const item of INDEX) {
+  for (const item of bundle.items) {
     if (type !== 'all' && item.type !== type) continue;
     if (project && item.projectCode !== project) continue;
     const title = item.title.toLowerCase();
@@ -354,6 +468,23 @@ export function searchKnowledge(
     if (body.includes(q)) {
       score += 7;
       matched.add(q);
+    }
+
+    // 接口路径命中（精确 / 后缀匹配）
+    if (item.apiPath) {
+      const np = normalizeApiPath(item.apiPath);
+      for (const pt of pathTokens) {
+        if (np === pt) {
+          score += 60;
+          matched.add(pt);
+        } else if (np.endsWith(pt) || pt.endsWith(np)) {
+          score += 34;
+          matched.add(pt);
+        } else if (np.includes(pt) || pt.includes(np)) {
+          score += 16;
+          matched.add(pt);
+        }
+      }
     }
 
     for (const t of tokens) {
@@ -408,18 +539,16 @@ export interface AnswerResult {
   citations: AnswerCitation[];
 }
 
-const changeByNo = new Map<string, ChangeRecord>(changeRecords.map((c) => [c.changeNo, c]));
-const interfaceById = new Map<string, InterfaceArchive>(interfaceArchives.map((a) => [a.interfaceId, a]));
-
 function toCitation(item: KnowledgeItem): AnswerCitation {
   return { key: item.key, type: item.type, code: item.code, label: item.title, route: item.route };
 }
 
 function answerFromItem(item: KnowledgeItem): AnswerResult {
+  const bundle = getBundle();
   const citations = [toCitation(item)];
   switch (item.type) {
     case 'change': {
-      const c = changeByNo.get(item.code);
+      const c = bundle.changes.get(mapKey(item.projectCode, item.code));
       if (!c) break;
       return {
         answer: `变更 ${c.changeNo}「${c.summary}」\n\n为什么改：${c.reason}`,
@@ -432,15 +561,23 @@ function answerFromItem(item: KnowledgeItem): AnswerResult {
       };
     }
     case 'interface': {
-      const a = interfaceById.get(item.code);
+      const a = bundle.interfaces.get(mapKey(item.projectCode, item.code));
       if (!a) break;
+      const fields = a.fields ?? [];
       return {
         answer: `${a.name}（${a.method} ${a.path}，${a.interfaceId}）\n\n${a.summary}`,
         bullets: [
           `业务规则：${a.detailRules}`,
+          fields.length > 0
+            ? `字段（${fields.length} 个）：${fields
+                .slice(0, 12)
+                .map((f) => `${f.name}（${f.type}${f.required ? '，必填' : '，选填'}${f.description ? `，${f.description}` : ''}）`)
+                .join('；')}${fields.length > 12 ? ` 等 ${fields.length} 个` : ''}`
+            : '字段字典：暂未解析到字段',
           `调用了：${a.calls.join('、') || '无'}；被谁调用：${a.calledBy.join('、') || '无'}`,
           `关联数据表：${a.relatedTables.join('、') || '无'}；负责人：${a.owner}`,
-        ],
+          a.sourceFile ? `源码位置：${a.sourceFile}` : '',
+        ].filter(Boolean),
         citations,
       };
     }
@@ -459,7 +596,7 @@ function answerFromItem(item: KnowledgeItem): AnswerResult {
     case 'runbook':
       return {
         answer: `运维手册「${item.title}」：${item.subtitle.split(' · ')[1] ?? ''}`,
-        bullets: item.body.split(/[；;]/).map((s) => s.trim()).filter(Boolean).slice(0, 6),
+        bullets: item.body.split(/[；;\n]/).map((s) => s.trim()).filter(Boolean).slice(0, 6),
         citations,
       };
     case 'flow':
@@ -468,6 +605,8 @@ function answerFromItem(item: KnowledgeItem): AnswerResult {
         bullets: item.body.split('\n').slice(1),
         citations,
       };
+    case 'page':
+      return { answer: `前端页面 ${item.title}`, bullets: item.body.split('\n'), citations };
     case 'module':
       return { answer: `模块「${item.title}」：${item.body}`, bullets: [], citations };
     case 'field':
@@ -479,35 +618,42 @@ function answerFromItem(item: KnowledgeItem): AnswerResult {
 }
 
 /**
- * 本地问答：先检索，再按命中类型做结构化抽取；命中不足时明确说"没找到"，绝不编造。
+ * 本地问答：先在当前项目检索，未命中再跨项目检索；按命中类型做结构化抽取；命中不足时明确说"没找到"，绝不编造。
  */
-export function answerQuestion(query: string): AnswerResult {
+export function answerQuestion(query: string, projectCode?: string): AnswerResult {
   const q = query.trim();
   if (!q) {
     return { answer: '请输入你想了解的业务逻辑、接口、变更或运维问题。', bullets: [], citations: [] };
   }
-  const hits = searchKnowledge(q, { limit: 5 });
+  let hits = searchKnowledge(q, { limit: 5, project: projectCode });
+  let crossProject = false;
+  if (hits.length === 0 && projectCode) {
+    hits = searchKnowledge(q, { limit: 5 });
+    crossProject = hits.length > 0;
+  }
   if (hits.length === 0) {
     return {
       answer: `没有在追溯库中找到与「${q}」直接相关的内容。`,
       bullets: [
-        '可以换一个更具体的词：接口名/接口ID、变更编号、commit hash、模块名、术语。',
-        '试试搜：上下文压缩、流式问答、权限、RRF、回滚、限流。',
+        '可以换一个更具体的词：接口路径（如 /xxx/list）、接口名、变更编号、commit hash、模块名、术语。',
+        '如果项目刚导入，可到「接口档案」页确认是否已解析出接口；也可以让我重新分析补全档案。',
       ],
       citations: [],
     };
   }
   const primary = hits[0];
   const result = answerFromItem(primary);
-  // 补充其他相关条目作为引用（最多4条），便于继续追溯
   const extra = hits
     .filter((h) => h.key !== primary.key)
     .slice(0, 3)
     .map(toCitation);
-  return { ...result, citations: [...result.citations, ...extra] };
+  const prefix = crossProject
+    ? `在项目「${primary.projectName}」（${primary.projectCode}）中找到相关内容：\n\n`
+    : '';
+  return { ...result, answer: prefix + result.answer, citations: [...result.citations, ...extra] };
 }
 
-// ---------- 规则巡检（对应"巡检智能体"的离线可计算版） ----------
+// ---------- 规则巡检 ----------
 
 export interface InspectionFinding {
   id: string;
@@ -517,84 +663,120 @@ export interface InspectionFinding {
   route?: string;
 }
 
-/** 基于档案数据的确定性巡检：找出缺变更、缺评审、缺字段字典等档案缺口 */
-export function runInspection(): InspectionFinding[] {
+/** 基于档案数据的确定性巡检：找出缺变更、缺评审、缺字段字典等档案缺口（支持按项目巡检） */
+export function runInspection(projectCode?: string): InspectionFinding[] {
   const findings: InspectionFinding[] = [];
+  const projects = getAllProjects().filter((p) => !projectCode || p.projectCode === projectCode);
 
-  // 1) 有档案但没有任何变更记录的接口
-  const apisWithoutChange = interfaceArchives.filter(
-    (a) => !changeRecords.some((c) => c.affectedApis.includes(a.interfaceId)),
-  );
-  if (apisWithoutChange.length > 0) {
-    findings.push({
-      id: 'ins-api-no-change',
-      level: 'info',
-      title: `${apisWithoutChange.length}个接口档案没有关联任何变更记录`,
-      detail: `${apisWithoutChange.map((a) => `${a.interfaceId} ${a.name}`).join('、')}。可能是确实未改动过，也可能是变更登记时漏填了受影响接口。`,
-      route: `/projects/${DEFAULT_PROJECT_CODE}/interfaces`,
-    });
-  }
+  for (const p of projects) {
+    const code = p.projectCode;
+    const scope = getProjectScope(code);
+    if (!scope) continue;
+    const base = `/projects/${code}`;
+    const { interfaces, changes, runbooks, flows } = scope;
 
-  // 2) 缺少评审人的变更
-  const changesWithoutReviewer = changeRecords.filter((c) => !c.reviewer);
-  changesWithoutReviewer.forEach((c) => {
-    findings.push({
-      id: `ins-reviewer-${c.changeNo}`,
-      level: 'warn',
-      title: `变更 ${c.changeNo} 缺少评审人`,
-      detail: `${c.summary}（${c.status}）。按生产机制，变更记录发布前必须有评审人把关。`,
-      route: `/projects/${DEFAULT_PROJECT_CODE}/changes?open=${c.changeNo}`,
-    });
-  });
+    if (interfaces.length === 0) {
+      findings.push({
+        id: `ins-no-api-${code}`,
+        level: 'warn',
+        title: `「${p.projectName}」还没有解析出接口档案`,
+        detail: '可以重新导入（本地文件夹 / GitHub 地址），或在助手面板让智能体分析项目并补全档案。',
+        route: `${base}/interfaces`,
+      });
+    }
 
-  // 3) 缺少"注意事项"的变更
-  const changesWithoutNotes = changeRecords.filter((c) => !c.notes);
-  if (changesWithoutNotes.length > 0) {
-    findings.push({
-      id: 'ins-notes',
-      level: 'info',
-      title: `${changesWithoutNotes.length}条变更未登记注意事项与已知坑`,
-      detail: changesWithoutNotes.map((c) => c.changeNo).join('、'),
-      route: `/projects/${DEFAULT_PROJECT_CODE}/changes`,
-    });
-  }
+    // 1) 有档案但没有任何变更记录的接口
+    const apisWithoutChange = interfaces.filter(
+      (a) => !changes.some((c) => c.affectedApis.includes(a.interfaceId)),
+    );
+    if (apisWithoutChange.length > 0) {
+      findings.push({
+        id: `ins-api-no-change-${code}`,
+        level: 'info',
+        title: `「${p.projectName}」${apisWithoutChange.length}个接口没有关联任何变更记录`,
+        detail: `${apisWithoutChange.slice(0, 10).map((a) => `${a.interfaceId} ${a.name}`).join('、')}${apisWithoutChange.length > 10 ? ` 等 ${apisWithoutChange.length} 个` : ''}。可能是确实未改动过，也可能是变更登记时漏填了受影响接口。`,
+        route: `${base}/interfaces`,
+      });
+    }
 
-  // 4) 字段字典覆盖不足
-  const apisWithoutFields = interfaceArchives.filter((a) => (a.fields?.length ?? 0) === 0);
-  if (apisWithoutFields.length > 0) {
-    findings.push({
-      id: 'ins-fields',
-      level: 'info',
-      title: `${apisWithoutFields.length}/${interfaceArchives.length}个接口还没有字段字典`,
-      detail: `以下接口还没有字段字典：${apisWithoutFields.map((a) => a.interfaceId).join('、')}。建议从 DTO/OpenAPI 自动同步生成后人工补业务含义。`,
-      route: `/projects/${DEFAULT_PROJECT_CODE}/interfaces`,
-    });
-  }
+    // 2) 缺少评审人的变更（聚合为一条）
+    const changesWithoutReviewer = changes.filter((c) => !c.reviewer);
+    if (changesWithoutReviewer.length > 0) {
+      findings.push({
+        id: `ins-reviewer-${code}`,
+        level: 'warn',
+        title: `「${p.projectName}」${changesWithoutReviewer.length}条变更缺少评审人`,
+        detail: `${changesWithoutReviewer.slice(0, 8).map((c) => c.changeNo).join('、')}${changesWithoutReviewer.length > 8 ? ` 等 ${changesWithoutReviewer.length} 条` : ''}。按生产机制，变更发布前必须有评审人把关。`,
+        route: `${base}/changes`,
+      });
+    }
 
-  // 5) 变更未登记受影响页面
-  const changesWithoutPages = changeRecords.filter((c) => !c.affectedPages || c.affectedPages.length === 0);
-  if (changesWithoutPages.length > 0) {
-    findings.push({
-      id: 'ins-pages',
-      level: 'info',
-      title: `${changesWithoutPages.length}条变更未登记受影响页面`,
-      detail: `受影响接口已登记，但前端页面维度缺失：${changesWithoutPages.map((c) => c.changeNo).join('、')}。接手前端排查时会缺一条线索。`,
-      route: `/projects/${DEFAULT_PROJECT_CODE}/changes`,
-    });
+    // 3) 缺少"注意事项"的变更
+    const changesWithoutNotes = changes.filter((c) => !c.notes);
+    if (changesWithoutNotes.length > 0) {
+      findings.push({
+        id: `ins-notes-${code}`,
+        level: 'info',
+        title: `「${p.projectName}」${changesWithoutNotes.length}条变更未登记注意事项与已知坑`,
+        detail: changesWithoutNotes.slice(0, 10).map((c) => c.changeNo).join('、') + (changesWithoutNotes.length > 10 ? ' 等' : ''),
+        route: `${base}/changes`,
+      });
+    }
+
+    // 4) 字段字典覆盖不足
+    const apisWithoutFields = interfaces.filter((a) => (a.fields?.length ?? 0) === 0);
+    if (apisWithoutFields.length > 0) {
+      findings.push({
+        id: `ins-fields-${code}`,
+        level: 'info',
+        title: `「${p.projectName}」${apisWithoutFields.length}/${interfaces.length}个接口还没有字段字典`,
+        detail: `以下接口还没有字段字典：${apisWithoutFields.slice(0, 10).map((a) => a.interfaceId).join('、')}${apisWithoutFields.length > 10 ? ' 等' : ''}。`,
+        route: `${base}/interfaces`,
+      });
+    }
+
+    // 5) 缺业务链路 / 运维手册
+    if (flows.length === 0 && interfaces.length > 0) {
+      findings.push({
+        id: `ins-flows-${code}`,
+        level: 'info',
+        title: `「${p.projectName}」还没有业务链路`,
+        detail: '可以重新导入（自动按前端页面/模块生成链路），或让助手分析补全。',
+        route: `${base}/flows`,
+      });
+    }
+    if (runbooks.length === 0) {
+      findings.push({
+        id: `ins-runbooks-${code}`,
+        level: 'info',
+        title: `「${p.projectName}」还没有运维手册`,
+        detail: '导入时已按启动步骤自动生成基础手册，也可让助手分析补全发布/监控/回滚手册。',
+        route: `${base}/ops`,
+      });
+    }
   }
 
   return findings;
 }
 
-/** 知识库规模统计（用于展示检索底座覆盖度） */
-export function knowledgeStats(): { total: number; byType: Partial<Record<KnowledgeType, number>> } {
+/** 知识库规模统计（支持按项目统计） */
+export function knowledgeStats(projectCode?: string): { total: number; byType: Partial<Record<KnowledgeType, number>> } {
+  const bundle = getBundle();
   const byType: Partial<Record<KnowledgeType, number>> = {};
-  INDEX.forEach((i) => {
+  let total = 0;
+  bundle.items.forEach((i) => {
+    if (projectCode && i.projectCode !== projectCode) return;
+    total++;
     byType[i.type] = (byType[i.type] ?? 0) + 1;
   });
-  return { total: INDEX.length, byType };
+  return { total, byType };
 }
 
+/** 某项目当前是否有可检索的知识 */
+export function projectKnowledgeCount(projectCode?: string | null): number {
+  if (!projectCode) return getBundle().items.length;
+  return getBundle().items.filter((i) => i.projectCode === projectCode).length;
+}
 
 // ---------- 问题追溯：用户提一个问题，快速回答"之前改过吗？相关业务逻辑是什么？" ----------
 
@@ -611,13 +793,13 @@ export interface TraceResult {
   /** 是否找到相关变更 */
   hasChanges: boolean;
   /** 最近一次相关变更 */
-  latestChange?: { changeNo: string; summary: string; author: string; date: string };
+  latestChange?: { changeNo: string; summary: string; author: string; date: string; projectCode?: string };
   groups: TraceGroup[];
 }
 
 /** 分组展示顺序：先回答"是否改过"，再回答"相关业务逻辑/链路/术语/运维" */
 const TRACE_GROUP_ORDER: KnowledgeType[] = [
-  'change', 'interface', 'flow', 'term', 'adr', 'module', 'runbook', 'field', 'project',
+  'change', 'interface', 'page', 'flow', 'term', 'adr', 'module', 'runbook', 'field', 'project',
 ];
 
 /**
@@ -626,7 +808,12 @@ const TRACE_GROUP_ORDER: KnowledgeType[] = [
  */
 export function traceQuestion(query: string, projectCode?: string): TraceResult {
   const q = query.trim();
-  const hits = q ? searchKnowledge(q, { limit: 40, project: projectCode }) : [];
+  let hits = q ? searchKnowledge(q, { limit: 40, project: projectCode }) : [];
+  let crossProject = false;
+  if (q && hits.length === 0 && projectCode) {
+    hits = searchKnowledge(q, { limit: 40 });
+    crossProject = hits.length > 0;
+  }
 
   const groups: TraceGroup[] = [];
   for (const type of TRACE_GROUP_ORDER) {
@@ -634,9 +821,10 @@ export function traceQuestion(query: string, projectCode?: string): TraceResult 
     if (list.length > 0) groups.push({ type, label: KNOWLEDGE_TYPE_META[type].label, hits: list });
   }
 
+  const bundle = getBundle();
   const changeHits = hits.filter((h) => h.type === 'change');
   const relatedChanges = changeHits
-    .map((h) => changeByNo.get(h.code))
+    .map((h) => bundle.changes.get(mapKey(h.projectCode, h.code)))
     .filter((c): c is ChangeRecord => Boolean(c))
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   const latestChange = relatedChanges[0];
@@ -649,7 +837,10 @@ export function traceQuestion(query: string, projectCode?: string): TraceResult 
   } else if (hits.length > 0) {
     verdict = `没有找到与「${q}」直接相关的变更记录；找到 ${hits.length} 条相关业务档案，建议从接口规则或业务链路入手确认是否从未改动过。`;
   } else {
-    verdict = `没有找到与「${q}」相关的变更或业务档案。可以换一个更具体的词（接口名、功能名、报错现象、术语）再试。`;
+    verdict = `没有找到与「${q}」相关的变更或业务档案。可以换一个更具体的词（接口路径、接口名、功能名、报错现象、术语）再试。`;
+  }
+  if (crossProject && hits[0]) {
+    verdict = `（跨项目命中：${hits[0].projectName}）` + verdict;
   }
 
   return {
@@ -662,8 +853,14 @@ export function traceQuestion(query: string, projectCode?: string): TraceResult 
           summary: latestChange.summary,
           author: latestChange.author,
           date: latestChange.createdAt.slice(0, 10),
+          projectCode: latestChange.projectCode,
         }
       : undefined,
     groups,
   };
+}
+
+/** 供默认项目回退使用（内置项目被删除时返回第一个可用项目） */
+export function firstAvailableProjectCode(): string | undefined {
+  return getAllProjects()[0]?.projectCode ?? DEFAULT_PROJECT_CODE;
 }
