@@ -8,7 +8,7 @@ export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'DELETE' | 'PATCH';
 /** 变更记录：追溯系统的核心对象 */
 export interface ChangeRecord {
   id: number;
-  /** 所属项目编码（对应 ProjectArchive.projectCode），缺省视为当前样例项目 */
+  /** 所属项目编码（对应 ProjectArchive.projectCode），缺省视为当前项目 */
   projectCode?: string;
   changeNo: string;
   summary: string;

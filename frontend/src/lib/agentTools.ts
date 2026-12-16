@@ -10,7 +10,7 @@ import { hybridSearch } from '@/lib/rag';
 import {
   getAllProjects, getProjectScope, getProject, type ProjectScope,
 } from '@/lib/project';
-import { isBuiltinProject, saveUserArchive, updateProject } from '@/lib/projectStore';
+import { saveUserArchive, updateProject } from '@/lib/projectStore';
 import { isAdmin } from '@/lib/auth';
 import type { AdrItem, BusinessFlow, OpsRunbook } from '@/types';
 
@@ -235,7 +235,7 @@ export const AGENT_TOOLS = [
       name: 'save_project_analysis',
       description:
         '把分析结果写入项目档案（自动补全/更新）。仅在用户明确要求写入且已通过界面二次确认授权、当前账号为管理员时才可成功；禁止自行决定写入。' +
-        '只传需要更新的字段；flows / runbooks 传入会替换该项目原有的业务链路 / 运维手册；内置示例项目不可修改。',
+        '只传需要更新的字段；flows / runbooks 传入会替换该项目原有的业务链路 / 运维手册。',
       parameters: {
         type: 'object',
         properties: {
@@ -520,7 +520,7 @@ export async function executeTool(name: string, rawArgs: Record<string, unknown>
             projectCode: code,
             query,
             hits: [],
-            note: '该项目档案里没有源码线索（可能是旧版本导入或内置示例）；请重新导入本地文件夹/GitHub 项目以扫描源码关键词。',
+            note: '该项目档案里没有源码线索（可能是旧版本导入）；请重新导入本地文件夹/GitHub 项目以扫描源码关键词。',
           }),
         };
       }
@@ -813,9 +813,6 @@ export async function executeTool(name: string, rawArgs: Record<string, unknown>
       const project = getProject(code);
       if (!project) {
         return { ok: false, summary: `写入失败：项目 ${code} 不存在`, content: JSON.stringify({ error: `项目 ${code} 不存在` }) };
-      }
-      if (isBuiltinProject(code)) {
-        return { ok: false, summary: '写入失败：内置示例项目不可修改', content: JSON.stringify({ error: '内置示例项目（water-kb-rag）是只读样例，不能写入；请对导入/新建的项目调用' }) };
       }
       const written: string[] = [];
 

@@ -186,7 +186,7 @@ export function Sidebar({ code }: { code: string | null }) {
                   <div className="px-2 pb-1 pt-1.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground/70">
                     切换项目（{summaries.length}）
                   </div>
-                  <div className="max-h-[60vh] space-y-0.5 overflow-y-auto overscroll-contain">
+                  <div className="max-h-[260px] space-y-0.5 overflow-y-auto overscroll-contain">
                     {summaries.map((s) => {
                       const active = s.project.projectCode === code;
                       return (

@@ -1,43 +1,13 @@
 /**
- * 项目仓库：内置样例项目（mock）+ 用户在浏览器里新建/导入的项目（localStorage 持久化）。
- * 后端就绪后，这一层替换为 /api/projects 的读写即可，页面组件不用改。
+ * 项目仓库：只保存用户新建/导入的真实项目（localStorage 离线缓存，服务端 user_data_store 持久化）。
+ * 系统不提供任何内置样例项目。
  */
-import {
-  projectArchives,
-  interfaceArchives,
-  changeRecords,
-  opsRunbooks,
-  businessFlows,
-  dataTables,
-} from '@/api/mock';
 import type {
   ProjectArchive, ArchiveStatus, ModuleItem, AdrItem, ArchitectureChain, FrontendPageArchive,
   InterfaceArchive, ChangeRecord, OpsRunbook, BusinessFlow, CodeEvidence, DataTableArchive, ProjectDbConfig,
 } from '@/types';
 
 const STORAGE_KEY = 'trace-user-projects';
-const HIDDEN_KEY = 'trace-deleted-projects';
-const OVERRIDE_KEY = 'trace-builtin-overrides';
-
-/** 内置样例项目的本地覆盖（如从数据库同步后的 dataTables / dbConfig），不修改 mock 源数据 */
-function readOverrides(): Record<string, Partial<ProjectArchive>> {
-  try {
-    const raw = localStorage.getItem(OVERRIDE_KEY);
-    if (!raw) return {};
-    const obj = JSON.parse(raw);
-    return obj && typeof obj === 'object' ? (obj as Record<string, Partial<ProjectArchive>>) : {};
-  } catch {
-    return {};
-  }
-}
-
-function writeOverrides(map: Record<string, Partial<ProjectArchive>>) {
-  try {
-    localStorage.setItem(OVERRIDE_KEY, JSON.stringify(map));
-  } catch {
-    // 忽略
-  }
-}
 
 /** 新建项目表单 */
 export interface CreateProjectInput {
@@ -91,60 +61,34 @@ function writeStore(list: ProjectArchive[]) {
   }
 }
 
-/** 被用户删除的内置样例项目编码（内置项目也可删除，记录在这里以便恢复） */
-function readHidden(): string[] {
-  try {
-    const raw = localStorage.getItem(HIDDEN_KEY);
-    if (!raw) return [];
-    const list = JSON.parse(raw);
-    return Array.isArray(list) ? list.filter((x): x is string => typeof x === 'string') : [];
-  } catch {
-    return [];
-  }
-}
-
-function writeHidden(list: string[]) {
-  try {
-    localStorage.setItem(HIDDEN_KEY, JSON.stringify(list));
-  } catch {
-    // 忽略
-  }
-}
-
-/** 内置样例项目编码列表（来自 mock） */
+/** 兼容旧调用：系统不再提供内置样例项目 */
 export function builtinProjectCodes(): string[] {
-  return projectArchives.map((p) => p.projectCode);
+  return [];
 }
 
-export function isBuiltinProject(code: string): boolean {
-  return projectArchives.some((p) => p.projectCode === code);
+/** 兼容旧调用：所有项目都是用户新建/导入的真实项目 */
+export function isBuiltinProject(_code: string): boolean {
+  return false;
 }
 
-/** 被删除的内置样例项目（用于「恢复示例项目」） */
+/** 兼容旧调用：不再有可恢复的内置样例项目 */
 export function getDeletedBuiltinProjects(): ProjectArchive[] {
-  const hidden = new Set(readHidden());
-  return projectArchives.filter((p) => hidden.has(p.projectCode));
+  return [];
 }
 
-/** 恢复全部被删除的内置样例项目 */
+/** 兼容旧调用：不再有可恢复的内置样例项目 */
 export function restoreBuiltinProjects() {
-  writeHidden([]);
+  // 无操作
 }
 
-/** 用户自建/导入的项目 */
+/** 用户自建/导入的项目（按创建时间倒序） */
 export function getUserProjects(): ProjectArchive[] {
-  return readStore();
+  return readStore().sort((a, b) => (b.createdAt ?? '').localeCompare(a.createdAt ?? ''));
 }
 
-/** 全部项目：内置样例在前（已删除的内置样例不返回，应用本地覆盖），自建项目按创建时间倒序在后 */
+/** 全部项目：只返回用户新建/导入的真实项目 */
 export function getAllProjects(): ProjectArchive[] {
-  const hidden = new Set(readHidden());
-  const overrides = readOverrides();
-  const user = getUserProjects().sort((a, b) => (b.createdAt ?? '').localeCompare(a.createdAt ?? ''));
-  const builtin = projectArchives
-    .filter((p) => !hidden.has(p.projectCode))
-    .map((p) => (overrides[p.projectCode] ? { ...p, ...overrides[p.projectCode], projectCode: p.projectCode, id: p.id } : p));
-  return [...builtin, ...user];
+  return getUserProjects();
 }
 
 export function isUserProject(code: string): boolean {
@@ -185,24 +129,8 @@ export function createProject(input: CreateProjectInput): ProjectArchive {
   return project;
 }
 
-/** 更新项目档案字段（智能体补全档案、人工编辑、从数据库同步数据表时使用）；内置样例写入本地覆盖 */
+/** 更新项目档案字段（智能体补全档案、人工编辑、从数据库同步数据表时使用） */
 export function updateProject(code: string, patch: Partial<ProjectArchive>): ProjectArchive | null {
-  if (isBuiltinProject(code)) {
-    const base = projectArchives.find((p) => p.projectCode === code);
-    if (!base) return null;
-    const overrides = readOverrides();
-    const merged: ProjectArchive = {
-      ...base,
-      ...(overrides[code] ?? {}),
-      ...patch,
-      projectCode: base.projectCode,
-      id: base.id,
-    };
-    if (patch.modules) merged.moduleCount = patch.modules.length;
-    overrides[code] = merged;
-    writeOverrides(overrides);
-    return merged;
-  }
   const list = readStore();
   const idx = list.findIndex((p) => p.projectCode === code);
   if (idx < 0) return null;
@@ -281,7 +209,7 @@ function writeArchives(map: Record<string, UserArchive>) {
   }
 }
 
-/** 读取自建项目/导入项目的档案（内置样例不从这里读） */
+/** 读取项目档案 */
 export function getUserArchive(code: string): UserArchive {
   const a = readArchives()[code];
   return {
@@ -305,17 +233,9 @@ export function saveUserArchive(code: string, archive: Partial<UserArchive>) {
   writeArchives(map);
 }
 
-/** 删除项目：自建项目直接移除；内置样例项目记录到隐藏列表（可恢复），同时清理其档案 */
+/** 删除项目：从列表移除并清理其档案 */
 export function deleteProject(code: string) {
-  if (isBuiltinProject(code)) {
-    const hidden = readHidden();
-    if (!hidden.includes(code)) {
-      hidden.push(code);
-      writeHidden(hidden);
-    }
-  } else {
-    writeStore(readStore().filter((p) => p.projectCode !== code));
-  }
+  writeStore(readStore().filter((p) => p.projectCode !== code));
   const map = readArchives();
   if (map[code]) {
     delete map[code];
@@ -323,29 +243,20 @@ export function deleteProject(code: string) {
   }
 }
 
-/** 兼容旧调用：删除项目（现在内置样例也可删除） */
+/** 兼容旧调用：删除项目 */
 export function deleteUserProject(code: string) {
   deleteProject(code);
 }
 
 /** 项目规模统计（与 lib/project.ts 的 listProjectSummaries 同口径） */
 export function scopeCounts(code: string) {
-  const def = projectArchives[0].projectCode;
-  if (code !== def) {
-    const a = getUserArchive(code);
-    return {
-      interfaces: a.interfaces.length,
-      changes: a.changes.length,
-      runbooks: a.runbooks.length,
-      flows: a.flows.length,
-      tables: 0,
-    };
-  }
+  const a = getUserArchive(code);
+  const tables = readStore().find((p) => p.projectCode === code)?.dataTables?.length ?? 0;
   return {
-    interfaces: interfaceArchives.filter((a) => (a.projectCode ?? def) === code).length,
-    changes: changeRecords.filter((c) => (c.projectCode ?? def) === code).length,
-    runbooks: opsRunbooks.filter((r) => (r.projectCode ?? def) === code).length,
-    flows: businessFlows.filter((f) => (f.projectCode ?? def) === code).length,
-    tables: dataTables.length,
+    interfaces: a.interfaces.length,
+    changes: a.changes.length,
+    runbooks: a.runbooks.length,
+    flows: a.flows.length,
+    tables,
   };
 }

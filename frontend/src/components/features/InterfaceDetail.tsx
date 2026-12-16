@@ -256,7 +256,6 @@ export function InterfaceDetail({
                           <span className="text-[11px] text-muted-foreground">{formatDateTime(c.createdAt)}</span>
                         </span>
                         <span className="mt-1 block text-[13px] font-medium leading-5">{c.summary}</span>
-                        <span className="mt-0.5 line-clamp-1 block text-xs text-muted-foreground">{c.reason}</span>
                       </span>
                       <ChevronRight className="mt-1 h-3.5 w-3.5 shrink-0 text-muted-foreground/40 transition-transform group-hover:translate-x-0.5 group-hover:text-primary" />
                     </button>

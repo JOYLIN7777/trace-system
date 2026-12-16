@@ -1,18 +1,8 @@
 /**
  * 项目上下文：追溯系统以「项目」为第一层入口。
- * 项目来源 = 内置样例（mock）+ 用户新建/导入（localStorage，见 projectStore.ts）。
+ * 项目只来自用户新建/导入的真实项目（见 projectStore.ts）。
  * 进入某个项目后，所有档案/搜索/导读都限定在该项目范围内。
  */
-import {
-  projectArchives,
-  interfaceArchives,
-  changeRecords,
-  opsRunbooks,
-  businessFlows,
-  guideSteps,
-  selfCheckItems,
-  dataTables,
-} from '@/api/mock';
 import { getAllProjects, getUserProjects, getUserArchive } from '@/lib/projectStore';
 
 export { getAllProjects, getUserProjects };
@@ -31,7 +21,8 @@ import type {
   DataTableArchive,
 } from '@/types';
 
-export const DEFAULT_PROJECT_CODE = projectArchives[0]?.projectCode ?? 'water-kb-rag';
+/** 兜底项目：当前用户第一个真实项目；没有导入任何项目时为空 */
+export const DEFAULT_PROJECT_CODE = getUserProjects()[0]?.projectCode ?? '';
 
 /** 项目内路由前缀，如 /projects/water-kb-rag */
 export function projectBase(code: string): string {
@@ -55,8 +46,7 @@ export interface ProjectScope {
 }
 
 /**
- * 非内置项目（用户新建/导入）没有手写的导读与自测题，这里按项目自身数据生成一套通用 8 步导读，
- * 保证每个项目都能按同样顺序读完，而不是显示空白。
+ * 按项目自身数据生成一套通用 8 步导读，保证每个项目都能按同样顺序读完，而不是显示空白。
  */
 function buildGenericGuide(project: ProjectArchive, scope: Omit<ProjectScope, 'guideSteps' | 'selfChecks'>): GuideStep[] {
   const base = `/projects/${project.projectCode}`;
@@ -171,31 +161,20 @@ export function getProjectScope(code: string | undefined): ProjectScope | null {
   const project = getProject(code);
   if (!project) return null;
   const projectCode = project.projectCode;
-  const isDefault = projectCode === DEFAULT_PROJECT_CODE;
-
-  // 内置样例读 mock 数据；自建/导入项目读其专属档案（本地文件夹导入、GitHub 导入写入）
-  const userArchive = isDefault ? null : getUserArchive(projectCode);
+  const archive = getUserArchive(projectCode);
   const baseScope = {
     project,
-    interfaces: isDefault
-      ? interfaceArchives.filter((a) => (a.projectCode ?? DEFAULT_PROJECT_CODE) === projectCode)
-      : userArchive!.interfaces,
-    changes: isDefault
-      ? changeRecords.filter((c) => (c.projectCode ?? DEFAULT_PROJECT_CODE) === projectCode)
-      : userArchive!.changes,
-    runbooks: isDefault
-      ? opsRunbooks.filter((r) => (r.projectCode ?? DEFAULT_PROJECT_CODE) === projectCode)
-      : userArchive!.runbooks,
-    flows: isDefault
-      ? businessFlows.filter((f) => (f.projectCode ?? DEFAULT_PROJECT_CODE) === projectCode)
-      : userArchive!.flows,
-    tables: project.dataTables && project.dataTables.length > 0 ? project.dataTables : isDefault ? dataTables : [],
+    interfaces: archive.interfaces,
+    changes: archive.changes,
+    runbooks: archive.runbooks,
+    flows: archive.flows,
+    tables: project.dataTables ?? [],
   };
 
   return {
     ...baseScope,
-    guideSteps: isDefault ? guideSteps : buildGenericGuide(project, baseScope),
-    selfChecks: isDefault ? selfCheckItems : [],
+    guideSteps: buildGenericGuide(project, baseScope),
+    selfChecks: [],
   };
 }
 

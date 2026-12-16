@@ -167,7 +167,7 @@ export default function ProjectGuide() {
         {selfChecks.length === 0 ? (
           <WikiEmpty
             title="该项目还没有自测题"
-            hint="自测题目前来自内置样例项目；自建/导入项目可以打开知识助手，让它围绕核心接口、变更与运维手册出几道自测题。"
+            hint="可以打开知识助手，让它围绕核心接口、变更与运维手册出几道自测题。"
           />
         ) : (
           <ol className="space-y-4">

@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { WikiPage, WikiSection, WikiEmpty } from '@/components/wiki/WikiPage';
-import { getProjectScope, DEFAULT_PROJECT_CODE } from '@/lib/project';
+import { getProjectScope } from '@/lib/project';
 import { updateProject } from '@/lib/projectStore';
 import { dataTablesFromInspect, inspectDatabase, maskDbUrl } from '@/lib/dbInspect';
 import { cn } from '@/lib/utils';
@@ -92,21 +92,13 @@ export default function ProjectArchitecture() {
   })();
   const hasDiagram = frontendPages.length > 0 || interfaces.length > 0 || tables.length > 0;
 
-  /** 技术分层：内置样例用预置分层；自建/导入项目按项目自身的档案字段生成 */
-  const isDefault = code === DEFAULT_PROJECT_CODE;
+  /** 技术分层：全部来自项目自身档案 */
   const deps = project.dependencies ?? [];
-  const layers: Array<{ label: string; value: string }> = isDefault
-    ? [
-        { label: '前端', value: 'React 18 · Ant Design · Vite' },
-        { label: '后端', value: 'Spring Boot 3.4.5 · Java 17 · Spring AI 1.0.x' },
-        { label: '检索与存储', value: 'Elasticsearch 8.13（文本 + 1024维向量）· PostgreSQL 16 · Redis 7' },
-        { label: '模型与解析', value: 'DashScope 通义千问 qwen-plus（对话）+ text-embedding-v3（向量）· Apache Tika 3.2 / POI 5.4' },
-      ]
-    : [
-        { label: '技术栈', value: project.techStack.length > 0 ? project.techStack.join(' · ') : '未填写' },
-        { label: '外部依赖', value: deps.length > 0 ? deps.join(' · ') : '未填写' },
-        { label: '访问入口', value: project.accessEntry || '未填写' },
-      ];
+  const layers: Array<{ label: string; value: string }> = [
+    { label: '技术栈', value: project.techStack.length > 0 ? project.techStack.join(' · ') : '未填写' },
+    { label: '外部依赖', value: deps.length > 0 ? deps.join(' · ') : '未填写' },
+    { label: '访问入口', value: project.accessEntry || '未填写' },
+  ];
 
   const toc = [
     { id: 'diagram', label: '架构图' },

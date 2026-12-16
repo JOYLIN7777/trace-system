@@ -1054,7 +1054,7 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
             </DialogTitle>
             <DialogDescription className="text-xs leading-relaxed">
               本次提问包含档案写入意图。同意后，本轮允许智能体调用写入工具，可能更新当前项目的项目描述、架构、依赖、启动步骤、术语、架构决策、业务链路与运维手册，结果会保存到服务端数据库并同步。
-              写入只作用于当前项目（{projectName ?? projectCode ?? '当前项目'}），内置示例项目仍然只读。
+              写入只作用于当前项目（{projectName ?? projectCode ?? '当前项目'}）。
             </DialogDescription>
           </DialogHeader>
           <div className="mt-3 rounded-md border bg-muted/40 p-2.5 text-[12px] leading-relaxed">

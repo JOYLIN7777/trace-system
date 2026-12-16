@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   ArrowRight, Network, GitCommitHorizontal, BookOpenText, Workflow,
-  Search, Plus, Trash2, FolderOpen, X, AlertTriangle, Github, RotateCcw,
+  Search, Plus, Trash2, FolderOpen, X, AlertTriangle, Github,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { WikiPage } from '@/components/wiki/WikiPage';
@@ -13,9 +13,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { listProjectSummaries, type ProjectSummary } from '@/lib/project';
-import {
-  deleteProject, getDeletedBuiltinProjects, restoreBuiltinProjects,
-} from '@/lib/projectStore';
+import { deleteProject } from '@/lib/projectStore';
 import { invalidateKnowledgeIndex } from '@/lib/knowledge';
 import { removeProjectRag } from '@/lib/rag';
 import { CreateProjectDialog } from '@/components/features/CreateProjectDialog';
@@ -47,7 +45,6 @@ export default function ProjectList() {
   const [deleting, setDeleting] = useState<ProjectSummary | null>(null);
 
   const summaries = useMemo(() => listProjectSummaries(), [version]);
-  const deletedBuiltins = useMemo(() => getDeletedBuiltinProjects(), [version]);
 
   const totals = useMemo(
     () =>
@@ -86,22 +83,14 @@ export default function ProjectList() {
     if (!deleting) return;
     const code = deleting.project.projectCode;
     const name = deleting.project.projectName;
-    const builtin = !deleting.custom;
     deleteProject(code);
     invalidateKnowledgeIndex();
     void removeProjectRag(code);
     setDeleting(null);
     setVersion((v) => v + 1);
     toast.success(`已删除项目：${name}`, {
-      description: builtin ? '示例项目已从列表移除，可随时点「恢复示例项目」找回' : '自建/导入项目的档案已一并移除',
+      description: '项目信息与档案已一并移除',
     });
-  }
-
-  function restoreBuiltin() {
-    restoreBuiltinProjects();
-    invalidateKnowledgeIndex();
-    setVersion((v) => v + 1);
-    toast.success('已恢复内置示例项目');
   }
 
   const hasFilter = keyword.trim().length > 0 || filter !== 'all';
@@ -170,15 +159,6 @@ export default function ProjectList() {
             })}
           </div>
           <span className="ml-auto flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-            {deletedBuiltins.length > 0 && (
-              <button
-                onClick={restoreBuiltin}
-                className="inline-flex items-center gap-1 rounded-full border border-primary/30 bg-primary/5 px-2.5 py-1 text-[11px] font-medium text-primary transition-colors hover:bg-primary/10"
-                title={`恢复被删除的示例项目：${deletedBuiltins.map((p) => p.projectName).join('、')}`}
-              >
-                <RotateCcw className="h-3 w-3" /> 恢复示例项目（{deletedBuiltins.length}）
-              </button>
-            )}
             <span>显示 {visible.length} / {summaries.length} 个</span>
             <Button variant="outline" size="sm" className="gap-1.5" onClick={() => openCreate('local')}>
               <FolderOpen className="h-3.5 w-3.5" /> 本地文件夹导入
@@ -225,11 +205,6 @@ export default function ProjectList() {
                   }}
                 >
                   清除筛选
-                </Button>
-              )}
-              {summaries.length === 0 && deletedBuiltins.length > 0 && (
-                <Button variant="outline" size="sm" className="mt-4 gap-1.5" onClick={restoreBuiltin}>
-                  <RotateCcw className="h-3.5 w-3.5" /> 恢复示例项目（{deletedBuiltins.length}）
                 </Button>
               )}
             </div>
@@ -361,7 +336,7 @@ export default function ProjectList() {
 
         <footer className="mt-8 flex flex-wrap items-center justify-between gap-2 border-t pt-4 text-[11px] leading-5 text-muted-foreground">
           <span>
-            全部项目（含内置示例 water-kb-rag）都支持删除：内置示例删除后可用上方「恢复示例项目」找回，自建/导入项目保存在服务端数据库（user_data_store 表，本机浏览器作离线缓存），删除后不可恢复。
+            这里只展示真实项目（本地/GitHub 导入或手工创建），不提供内置示例；项目保存在服务端数据库（user_data_store 表，本机浏览器作离线缓存），删除后不可恢复。
           </span>
           <span className="flex items-center gap-3">
             <button onClick={() => openCreate('github')} className="font-medium text-primary hover:underline">GitHub 地址导入</button>
@@ -392,9 +367,7 @@ export default function ProjectList() {
             </DialogTitle>
             <DialogDescription className="text-xs leading-relaxed">
               确定删除「{deleting?.project.projectName}」（{deleting?.project.projectCode}）吗？
-              {deleting && !deleting.custom
-                ? '这是内置示例项目：删除后会从列表移除并清空其档案，可随时点「恢复示例项目」找回。'
-                : '该项目的项目信息与档案会从服务端数据库移除（同时清理本机缓存），操作不可撤销。'}
+              该项目的项目信息与档案会从服务端数据库移除（同时清理本机缓存），操作不可撤销。
             </DialogDescription>
           </DialogHeader>
           <div className="mt-4 flex justify-end gap-2">

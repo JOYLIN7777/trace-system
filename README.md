@@ -392,6 +392,27 @@ cd backend && mvn -DskipTests compile   # 已通过
 ### 验证
 - 新增 `smoke14.ts`（16 项）验证前端档案、项目隔离、写入权限、追问去重与提示词隔离；全量 9 个冒烟脚本共 156 项全部通过。Docker 重建前端后 8088 `/login` 返回 200，产物含本轮新文案。
 
+## 第十五轮新增：列表降噪、去掉内置样例与业务链路改为流程图
+
+### 列表与显示细节
+- `InterfaceDetail`「关联变更」页签只保留编号 / 状态 / 时间 / 标题，移除整段 `reason` 正文，详情点进去再看。
+- `Badge` 的 `warning` 变体原来用 `text-warning-foreground`（白字）配 `bg-warning/10`（浅橙底），几乎看不清；改为 `border-warning/25 bg-warning/10 text-warning`，所有琥珀色徽标（含「关联数据表」）恢复可读。
+- `Sidebar` 切换项目浮层列表高度由 `max-h-[60vh]` 改为 `max-h-[260px]`（约 6 条），项目再多也只在浮层内滚动，不会撑满屏幕。
+
+### 去掉所有内置样例
+- `projectStore.ts` / `project.ts` 不再读取 `api/mock.ts`：项目列表只返回用户本地 / GitHub 导入或手工创建的项目；`getProjectScope` 统一从 `trace-user-archives` 读取档案并生成通用 8 步导读。
+- 兼容函数 `builtinProjectCodes` / `isBuiltinProject` / `getDeletedBuiltinProjects` / `restoreBuiltinProjects` 保留为空实现，`ProjectList` 移除「恢复示例项目」入口与相关文案；`ProjectArchitecture` 的技术分层、`ProjectGuide` 的自测题提示、`agentTools` / `agent.ts` / `AiAssistant` 中的「内置项目只读」说明全部去掉。
+- 服务端 `user_data_store` 里的真实项目（当前为 `sz-h5-vue2`）不受影响；前端 bundle 从 1.4MB 降到 587KB（样例档案被 tree-shake）。
+- 冒烟夹具 `seed.ts` 把原样例档案当作「用户导入的真实项目」写入档案库，保证检索 / 工具 / RAG / 隔离测试仍按真实项目路径验证。
+
+### 业务链路改为「概览 → 流程图 → 下钻」
+- `ProjectFlows` 从纵向长列表重写为三层：每条链路先显示一句话概述、入口 / 出口接口与最近变更时间；主干把环节横向排成流程节点（序号 + 阶段标签 + 标题 + 一行说明 + 关联编号），节点间箭头连接、超宽横向滚动；默认不展示详细说明，点节点才在下方展开完整 `desc` 与「查看接口档案 / 查看变更记录」按钮，点第二下收起。
+- 阶段标签由环节名推断（触发 / 校验 / 检索 / 存储 / 生成 / 输出 / 处理），只作定位辅助，不改动档案数据；右侧目录仍按链路锚点快速跳转。
+
+### 验证
+- 新增 `smoke15.ts`（18 项）验证无内置样例、真实项目档案、链路数据结构与阶段推断；smoke、smoke_agent、smoke9–smoke14 全部回归通过，合计 155 项。`smoke_import` 为真实 GitHub API 用例，本轮复跑时遇到匿名访问限流（每小时 60 次）中断，与代码改动无关。
+- `npm run build` 通过，Docker 重建前端并部署，8088 `/login` 200，产物含「点击上方任一环节」「只展示真实项目」，不再含「恢复示例项目」。
+
 ## 已清理的旧文件
 
 当前架构为"项目列表 + 左侧页面树侧栏 + 9 个独立主题页（另加源码线索页）+ 右侧本页目录 + 右侧固定助手面板"。历次重构中删除的旧文件：

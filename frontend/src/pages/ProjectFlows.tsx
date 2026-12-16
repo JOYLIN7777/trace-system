@@ -1,16 +1,28 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { ArrowRight, GitCommitHorizontal, Network } from 'lucide-react';
+import { ArrowRight, ChevronRight, GitCommitHorizontal, Network, Workflow } from 'lucide-react';
 import { Card } from '@/components/ui/card';
 import { WikiPage, WikiEmpty } from '@/components/wiki/WikiPage';
 import { getProjectScope } from '@/lib/project';
-import { cn } from '@/lib/utils';
+import { formatDateTime, cn } from '@/lib/utils';
 
-/** 业务链路：把分散的接口串成"一条业务怎么跑通"，步骤纵向编号罗列 */
+/** 从环节名推断阶段标签，只用于快速定位，不改变档案本身 */
+export function inferStage(label: string, index: number, total: number): string {
+  if (index === 0) return '触发';
+  if (index === total - 1) return '输出';
+  if (/鉴权|权限|校验|登录|认证|身份/.test(label)) return '校验';
+  if (/检索|查询|解析|抽取|切片|向量|召回|过滤/.test(label)) return '检索';
+  if (/存储|写入|落库|缓存|索引|同步/.test(label)) return '存储';
+  if (/生成|回答|响应|返回|展示|输出/.test(label)) return '生成';
+  return '处理';
+}
+
+/** 业务链路：概览 → 横向流程节点 → 点击下钻详情 */
 export default function ProjectFlows() {
   const { code } = useParams<{ code: string }>();
   const navigate = useNavigate();
   const scope = useMemo(() => getProjectScope(code), [code]);
+  const [active, setActive] = useState<string | null>(null);
 
   if (!scope || !code) {
     return (
@@ -21,9 +33,8 @@ export default function ProjectFlows() {
     );
   }
 
-  const { flows } = scope;
+  const { flows, changes } = scope;
   const base = `/projects/${code}`;
-  /** 右侧快速跳转栏：每条链路一个锚点（多条/长链路时方便定位） */
   const toc = useMemo(
     () =>
       flows.map((flow, fi) => ({
@@ -37,7 +48,7 @@ export default function ProjectFlows() {
     <WikiPage
       eyebrow="业务"
       title="业务链路"
-      lead="把分散的接口串成一条完整的业务：每一步做什么、产出什么，点带编号的标签可直达对应接口档案或变更记录。"
+      lead="先看清一条链路解决什么问题，再顺着节点看懂怎么跑通；点任一环节展开业务说明与关联的档案。"
       meta={<span>{flows.length} 条链路</span>}
       toc={toc}
     >
@@ -47,64 +58,141 @@ export default function ProjectFlows() {
           hint="业务链路把分散的接口串成一条完整业务；后续补充链路档案后，这里会按环节编号逐条列出。"
         />
       ) : (
-      <div className="space-y-5">
-        {flows.map((flow, fi) => (
-          <div key={flow.id} id={`flow-${flow.id}`} className="scroll-mt-24 overflow-hidden rounded-2xl border bg-card">
-            {/* 链路头 */}
-            <div className="flex flex-wrap items-start gap-x-3 gap-y-1 border-b bg-muted/20 px-5 py-4">
-              <span className="mt-0.5 rounded-md bg-primary/10 px-2 py-0.5 font-mono text-[11px] font-semibold text-primary">
-                链路 {String(fi + 1).padStart(2, '0')}
-              </span>
-              <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-baseline gap-2">
-                  <h2 className="text-[15px] font-semibold">{flow.name}</h2>
-                  <span className="text-[11px] text-muted-foreground">{flow.steps.length} 个环节</span>
-                </div>
-                <p className="mt-1 text-xs leading-5 text-muted-foreground">{flow.summary}</p>
-              </div>
-            </div>
+        <div className="space-y-6">
+          {flows.map((flow, fi) => {
+            const total = flow.steps.length;
+            const changeDates = flow.steps
+              .map((s) => s.changeNo)
+              .filter((no): no is string => !!no)
+              .map((no) => changes.find((c) => c.changeNo === no)?.createdAt)
+              .filter((d): d is string => !!d)
+              .sort();
+            const latest = changeDates[changeDates.length - 1];
+            const entry = flow.steps[0]?.interfaceId;
+            const exit = flow.steps[total - 1]?.interfaceId;
 
-            {/* 步骤纵向编号 */}
-            <ol className="px-5 py-4">
-              {flow.steps.map((step, i) => {
-                const isLast = i === flow.steps.length - 1;
-                return (
-                  <li key={i} className={cn('relative flex gap-4', !isLast && 'pb-4')}>
-                    {!isLast && <span className="absolute left-[13px] top-8 bottom-0 w-px bg-border" />}
-                    <span className="relative z-10 flex h-7 w-7 shrink-0 items-center justify-center rounded-full border bg-card text-[11px] font-semibold text-primary">
-                      {i + 1}
+            return (
+              <section key={flow.id} id={`flow-${flow.id}`} className="scroll-mt-24 overflow-hidden rounded-2xl border bg-card">
+                {/* 概览层：一句话讲清 */}
+                <div className="border-b bg-muted/20 px-5 py-4">
+                  <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                    <span className="rounded-md bg-primary/10 px-2 py-0.5 font-mono text-[11px] font-semibold text-primary">
+                      链路 {String(fi + 1).padStart(2, '0')}
                     </span>
-                    <div className="min-w-0 flex-1 pt-0.5">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-[13px] font-medium leading-6">{step.label}</span>
-                        {step.interfaceId && (
+                    <h2 className="text-[15px] font-semibold">{flow.name}</h2>
+                    <span className="text-[11px] text-muted-foreground">{total} 个环节</span>
+                  </div>
+                  <p className="mt-2 text-[13px] leading-6 text-muted-foreground">{flow.summary}</p>
+                  <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-muted-foreground">
+                    {entry && <span>入口 <code className="font-mono text-foreground/80">{entry}</code></span>}
+                    {exit && exit !== entry && <span>出口 <code className="font-mono text-foreground/80">{exit}</code></span>}
+                    {latest && <span>最近变更 {formatDateTime(latest)}</span>}
+                  </div>
+                </div>
+
+                {/* 主干层：横向流程节点 */}
+                <div className="overflow-x-auto overscroll-x-contain px-5 py-4">
+                  <div className="flex min-w-max items-stretch gap-1.5">
+                    {flow.steps.map((step, i) => {
+                      const key = `${flow.id}-${i}`;
+                      const isActive = active === key;
+                      return (
+                        <div key={key} className="flex items-stretch gap-1.5">
+                          {i > 0 && <ChevronRight className="mt-9 h-3.5 w-3.5 shrink-0 text-muted-foreground/50" />}
                           <button
-                            onClick={() => navigate(`${base}/interfaces?open=${encodeURIComponent(step.interfaceId!)}`)}
-                            className="inline-flex items-center gap-1 rounded-md border border-sky-500/30 bg-sky-500/5 px-1.5 py-0.5 font-mono text-[10px] font-medium text-sky-700 transition-colors hover:bg-sky-500/10"
-                            title="查看接口档案"
+                            onClick={() => setActive(isActive ? null : key)}
+                            className={cn(
+                              'w-[164px] shrink-0 rounded-xl border p-3 text-left transition-colors',
+                              isActive
+                                ? 'border-primary/60 bg-primary/[0.06]'
+                                : 'border-border bg-card hover:border-primary/40 hover:bg-primary/[0.03]',
+                            )}
+                            title="点击查看环节详情"
                           >
-                            <Network className="h-2.5 w-2.5" /> {step.interfaceId}
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="flex h-6 w-6 items-center justify-center rounded-full bg-primary/10 font-mono text-[11px] font-semibold text-primary">
+                                {i + 1}
+                              </span>
+                              <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                                {inferStage(step.label, i, total)}
+                              </span>
+                            </div>
+                            <div className="mt-2 line-clamp-2 min-h-[38px] text-[13px] font-medium leading-[19px]">{step.label}</div>
+                            <div className="mt-1.5 line-clamp-2 min-h-[32px] text-[11px] leading-4 text-muted-foreground">
+                              {step.desc || '点击查看详情'}
+                            </div>
+                            <div className="mt-2 flex flex-wrap gap-1">
+                              {step.interfaceId && (
+                                <span className="truncate rounded border border-sky-500/30 bg-sky-500/5 px-1.5 py-0.5 font-mono text-[10px] text-sky-700">
+                                  {step.interfaceId}
+                                </span>
+                              )}
+                              {step.changeNo && (
+                                <span className="truncate rounded border border-primary/30 bg-primary/5 px-1.5 py-0.5 font-mono text-[10px] text-primary">
+                                  {step.changeNo}
+                                </span>
+                              )}
+                            </div>
                           </button>
-                        )}
-                        {step.changeNo && (
-                          <button
-                            onClick={() => navigate(`${base}/changes?open=${encodeURIComponent(step.changeNo!)}`)}
-                            className="inline-flex items-center gap-1 rounded-md border border-primary/30 bg-primary/5 px-1.5 py-0.5 font-mono text-[10px] font-medium text-primary transition-colors hover:bg-primary/10"
-                            title="查看变更记录"
-                          >
-                            <GitCommitHorizontal className="h-2.5 w-2.5" /> {step.changeNo}
-                          </button>
-                        )}
-                      </div>
-                      <p className="mt-0.5 text-[13px] leading-6 text-muted-foreground">{step.desc}</p>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* 下钻层：默认折叠，点节点才展开 */}
+                <div className="border-t px-5 py-3">
+                  {active && active.startsWith(`${flow.id}-`) ? (
+                    (() => {
+                      const index = Number(active.slice(flow.id.length + 1));
+                      const step = flow.steps[index];
+                      if (!step) return null;
+                      return (
+                        <div className="rounded-xl border bg-muted/30 p-4">
+                          <div className="flex flex-wrap items-baseline gap-2">
+                            <span className="font-mono text-[11px] font-semibold text-primary">环节 {index + 1} / {total}</span>
+                            <span className="text-[13px] font-medium">{step.label}</span>
+                            <button
+                              onClick={() => setActive(null)}
+                              className="ml-auto text-[11px] text-muted-foreground hover:text-foreground"
+                            >
+                              收起
+                            </button>
+                          </div>
+                          <p className="mt-2 whitespace-pre-wrap text-[13px] leading-6 text-muted-foreground">
+                            {step.desc || '该环节暂未登记详细说明。'}
+                          </p>
+                          <div className="mt-3 flex flex-wrap gap-2">
+                            {step.interfaceId && (
+                              <button
+                                onClick={() => navigate(`${base}/interfaces?open=${encodeURIComponent(step.interfaceId!)}`)}
+                                className="inline-flex items-center gap-1 rounded-md border border-sky-500/30 bg-sky-500/5 px-2 py-1 font-mono text-[11px] text-sky-700 transition-colors hover:bg-sky-500/10"
+                              >
+                                <Network className="h-3 w-3" /> 查看接口档案 {step.interfaceId}
+                              </button>
+                            )}
+                            {step.changeNo && (
+                              <button
+                                onClick={() => navigate(`${base}/changes?open=${encodeURIComponent(step.changeNo!)}`)}
+                                className="inline-flex items-center gap-1 rounded-md border border-primary/30 bg-primary/5 px-2 py-1 font-mono text-[11px] text-primary transition-colors hover:bg-primary/10"
+                              >
+                                <GitCommitHorizontal className="h-3 w-3" /> 查看变更记录 {step.changeNo}
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })()
+                  ) : (
+                    <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                      <Workflow className="h-3.5 w-3.5" /> 点击上方任一环节，查看说明与关联档案
                     </div>
-                  </li>
-                );
-              })}
-            </ol>
-          </div>
-        ))}
-      </div>
+                  )}
+                </div>
+              </section>
+            );
+          })}
+        </div>
       )}
 
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-muted/30 p-4">
