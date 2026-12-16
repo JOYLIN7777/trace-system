@@ -211,6 +211,8 @@ cd backend && mvn -DskipTests compile   # 已通过
 - 本轮（第十轮：真实 diff + SVN/Git 本地历史 + 上下文摘要 + 向量增量分片）：**26 项全部通过**（真实 `.svn/wc.db` 解析出 100 条版本变更且带改动文件清单、git reflog 解析出提交/作者/分支、统一 diff 解析增删行数与文件名、字段说明无「请求体（@RequestBody） DTO.field：」冗余前缀、`runAgent` 带 `contextSummary` 时插入 system 摘要且保留最近一轮原文、`syncProjectRag` 550 个分块按 120/批分 5 批提交且仅最后一批 `prune=true` + `keepKeys`）；原工具层 23 项、`runAgent` 15 项、真实项目导入 14 项回归全部通过。
 - 本轮（第十一轮：DTO 字段展开 + 数据库读取数据表 + 链接与交互修复）：**19 项全部通过**（YAML/properties 扁平化、`${VAR:default}` 展开、profile 优先级、dynamic-datasource 取 primary、非 PG/MySQL 数据源忽略、URL 密码脱敏；record DTO 字段展开、DTO 继承父类字段合并、`@Schema` 字段注释、Controller 内嵌 record 展开、缺失 DTO 类标注为对象；数据库不可达时回退源码实体推断并标注 `dbNote`）；原工具层 23 项、`runAgent` 15 项、真实项目导入 14 项、第十轮 26 项回归全部通过。Docker 内实测 `POST /api/v1/db/inspect`：连接 `jdbc:postgresql://localhost:5432/waterkb`（自动回退 `host.docker.internal`）读取 `waterkb.public` 19 张真实表；错误密码 / 非支持协议 / MySQL 驱动路径均返回 `ok=false` 与可读错误，未登录返回 401。
 
+- 本轮（第十二轮：页签返回定位 + 导入即时落库 + 交互规范）：**10 项全部通过**（`flushNow` 成功批量写入 `/api/v1/user-data/batch` 且只同步 `trace-*` 业务键、写入同步元数据并标记 `online`；无本地值不发请求；失败返回 `ok=false` 标记 `offline` 并自动重试，重试成功后恢复 `online`）；原工具层 23 项、`runAgent` 15 项、真实项目导入 14 项、第十轮 26 项、第十一轮 19 项回归全部通过。Docker 实测 `/api/v1/user-data` 共 13 行，含 `trace-user-projects`（345923B）、`trace-user-archives`（289453B）、`trace-agent-config`、`trace-ai-chat-v1:*` 等。
+
 ## 智能体使用说明
 
 1. 点任意项目页顶栏「问助手」或项目概览「问助手」打开右侧固定助手面板（原右下角重复的悬浮按钮已移除）；打开时左侧导航自动收起、主内容区自动让位，关闭助手后恢复原折叠状态。助手面板固定在右侧，跳转页面时保持打开，可一边看页面一边追问。
@@ -332,6 +334,23 @@ cd backend && mvn -DskipTests compile   # 已通过
 - **前端**：新增 `lib/dbInspect.ts`——解析 `application*.yml / yaml / properties`（含 `bootstrap*`、`spring.datasource.*`、`druid`、`master` 与 `dynamic-datasource` 取 `primary`）的 `spring.datasource`，展开 `${VAR:default}` 占位符默认值，按 profile 优先级（激活 profile > dev/local > 其他 > 默认）合并，只接受 PostgreSQL/MySQL；导入时（本地文件夹 / GitHub）先调 `/api/v1/db/inspect`，成功则用真实表清单与表注释生成数据表档案（`source: 'db'` + 字段数），失败或无配置回退 `scanDataTables`（`source: 'entity' | 'sql'`），并在导入预览显示 `dbNote`（成功绿色 / 回退灰色）。
 - **架构页“从数据库同步”**：数据表区块右上角新增按钮，弹框可确认/修改 JDBC 连接串、用户名、密码、schema，连接成功写回 `dataTables` 与 `dbConfig`（含最近同步说明与时间），保留已有表的模块/负责人；内置样例项目通过 `trace-builtin-overrides` 本地覆盖写入，不改 mock 源数据。
 - **内置样例数据表更新**：`mock.ts` 的 `dataTables` 更新为 water-kb-rag 真实数据库 `waterkb.public` 的 19 张表（含 `sql_datasource`、`sql_tool`、`user_memory`、`vector_store` 等，字段数来自真实元数据）。
+
+## 第十二轮新增：详情页签返回定位、导入即时落库、下拉框统一、设置入口收敛与弹框固定头部
+
+### 详情页签与返回定位
+- **接口详情 / 变更详情的当前页签写入 URL**：`InterfaceDetail`（`business/relation/fields/changes`）与 `ChangeDetail`（`trace/diff/impact`）的 `Tabs` 由非受控 `defaultValue` 改为受控 `value/onValueChange`，非默认页签写入 `?tab=`（默认值不写，保持地址干净），用函数式 `setSearchParams` + `replace: true`。
+- **返回时回到原页签**：`ProjectInterfaces` / `ProjectChanges` 打开条目时 `next.set('open', ...)` 并 `next.delete('tab')`，关闭时同时删除 `open` 与 `tab`。从接口详情「关联变更」跳到变更详情后点「返回接口 xxx」走 `navigate(-1)`，回到带 `?tab=changes` 的历史地址，自动恢复原页签（变更详情跳受影响接口同理恢复 `?tab=impact`）。
+
+### 导入/创建即时写入服务端数据库
+- **`flushNow(keys?)`**（`lib/sync.ts`）：立即读取 localStorage 中指定键（默认全部待推送键）批量 `POST /api/v1/user-data/batch` 并等待结果；成功写 `trace-sync-meta` 并标记 `online`；失败重新入队并按 `RETRY_DELAYS = [2000, 5000, 15000, 30000]` 自动重试（`retryCount` 计数），同时返回 `{ ok, synced, failed, error }`。
+- **单条推送失败也会重试**：`pushItem` 统一处理 PUT（成功标记 `online`、清重试计数；失败标记 `offline`），`flushKey` 失败后调用 `scheduleRetry`。
+- **`CreateProjectDialog`**：导入（GitHub / 本地文件夹）、创建、导入 JSON 三条路径改为 `async` + `saving` 防重复提交，写入后 `await flushNow([...])`；成功 toast 明确提示「已保存到服务端数据库」，失败提示「已存本机缓存，服务端数据库待同步（原因），稍后自动重试」；预览文案改为“导入后会保存到服务端数据库（user_data_store 表，登录同一账号的不同端口/浏览器自动同步），本机浏览器仅作离线缓存”。
+- **文案统一**：`ProjectList`（删除说明/确认）、`ProjectArchitecture`（数据库连接信息）、`agentTools.ts`（档案写入结果）、`MaintenanceDialog`（系统状态与维护提示）、`AgentSettingsDialog` 均改为说明保存在服务端数据库 `user_data_store` 表、本机浏览器仅作离线缓存。
+
+### 交互规范
+- **统一下拉框组件**：新增 `components/ui/select.tsx`（原生 `<select>` + `appearance-none` + 右侧 `ChevronDown`，`forwardRef`，`className` 可覆盖高度）；`AgentSettingsForm` 的「模型服务商」「向量服务商」由平铺按钮组改为下拉框（向量服务商切换时重置 `baseUrl/model`）。
+- **智能体设置入口收敛**：`AiAssistant` 移除头部齿轮按钮、`AgentSettingsDialog` 渲染、`adminUser/isAdmin` 与「检查智能体设置」按钮；错误提示与欢迎语改为引导至「系统维护 → 智能体设置」（`AgentSettingsDialog` 保留为兼容独立弹窗，主入口为系统维护弹框的 `agent` 页签）。
+- **弹框固定头部、仅内容区滚动**：`CreateProjectDialog`、`MaintenanceDialog`、`AgentSettingsDialog`、`ProjectArchitecture`（从数据库同步）等统一为 `DialogContent` `flex max-h-[88vh] flex-col gap-0 overflow-hidden p-0` + `DialogHeader shrink-0 border-b` + 内容区 `min-h-0 flex-1 overflow-y-auto overscroll-contain`；右上角关闭按钮随 `DialogContent` 固定，不再随内容滚走。
 
 ## 已清理的旧文件
 

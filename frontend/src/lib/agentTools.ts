@@ -934,7 +934,7 @@ export async function executeTool(name: string, rawArgs: Record<string, unknown>
         ok: true,
         summary: `已写入项目档案：${written.join('、')}`,
         link: { label: `查看 ${project.projectName} 概览`, to: `/projects/${code}` },
-        content: JSON.stringify({ projectCode: code, written, message: '已保存到本机浏览器档案，页面数据会在下次渲染时读取到最新内容。' }),
+        content: JSON.stringify({ projectCode: code, written, message: '已保存到服务端数据库档案，页面数据会在下次渲染时读取到最新内容。' }),
       };
     }
 

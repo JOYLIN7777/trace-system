@@ -21,6 +21,7 @@ import { analyzeProjectWithAgent } from '@/lib/archiveEnrich';
 import { isAgentConfigured, loadAgentConfig } from '@/lib/agent';
 import { invalidateKnowledgeIndex } from '@/lib/knowledge';
 import { resolveEmbeddingConfig, syncProjectRag } from '@/lib/rag';
+import { flushNow } from '@/lib/sync';
 import type { ArchiveStatus } from '@/types';
 import { cn } from '@/lib/utils';
 
@@ -268,7 +269,8 @@ function ImportPreviewCard({ preview, enriched }: { preview: ImportPreview; enri
       )}
 
       <p className="mt-3 text-[11px] leading-5 text-muted-foreground">
-        导入后会保存到本机浏览器：项目信息、后端接口档案、前端页面与前后端关联、业务链路、运维手册、术语、架构决策与提交记录；
+        导入后会保存到<strong className="font-medium text-foreground">服务端数据库</strong>（user_data_store 表，登录同一账号的不同端口/浏览器自动同步），本机浏览器仅作离线缓存；
+        保存内容：项目信息、后端接口档案、前端页面与前后端关联、业务链路、运维手册、术语、架构决策与提交记录；
         其余空白档案可点下方「AI 分析补全档案」自动填入。
       </p>
     </div>
@@ -334,6 +336,8 @@ export function CreateProjectDialog({
   const [preview, setPreview] = useState<ImportPreview | null>(null);
   const [enriching, setEnriching] = useState(false);
   const [enriched, setEnriched] = useState(false);
+  /** 正在把导入结果写入服务端数据库（防止重复点击） */
+  const [saving, setSaving] = useState(false);
   const enrichAbortRef = useRef<AbortController | null>(null);
   const folderRef = useRef<HTMLInputElement>(null);
 
@@ -352,6 +356,7 @@ export function CreateProjectDialog({
       setPreview(null);
       setEnriching(false);
       setEnriched(false);
+      setSaving(false);
       enrichAbortRef.current?.abort();
       enrichAbortRef.current = null;
     }
@@ -370,57 +375,74 @@ export function CreateProjectDialog({
     setCodeError(validateProjectCode(v));
   }
 
-  /** 统一落库：创建项目 + 写入导入的全部档案 */
-  function persistImport(p: ImportPreview) {
+  /** 统一落库：创建项目 + 写入导入的全部档案 + 立即写入服务端数据库并等待结果 */
+  async function persistImport(p: ImportPreview) {
+    if (saving) return;
     const err = validateProjectCode(p.projectCode);
     if (err) {
       toast.error(err);
       return;
     }
-    const created = createProject({
-      projectCode: p.projectCode,
-      projectName: p.projectName,
-      owner: p.owner,
-      status: '使用中',
-      description: p.description,
-      techStack: p.techStack,
-      modules: p.modules,
-      setupSteps: p.setupSteps,
-      glossary: p.glossary,
-      dependencies: p.dependencies,
-      accessEntry: p.accessEntry,
-      adrs: p.adrs,
-      architecture: p.architecture,
-      chains: p.chains,
-      frontendPages: p.frontendPages,
-      codeEvidence: p.codeEvidence,
-      dataTables: p.dataTables,
-      dbConfig: p.dbConfig,
-      sourceType: p.sourceType,
-      sourceUrl: p.sourceUrl,
-    });
-    if (
-      p.interfaces.length > 0 || p.changes.length > 0 || p.flows.length > 0 || p.runbooks.length > 0
-    ) {
-      saveUserArchive(created.projectCode, {
-        interfaces: p.interfaces,
-        changes: p.changes,
-        flows: p.flows,
-        runbooks: p.runbooks,
+    setSaving(true);
+    let created: ReturnType<typeof createProject>;
+    try {
+      created = createProject({
+        projectCode: p.projectCode,
+        projectName: p.projectName,
+        owner: p.owner,
+        status: '使用中',
+        description: p.description,
+        techStack: p.techStack,
+        modules: p.modules,
+        setupSteps: p.setupSteps,
+        glossary: p.glossary,
+        dependencies: p.dependencies,
+        accessEntry: p.accessEntry,
+        adrs: p.adrs,
+        architecture: p.architecture,
+        chains: p.chains,
+        frontendPages: p.frontendPages,
+        codeEvidence: p.codeEvidence,
+        dataTables: p.dataTables,
+        dbConfig: p.dbConfig,
+        sourceType: p.sourceType,
+        sourceUrl: p.sourceUrl,
       });
+      if (
+        p.interfaces.length > 0 || p.changes.length > 0 || p.flows.length > 0 || p.runbooks.length > 0
+      ) {
+        saveUserArchive(created.projectCode, {
+          interfaces: p.interfaces,
+          changes: p.changes,
+          flows: p.flows,
+          runbooks: p.runbooks,
+        });
+      }
+      invalidateKnowledgeIndex();
+      // 关键写入：立即写入服务端数据库并等待结果（成功才提示“已保存到数据库”，失败保留本机缓存并自动重试）
+      const saved = await flushNow(['trace-user-projects', 'trace-user-archives']);
+      if (saved.ok) {
+        toast.success(`已导入项目：${created.projectName}`, {
+          description: `已保存到服务端数据库 · 接口 ${p.interfaces.length} 个 · 前端页面 ${p.frontendPages.length} 个 · 链路 ${p.flows.length} 条 · 运维 ${p.runbooks.length} 篇 · 提交 ${p.changes.length} 条`,
+        });
+      } else {
+        toast.warning(`已导入项目：${created.projectName}（已存本机缓存，服务端数据库待同步）`, {
+          description: `写入服务端失败：${saved.error ?? '未知原因'}；稍后会自动重试，也可在「系统维护 → 系统状态」手动同步`,
+        });
+      }
+      // 已配置向量模型时，后台自动把新项目档案写入向量库（失败静默，可稍后在设置里手动同步）
+      if (resolveEmbeddingConfig()) {
+        void syncProjectRag(created.projectCode)
+          .then((r) => toast.success(`向量索引已同步：${created.projectName}`, { description: `${r.chunks} 个分块（${r.model}）` }))
+          .catch(() => {});
+      }
+      onOpenChange(false);
+      onCreated(created.projectCode);
+    } catch (e) {
+      toast.error(`导入失败：${(e as Error).message || '未知错误'}`);
+    } finally {
+      setSaving(false);
     }
-    invalidateKnowledgeIndex();
-    toast.success(`已导入项目：${created.projectName}`, {
-      description: `接口 ${p.interfaces.length} 个 · 前端页面 ${p.frontendPages.length} 个 · 链路 ${p.flows.length} 条 · 运维 ${p.runbooks.length} 篇 · 提交 ${p.changes.length} 条`,
-    });
-    // 已配置向量模型时，后台自动把新项目档案写入向量库（失败静默，可稍后在设置里手动同步）
-    if (resolveEmbeddingConfig()) {
-      void syncProjectRag(created.projectCode)
-        .then((r) => toast.success(`向量索引已同步：${created.projectName}`, { description: `${r.chunks} 个分块（${r.model}）` }))
-        .catch(() => {});
-    }
-    onOpenChange(false);
-    onCreated(created.projectCode);
   }
 
   /** 调大模型分析解析结果并合并进预览（不编造，只补全可推断的档案） */
@@ -429,7 +451,7 @@ export function CreateProjectDialog({
     const cfg = loadAgentConfig();
     if (!isAgentConfigured(cfg)) {
       toast.error('还没有配置大模型', {
-        description: '先打开知识助手 → 右上角齿轮设置接入大模型，再回来点「AI 分析补全档案」。',
+        description: '请管理员先在「系统维护 → 智能体设置」中配置大模型，再回来点「AI 分析补全档案」。',
       });
       return;
     }
@@ -468,7 +490,8 @@ export function CreateProjectDialog({
     }
   }
 
-  function submitCreate() {
+  async function submitCreate() {
+    if (saving) return;
     const codeErr = validateProjectCode(form.projectCode);
     const nameErr = form.projectName.trim() ? null : '项目名称不能为空';
     setCodeError(codeErr);
@@ -488,13 +511,24 @@ export function CreateProjectDialog({
       dependencies: splitList(form.dependencies),
       accessEntry: form.accessEntry.trim(),
     };
-    const p = createProject(input);
-    toast.success(`已创建项目：${p.projectName}`, { description: '已生成通用 8 步导读，后续可在各页面补充档案' });
-    onOpenChange(false);
-    onCreated(p.projectCode);
+    setSaving(true);
+    try {
+      const p = createProject(input);
+      const saved = await flushNow(['trace-user-projects']);
+      toast.success(`已创建项目：${p.projectName}`, {
+        description: saved.ok
+          ? '已保存到服务端数据库，已生成通用 8 步导读，后续可在各页面补充档案'
+          : `已存本机缓存，服务端数据库待同步（${saved.error ?? '服务端不可用'}）`,
+      });
+      onOpenChange(false);
+      onCreated(p.projectCode);
+    } finally {
+      setSaving(false);
+    }
   }
 
-  function submitImport() {
+  async function submitImport() {
+    if (saving) return;
     setJsonError(null);
     const text = jsonText.trim();
     if (!text) {
@@ -508,13 +542,19 @@ export function CreateProjectDialog({
       setJsonError(`JSON 解析失败：${(e as Error).message}`);
       return;
     }
+    setSaving(true);
     try {
       const p = importProject(parsed);
-      toast.success(`已导入项目：${p.projectName}`);
+      const saved = await flushNow(['trace-user-projects']);
+      toast.success(`已导入项目：${p.projectName}`, {
+        description: saved.ok ? '已保存到服务端数据库' : `已存本机缓存，服务端数据库待同步（${saved.error ?? '服务端不可用'}）`,
+      });
       onOpenChange(false);
       onCreated(p.projectCode);
     } catch (e) {
       setJsonError((e as Error).message || '导入失败');
+    } finally {
+      setSaving(false);
     }
   }
 
@@ -570,8 +610,8 @@ export function CreateProjectDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[88vh] w-[94vw] max-w-2xl overflow-y-auto overscroll-contain p-0">
-        <DialogHeader className="border-b p-5 pb-4">
+      <DialogContent className="flex max-h-[88vh] w-[94vw] max-w-2xl flex-col gap-0 overflow-hidden rounded-2xl p-0">
+        <DialogHeader className="shrink-0 border-b p-5 pb-4">
           <DialogTitle className="text-base">新增项目</DialogTitle>
           <DialogDescription className="text-xs leading-5">
             推荐直接导入已有代码：填 GitHub 地址或选本地项目文件夹，自动识别技术栈、模块、后端接口与 DTO 字段、前端页面/路由/API 调用并关联前后端；
@@ -602,6 +642,8 @@ export function CreateProjectDialog({
           </div>
         </DialogHeader>
 
+        {/* 内容区独立滚动，标题栏与右上角关闭按钮固定不动 */}
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
         {mode === 'github' && (
           <div className="space-y-4 p-5">
             <div>
@@ -663,8 +705,9 @@ export function CreateProjectDialog({
 
             <div className="flex items-center justify-end gap-2 border-t pt-4">
               <Button variant="outline" onClick={() => onOpenChange(false)}>取消</Button>
-              <Button disabled={!preview} onClick={() => preview && persistImport(preview)}>
-                <CheckCircle2 className="h-4 w-4" /> 导入并打开
+              <Button disabled={!preview || saving} onClick={() => preview && void persistImport(preview)}>
+                {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />}
+                {saving ? '保存到数据库…' : '导入并打开'}
               </Button>
             </div>
           </div>
@@ -714,8 +757,9 @@ export function CreateProjectDialog({
 
             <div className="flex items-center justify-end gap-2 border-t pt-4">
               <Button variant="outline" onClick={() => onOpenChange(false)}>取消</Button>
-              <Button disabled={!preview} onClick={() => preview && persistImport(preview)}>
-                <CheckCircle2 className="h-4 w-4" /> 导入并打开
+              <Button disabled={!preview || saving} onClick={() => preview && void persistImport(preview)}>
+                {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />}
+                {saving ? '保存到数据库…' : '导入并打开'}
               </Button>
             </div>
           </div>
@@ -867,8 +911,9 @@ export function CreateProjectDialog({
 
             <div className="flex items-center justify-end gap-2 border-t pt-4">
               <Button variant="outline" onClick={() => onOpenChange(false)}>取消</Button>
-              <Button onClick={submitCreate}>
-                <CheckCircle2 className="h-4 w-4" /> 创建项目
+              <Button onClick={() => void submitCreate()} disabled={saving}>
+                {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />}
+                {saving ? '保存到数据库…' : '创建项目'}
               </Button>
             </div>
           </div>
@@ -931,12 +976,13 @@ export function CreateProjectDialog({
 
             <div className="flex items-center justify-end gap-2 border-t pt-4">
               <Button variant="outline" onClick={() => onOpenChange(false)}>取消</Button>
-              <Button onClick={submitImport}>
-                <CheckCircle2 className="h-4 w-4" /> 导入并打开
+              <Button onClick={submitImport} disabled={saving}>
+                {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />} 导入并打开
               </Button>
             </div>
           </div>
         )}
+        </div>
       </DialogContent>
     </Dialog>
   );

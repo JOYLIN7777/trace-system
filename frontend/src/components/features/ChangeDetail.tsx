@@ -1,5 +1,5 @@
 import { lazy, Suspense } from 'react';
-import { useLocation, useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   GitCommitHorizontal, User, CalendarDays, GitBranch, Tag,
   AlertTriangle, FileCode2, Link2, ShieldAlert, FolderGit2, ArrowLeft,
@@ -21,6 +21,9 @@ const typeVariant: Record<ChangeType, 'default' | 'success' | 'warning' | 'destr
 const statusVariant: Record<ChangeStatus, 'success' | 'warning' | 'default' | 'secondary'> = {
   已发布: 'success', 待评审: 'warning', 草稿: 'secondary', 废弃: 'default',
 };
+
+/** 变更详情页签取值（与 URL ?tab= 对应；默认 trace 不写入 URL） */
+const CHANGE_TABS = ['trace', 'diff', 'impact'];
 
 /**
  * 代码对比：取自water-kb-rag真实提交ffbd3b7（TipTap编辑器内核改造）的diff片段。
@@ -109,6 +112,7 @@ export function ChangeDetail({
 }) {
   const navigate = useNavigate();
   const location = useLocation();
+  const [searchParams, setSearchParams] = useSearchParams();
   if (!record) return null;
   const curatedDiff = diffByCommit[record.commitHash];
   const diff = curatedDiff ?? fallbackDiff;
@@ -117,6 +121,20 @@ export function ChangeDetail({
   const isAutoCollected = /git|SVN/i.test(record.source);
   /** 从接口档案等页面跳转过来时带上的返回标签（location.state.backLabel） */
   const backLabel = (location.state as { backLabel?: string } | null)?.backLabel;
+  /** 当前页签写入 URL（?tab=impact 等）：跳到受影响接口后点返回，可回到原来的页签 */
+  const tabParam = searchParams.get('tab') ?? '';
+  const activeTab = CHANGE_TABS.includes(tabParam) ? tabParam : 'trace';
+  const changeTab = (v: string) => {
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        if (v === 'trace') next.delete('tab');
+        else next.set('tab', v);
+        return next;
+      },
+      { replace: true },
+    );
+  };
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -146,7 +164,7 @@ export function ChangeDetail({
 
         {/* 内容 */}
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
-          <Tabs defaultValue="trace" className="p-6">
+          <Tabs value={activeTab} onValueChange={changeTab} className="p-6">
             <TabsList className="w-full justify-start">
               <TabsTrigger value="trace">追溯信息</TabsTrigger>
               <TabsTrigger value="diff">代码对比</TabsTrigger>

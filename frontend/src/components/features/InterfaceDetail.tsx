@@ -1,4 +1,4 @@
-import { useLocation, useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { Panel, PanelGroup, PanelResizeHandle } from 'react-resizable-panels';
 import { ArrowLeft, ArrowRightLeft, Database, User, FileText, FileCode2, GitCommitHorizontal, ChevronRight, Clock } from 'lucide-react';
 import {
@@ -9,6 +9,9 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { getProjectScope } from '@/lib/project';
 import { formatDateTime } from '@/lib/utils';
 import type { ArchiveStatus, ChangeType, FieldDictItem, InterfaceArchive } from '@/types';
+
+/** 接口详情页签取值（与 URL ?tab= 对应；默认 business 不写入 URL） */
+const INTERFACE_TABS = ['business', 'relation', 'fields', 'changes'];
 
 const statusVariant: Record<ArchiveStatus, 'success' | 'secondary' | 'warning'> = {
   使用中: 'success', 废弃: 'secondary', 待下线: 'warning',
@@ -69,9 +72,24 @@ export function InterfaceDetail({
 }) {
   const navigate = useNavigate();
   const location = useLocation();
+  const [searchParams, setSearchParams] = useSearchParams();
   if (!record) return null;
   /** 从变更记录等页面跳转过来时带上的返回标签（location.state.backLabel） */
   const backLabel = (location.state as { backLabel?: string } | null)?.backLabel;
+  /** 当前页签写入 URL（?tab=changes）：跳到关联变更后点返回，可回到原来的「关联变更」页签 */
+  const tabParam = searchParams.get('tab') ?? '';
+  const activeTab = INTERFACE_TABS.includes(tabParam) ? tabParam : 'business';
+  const changeTab = (v: string) => {
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        if (v === 'business') next.delete('tab');
+        else next.set('tab', v);
+        return next;
+      },
+      { replace: true },
+    );
+  };
 
   const fields = fieldDict.length > 0 ? fieldDict : record.fields ?? [];
   const scope = projectCode ? getProjectScope(projectCode) : null;
@@ -105,7 +123,7 @@ export function InterfaceDetail({
         </DialogHeader>
 
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
-          <Tabs defaultValue="business" className="p-6">
+          <Tabs value={activeTab} onValueChange={changeTab} className="p-6">
             <TabsList className="w-full justify-start">
               <TabsTrigger value="business">业务说明</TabsTrigger>
               <TabsTrigger value="relation">关联关系</TabsTrigger>

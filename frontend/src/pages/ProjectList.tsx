@@ -361,7 +361,7 @@ export default function ProjectList() {
 
         <footer className="mt-8 flex flex-wrap items-center justify-between gap-2 border-t pt-4 text-[11px] leading-5 text-muted-foreground">
           <span>
-            全部项目（含内置示例 water-kb-rag）都支持删除：内置示例删除后可用上方「恢复示例项目」找回，自建/导入项目保存在本机浏览器（localStorage），删除后不可恢复。
+            全部项目（含内置示例 water-kb-rag）都支持删除：内置示例删除后可用上方「恢复示例项目」找回，自建/导入项目保存在服务端数据库（user_data_store 表，本机浏览器作离线缓存），删除后不可恢复。
           </span>
           <span className="flex items-center gap-3">
             <button onClick={() => openCreate('github')} className="font-medium text-primary hover:underline">GitHub 地址导入</button>
@@ -394,7 +394,7 @@ export default function ProjectList() {
               确定删除「{deleting?.project.projectName}」（{deleting?.project.projectCode}）吗？
               {deleting && !deleting.custom
                 ? '这是内置示例项目：删除后会从列表移除并清空其档案，可随时点「恢复示例项目」找回。'
-                : '该项目的项目信息与档案会从本机浏览器移除，操作不可撤销。'}
+                : '该项目的项目信息与档案会从服务端数据库移除（同时清理本机缓存），操作不可撤销。'}
             </DialogDescription>
           </DialogHeader>
           <div className="mt-4 flex justify-end gap-2">

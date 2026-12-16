@@ -2,8 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import {
   Sparkles, Send, Bot, User, AlertTriangle, Info, ShieldCheck, ArrowRight,
-  MessageCircleQuestion, ScanSearch, Settings2, Square, Loader2, CheckCircle2,
-  XCircle, MapPin, Wrench, KeyRound, MessageSquarePlus, Copy, Check,
+  MessageCircleQuestion, ScanSearch, Square, Loader2, CheckCircle2,
+  XCircle, MapPin, Wrench, MessageSquarePlus, Copy, Check,
   Globe, X, Database,
 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -21,9 +21,7 @@ import {
 } from '@/lib/agent';
 import { AGENT_PAGES } from '@/lib/agentTools';
 import { DEFAULT_PROJECT_CODE, getAllProjects, getProject } from '@/lib/project';
-import { AgentSettingsDialog } from '@/components/features/AgentSettingsDialog';
 import { MarkdownLite } from '@/components/features/MarkdownLite';
-import { isAdmin } from '@/lib/auth';
 import { cn } from '@/lib/utils';
 
 interface UiMessage {
@@ -119,8 +117,7 @@ function makeWelcome(code: string | null): UiMessage {
     role: 'assistant',
     text: configured
       ? `我是项目知识助手，已接入 ${PROVIDERS[cfg.provider].label}（${cfg.model}）。\n\n可以调用工具查档案、读接口/变更/运维手册、检索源码线索，也能直接把你带到目标页面。对话记录按项目分别保存，切换项目会自动切到该项目的记录。\n\n直接问，或点下面的示例问题。`
-      : `我是项目知识助手，已索引${pname ? `「${pname}」` : '全部项目'}的 ${total} 条追溯档案（接口/变更/业务链路/术语/架构决策/运维/前端页面/源码线索/字段）。\n\n当前是**本地检索模式**：回答抽取自档案原文并附出处，也支持说"打开 XX 页面"直接跳转。对话记录按项目分别保存。\n\n点右上角齿轮接入大模型后，可升级为会调用工具的智能体。`,
-  };
+      : `我是项目知识助手，已索引${pname ? `「${pname}」` : '全部项目'}的 ${total} 条追溯档案（接口/变更/业务链路/术语/架构决策/运维/前端页面/源码线索/字段）。\n\n当前是**本地检索模式**：回答抽取自档案原文并附出处，也支持说"打开 XX 页面"直接跳转。对话记录按项目分别保存。\n\n由管理员在「系统维护 → 智能体设置」配置大模型后，可升级为会调用工具的智能体。`,  };
 }
 
 /** 保留最近多少轮对话原文（其余更早轮次压成摘要，避免上下文无限膨胀） */
@@ -251,8 +248,6 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
   const consumePendingQuestion = useUIStore((s) => s.consumePendingQuestion);
   const navigate = useNavigate();
   const { pathname } = useLocation();
-  /** 智能体 / 向量模型配置由管理员在「系统维护 → 智能体设置」里统一维护 */
-  const adminUser = isAdmin();
 
   /** 当前路由里的项目编码（不在项目内为 null） */
   const projectCode = useMemo(() => {
@@ -272,7 +267,6 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
     return c.messages.length > 0 ? c.messages : [makeWelcome(projectCode)];
   });
   const [config, setConfig] = useState<AgentConfig>(() => loadAgentConfig());
-  const [settingsOpen, setSettingsOpen] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
@@ -288,11 +282,7 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
   const configured = isAgentConfigured(config);
   const embeddingInfo = describeEmbeddingSource();
 
-  // 知识索引按当前项目统计；对话推进后重新计算（智能体可能写入了档案）
-  const stats = useMemo(
-    () => knowledgeStats(projectCode ?? undefined),
-    [projectCode, messages.length, aiOpen],
-  );
+  // 档案巡检发现；对话推进后重新计算（智能体可能写入了档案）
   const findings = useMemo(
     () => runInspection(projectCode ?? undefined),
     [projectCode, tab, messages.length, aiOpen],
@@ -626,15 +616,6 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
               >
                 <MessageSquarePlus className="h-3.5 w-3.5" />
               </button>
-              {adminUser && (
-                <button
-                  onClick={() => setSettingsOpen(true)}
-                  title="智能体设置（管理员）"
-                  className="flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-                >
-                  <Settings2 className="h-3.5 w-3.5" />
-                </button>
-              )}
               <button
                 onClick={() => setAiOpen(false)}
                 title="收起助手"
@@ -824,16 +805,9 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
                         <div className="mt-2 w-full rounded-xl border border-destructive/30 bg-destructive/5 p-3 text-xs leading-relaxed text-destructive">
                           <div className="font-medium">调用失败</div>
                           <div className="mt-1 whitespace-pre-wrap">{m.error}</div>
-                          {adminUser ? (
-                            <button
-                              onClick={() => setSettingsOpen(true)}
-                              className="mt-2 inline-flex items-center gap-1 font-medium underline underline-offset-2"
-                            >
-                              <KeyRound className="h-3 w-3" /> 检查智能体设置
-                            </button>
-                          ) : (
-                            <div className="mt-2 text-[11px]">模型配置由管理员在「账号菜单 → 智能体设置」中统一维护，请联系管理员检查。</div>
-                          )}
+                          <div className="mt-2 text-[11px]">
+                            模型配置由管理员在「系统维护 → 智能体设置」中统一维护，请联系管理员检查。
+                          </div>
                         </div>
                       )}
 
@@ -979,31 +953,6 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
         )}
 
       </aside>
-
-      <AgentSettingsDialog
-        open={settingsOpen}
-        onOpenChange={setSettingsOpen}
-        config={config}
-        projectCode={projectCode}
-        onChange={(c) => {
-          setConfig(c);
-          // 如果对话里只有欢迎语，切换配置后同步刷新欢迎语
-          setMessages((m) => {
-            if (m.length === 1 && m[0].id === 'welcome') {
-              return [
-                {
-                  id: 'welcome',
-                  role: 'assistant',
-                  text: isAgentConfigured(c)
-                    ? `已接入 ${PROVIDERS[c.provider].label}（${c.model}），可以调用工具查档案、读变更/接口/运维手册，也能直接把你带到目标页面。对话记录按项目分别保存。\n\n直接问，或点下面的示例问题。`
-                    : `已切回本地检索模式，${projectName ? `「${projectName}」` : '全部项目'}已索引 ${stats.total} 条追溯档案。可以直接问业务逻辑/接口规则，或说"打开 XX 页面"跳转。`,
-                },
-              ];
-            }
-            return m;
-          });
-        }}
-      />
     </>
   );
 }

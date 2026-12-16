@@ -115,7 +115,15 @@ export default function ProjectChanges() {
           {list.slice(0, limit).map((c) => (
             <button
               key={c.id}
-              onClick={() => setSearchParams({ open: c.changeNo })}
+              onClick={() =>
+                setSearchParams((prev) => {
+                  const next = new URLSearchParams(prev);
+                  next.set('open', c.changeNo);
+                  // 从列表重新打开变更时回到默认页签（追溯信息）
+                  next.delete('tab');
+                  return next;
+                })
+              }
               className="group block w-full rounded-xl border bg-card p-4 text-left transition-all hover:border-primary/40 hover:shadow-card sm:p-5"
             >
               <div className="flex flex-wrap items-center gap-2">
@@ -164,7 +172,21 @@ export default function ProjectChanges() {
         </div>
       )}
 
-      <ChangeDetail record={target} projectCode={code} open={!!target} onOpenChange={(v) => { if (!v) setSearchParams({}); }} />
+      <ChangeDetail
+        record={target}
+        projectCode={code}
+        open={!!target}
+        onOpenChange={(v) => {
+          if (!v) {
+            setSearchParams((prev) => {
+              const next = new URLSearchParams(prev);
+              next.delete('open');
+              next.delete('tab');
+              return next;
+            });
+          }
+        }}
+      />
     </WikiPage>
   );
 }

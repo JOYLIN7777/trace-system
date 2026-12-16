@@ -636,8 +636,8 @@ export default function ProjectArchitecture() {
 
       {/* 从数据库同步弹框 */}
       <Dialog open={dbOpen} onOpenChange={(v) => !dbBusy && setDbOpen(v)}>
-        <DialogContent className="max-w-lg">
-          <DialogHeader>
+        <DialogContent className="flex max-h-[88vh] w-[94vw] max-w-lg flex-col gap-0 overflow-hidden rounded-2xl p-0">
+          <DialogHeader className="shrink-0 border-b bg-card px-6 py-4">
             <DialogTitle className="flex items-center gap-2 text-[16px]">
               <Database className="h-4 w-4 text-primary" /> 从数据库同步数据表
             </DialogTitle>
@@ -645,7 +645,7 @@ export default function ProjectArchitecture() {
               连接代码配置的数据库，读取真实表清单与表注释。仅支持 PostgreSQL / MySQL，只执行只读查询；连接失败不会修改现有数据表。
             </DialogDescription>
           </DialogHeader>
-          <div className="space-y-3">
+          <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain px-6 py-4">
             <div className="space-y-1">
               <label className="text-xs font-medium">JDBC 连接串</label>
               <Input
@@ -681,7 +681,7 @@ export default function ProjectArchitecture() {
               />
             </div>
             <p className="text-[11px] leading-5 text-muted-foreground">
-              部署在 Docker 中时，连接串里的 localhost 会自动尝试宿主机地址 host.docker.internal。连接信息只保存在本机浏览器。
+              部署在 Docker 中时，连接串里的 localhost 会自动尝试宿主机地址 host.docker.internal。连接信息保存在服务端数据库（随项目档案同步，本机浏览器作离线缓存）。
             </p>
             {dbError && (
               <p className="rounded-md border border-destructive/30 bg-destructive/5 px-2.5 py-1.5 text-[12px] leading-5 text-destructive">
@@ -689,7 +689,7 @@ export default function ProjectArchitecture() {
               </p>
             )}
           </div>
-          <div className="flex items-center justify-end gap-2 pt-1">
+          <div className="flex shrink-0 items-center justify-end gap-2 border-t px-6 py-3">
             <Button variant="outline" size="sm" onClick={() => setDbOpen(false)} disabled={dbBusy}>
               取消
             </Button>

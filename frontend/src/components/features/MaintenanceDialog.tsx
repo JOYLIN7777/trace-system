@@ -238,8 +238,9 @@ export function MaintenanceDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[88vh] w-[94vw] max-w-3xl overflow-y-auto overscroll-contain p-0">
-        <DialogHeader className="border-b px-6 py-4">
+      <DialogContent className="flex max-h-[88vh] w-[94vw] max-w-3xl flex-col gap-0 overflow-hidden rounded-2xl p-0">
+        {/* 标题栏固定不动，仅下方内容区滚动 */}
+        <DialogHeader className="shrink-0 border-b bg-card px-6 py-4">
           <DialogTitle className="flex items-center gap-2 text-base">
             <UserCog className="h-4 w-4 text-primary" /> 系统维护
           </DialogTitle>
@@ -253,7 +254,7 @@ export function MaintenanceDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <div className="px-6 pb-6 pt-4">
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-6 pb-6 pt-4">
           {/* 页签 */}
           <div className="mb-5 flex gap-1 rounded-lg bg-muted p-1">
             {tabs.filter((t) => !t.hidden).map((t) => {
@@ -516,9 +517,9 @@ export function MaintenanceDialog({
                   </div>
                   <div className="mt-2 flex items-center gap-2 text-[12px]">
                     {syncState === 'online' ? (
-                      <><CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" /> 已连接服务端，项目/档案/配置/对话自动同步</>
+                      <><CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" /> 已连接服务端数据库，项目/档案/配置/对话已持久化保存</>
                     ) : (
-                      <><AlertTriangle className="h-3.5 w-3.5 text-warning" /> {syncState === 'offline' ? '后端不可用，当前为纯本地模式' : '尚未同步'}</>
+                      <><AlertTriangle className="h-3.5 w-3.5 text-warning" /> {syncState === 'offline' ? '服务端数据库暂不可用，当前写入本机缓存并自动重试' : '尚未同步'}</>
                     )}
                   </div>
                   <Button variant="outline" size="sm" className="mt-3 h-8 gap-1.5" disabled={syncBusy} onClick={() => void runPullSync()}>
@@ -552,7 +553,7 @@ export function MaintenanceDialog({
 
               <div className="rounded-xl border border-dashed bg-muted/20 p-4 text-[11px] leading-5 text-muted-foreground">
                 维护提示：
-                <br />1. 数据同步把浏览器里的项目、档案、模型配置与助手对话保存到服务端，不同端口/浏览器登录同一账号即可共享；
+                <br />1. 项目、档案、模型配置与助手对话保存在服务端数据库（user_data_store 表），登录同一账号的不同端口/浏览器自动共享；本机浏览器仅作离线缓存，导入/创建项目时会立即写入数据库并提示结果；
                 <br />2. 向量索引需要先在「智能体设置 → 向量检索」配置 Embedding 模型，再点「同步全部项目向量」；同步为增量模式，内容未变化的分块会复用已有向量；
                 <br />3. 默认管理员账号 admin 的初始密码由部署时的环境变量 AUTH_DEFAULT_ADMIN_PASSWORD 决定（见 docker-compose.yml / 部署文档），请登录后尽快在「账号安全」中修改。
               </div>

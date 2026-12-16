@@ -5,6 +5,7 @@ import {
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { Select } from '@/components/ui/select';
 import { Badge } from '@/components/ui/badge';
 import {
   PROVIDERS, applyProviderPreset, isAgentConfigured, saveAgentConfig, testAgentConnection,
@@ -148,25 +149,20 @@ export function AgentSettingsForm({
 
   return (
     <div className="space-y-4">
-      {/* 服务商 */}
+      {/* 服务商：下拉框选择，避免平铺按钮占用过多高度 */}
       <div>
         <div className="mb-1.5 text-xs font-medium text-muted-foreground">模型服务商</div>
-        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+        <Select
+          value={draft.provider}
+          onChange={(e) => pickProvider(e.target.value as AgentProvider)}
+          aria-label="模型服务商"
+        >
           {(Object.keys(PROVIDERS) as AgentProvider[]).map((key) => (
-            <button
-              key={key}
-              onClick={() => pickProvider(key)}
-              className={cn(
-                'rounded-lg border px-2.5 py-2 text-left text-xs transition-colors',
-                draft.provider === key
-                  ? 'border-primary bg-primary/5 font-medium text-primary'
-                  : 'bg-card text-muted-foreground hover:border-primary/40 hover:text-foreground',
-              )}
-            >
+            <option key={key} value={key}>
               {PROVIDERS[key].label}
-            </button>
+            </option>
           ))}
-        </div>
+        </Select>
         {preset.hint && <p className="mt-1.5 text-[11px] text-muted-foreground">{preset.hint}</p>}
       </div>
 
@@ -234,22 +230,21 @@ export function AgentSettingsForm({
         </p>
         <div>
           <div className="mb-1.5 text-[11px] font-medium text-muted-foreground">向量服务商（独立配置，可留空）</div>
-          <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+          <Select
+            value={rag.provider}
+            onChange={(e) => {
+              const key = e.target.value as RagUserConfig['provider'];
+              setRag((r) => ({ ...r, provider: key, baseUrl: '', model: '' }));
+            }}
+            aria-label="向量服务商"
+            className="h-8 text-[12px]"
+          >
             {(Object.keys(RAG_PROVIDERS) as RagUserConfig['provider'][]).map((key) => (
-              <button
-                key={key}
-                onClick={() => setRag((r) => ({ ...r, provider: key, baseUrl: '', model: '' }))}
-                className={cn(
-                  'rounded-md border px-2 py-1.5 text-left text-[11px] transition-colors',
-                  rag.provider === key
-                    ? 'border-primary bg-primary/5 font-medium text-primary'
-                    : 'bg-card text-muted-foreground hover:border-primary/40 hover:text-foreground',
-                )}
-              >
+              <option key={key} value={key}>
                 {RAG_PROVIDERS[key].label}
-              </button>
+              </option>
             ))}
-          </div>
+          </Select>
         </div>
         <div className="grid gap-2 sm:grid-cols-2">
           <Input
@@ -379,7 +374,7 @@ export function AgentSettingsForm({
   );
 }
 
-/** 智能体设置弹窗（助手头部齿轮入口，仅管理员可用；普通用户在「账号菜单 → 智能体设置」不可见） */
+/** 智能体设置弹窗（独立弹窗形式，保留兼容；主入口在「系统维护 → 智能体设置」） */
 export function AgentSettingsDialog({
   open,
   onOpenChange,
@@ -396,14 +391,14 @@ export function AgentSettingsDialog({
 }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[88vh] w-[94vw] max-w-lg overflow-y-auto overscroll-contain p-0">
-        <DialogHeader className="border-b p-5 pb-4">
+      <DialogContent className="flex max-h-[88vh] w-[94vw] max-w-lg flex-col gap-0 overflow-hidden rounded-2xl p-0">
+        <DialogHeader className="shrink-0 border-b p-5 pb-4">
           <DialogTitle className="text-base">智能体设置</DialogTitle>
           <DialogDescription className="text-xs leading-5">
-            接入真实大模型（OpenAI 兼容协议，支持工具调用）。配置由管理员统一维护，保存在服务端同步存储（你自己的后端），所有登录用户共用；请勿将后端暴露到公网。
+            接入真实大模型（OpenAI 兼容协议，支持工具调用）。配置由管理员在「系统维护 → 智能体设置」统一维护，保存在服务端数据库，所有登录用户共用；请勿将后端暴露到公网。
           </DialogDescription>
         </DialogHeader>
-        <div className="p-5">
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-5">
           {open && (
             <AgentSettingsForm
               config={config}

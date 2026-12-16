@@ -140,6 +140,8 @@ export default function ProjectInterfaces() {
                 setSearchParams((prev) => {
                   const next = new URLSearchParams(prev);
                   next.set('open', a.interfaceId);
+                  // 从列表重新打开接口时回到默认页签（业务说明）
+                  next.delete('tab');
                   return next;
                 })
               }
@@ -189,6 +191,7 @@ export default function ProjectInterfaces() {
             setSearchParams((prev) => {
               const next = new URLSearchParams(prev);
               next.delete('open');
+              next.delete('tab');
               return next;
             });
           }

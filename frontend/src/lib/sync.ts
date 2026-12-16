@@ -78,7 +78,47 @@ async function fetchJson<T>(url: string, init: RequestInit = {}, timeoutMs = 600
 
 const pending = new Map<string, { payload: string; updatedAt: number }>();
 const timers = new Map<string, number>();
+const retryCount = new Map<string, number>();
+/** 推送失败后的重试间隔（毫秒），用完后不再自动重试，等下次写入或手动同步 */
+const RETRY_DELAYS = [2000, 5000, 15000, 30000];
 let hookInstalled = false;
+
+/** 单条推送：成功返回 true 并标记在线，失败标记离线 */
+async function pushItem(key: string, payload: string, updatedAt: number): Promise<boolean> {
+  try {
+    await fetchJson(
+      `${API_BASE}/${encodeURIComponent(key)}`,
+      { method: 'PUT', body: JSON.stringify({ payload, updatedAt }) },
+      8000,
+    );
+    syncState = 'online';
+    retryCount.delete(key);
+    return true;
+  } catch {
+    syncState = 'offline';
+    return false;
+  }
+}
+
+/** 失败后延迟重试（本地值被新写入覆盖时以最新值为准） */
+function scheduleRetry(key: string) {
+  const n = retryCount.get(key) ?? 0;
+  if (n >= RETRY_DELAYS.length) return;
+  retryCount.set(key, n + 1);
+  const delay = RETRY_DELAYS[n];
+  const old = timers.get(key);
+  if (old) window.clearTimeout(old);
+  timers.set(
+    key,
+    window.setTimeout(() => {
+      timers.delete(key);
+      const cur = localStorage.getItem(key);
+      if (cur == null) return;
+      pending.set(key, { payload: cur, updatedAt: Date.now() });
+      flushKey(key);
+    }, delay),
+  );
+}
 
 function flushKey(key: string) {
   const item = pending.get(key);
@@ -88,11 +128,8 @@ function flushKey(key: string) {
   const meta = readMeta();
   meta[key] = item.updatedAt;
   writeMeta(meta);
-  void fetchJson(`${API_BASE}/${encodeURIComponent(key)}`, {
-    method: 'PUT',
-    body: JSON.stringify({ payload: item.payload, updatedAt: item.updatedAt }),
-  }).catch(() => {
-    // 后端不可用时静默失败：本地数据仍然有效，下次写入/启动时会再次尝试
+  void pushItem(key, item.payload, item.updatedAt).then((ok) => {
+    if (!ok) scheduleRetry(key);
   });
 }
 
@@ -105,6 +142,50 @@ function schedulePush(key: string, value: string) {
     key,
     window.setTimeout(() => flushKey(key), 350),
   );
+}
+
+/**
+ * 立即把指定键（不传则全部待推送键）写入服务端数据库并等待结果。
+ * 用于导入/创建项目等关键写入：成功后可明确提示“已保存到服务端数据库”，失败则保留本地缓存并自动重试。
+ */
+export async function flushNow(keys?: string[]): Promise<{ ok: boolean; synced: number; failed: number; error?: string }> {
+  if (typeof window === 'undefined' || typeof fetch !== 'function' || typeof localStorage === 'undefined') {
+    return { ok: false, synced: 0, failed: 0, error: '当前环境不支持服务端同步' };
+  }
+  const targetKeys = keys && keys.length > 0 ? keys : Array.from(pending.keys());
+  const items: ServerItem[] = [];
+  for (const key of targetKeys) {
+    if (!isSyncKey(key)) continue;
+    const old = timers.get(key);
+    if (old) {
+      window.clearTimeout(old);
+      timers.delete(key);
+    }
+    pending.delete(key);
+    const payload = localStorage.getItem(key);
+    if (payload == null) continue;
+    items.push({ key, payload, updatedAt: Date.now() });
+  }
+  if (items.length === 0) return { ok: true, synced: 0, failed: 0 };
+  try {
+    await fetchJson(`${API_BASE}/batch`, { method: 'POST', body: JSON.stringify({ items }) }, 10000);
+    const meta = readMeta();
+    for (const it of items) {
+      meta[it.key] = it.updatedAt;
+      retryCount.delete(it.key);
+    }
+    writeMeta(meta);
+    syncState = 'online';
+    return { ok: true, synced: items.length, failed: 0 };
+  } catch (e) {
+    syncState = 'offline';
+    // 重新排队，稍后自动重试，避免后端短暂不可用导致数据一直没落库
+    for (const it of items) {
+      pending.set(it.key, { payload: it.payload, updatedAt: it.updatedAt });
+      scheduleRetry(it.key);
+    }
+    return { ok: false, synced: 0, failed: items.length, error: (e as Error).message || '服务端数据库暂不可用' };
+  }
 }
 
 function scheduleDelete(key: string) {
