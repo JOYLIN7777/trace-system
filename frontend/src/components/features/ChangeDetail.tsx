@@ -1,8 +1,9 @@
-import { lazy, Suspense } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import { toast } from 'sonner';
 import {
   GitCommitHorizontal, User, CalendarDays, GitBranch, Tag,
-  AlertTriangle, FileCode2, Link2, ShieldAlert, FolderGit2, ArrowLeft,
+  AlertTriangle, FileCode2, Link2, ShieldAlert, FolderGit2, ArrowLeft, Copy, Plus,
 } from 'lucide-react';
 import { UnifiedDiffView } from '@/components/features/UnifiedDiffView';
 import {
@@ -11,6 +12,8 @@ import {
 import { Badge } from '@/components/ui/badge';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { formatDateTime } from '@/lib/utils';
+import { saveUserArchive, getUserArchive } from '@/lib/projectStore';
+import { flushNow } from '@/lib/sync';
 // CodeMirror体积较大，按需加载：只在打开"代码对比"Tab时才下载
 const CodeDiff = lazy(() => import('@/components/features/CodeDiff').then((m) => ({ default: m.CodeDiff })));
 import type { ChangeRecord, ChangeStatus, ChangeType } from '@/types';
@@ -104,19 +107,67 @@ export function ChangeDetail({
   open,
   onOpenChange,
   projectCode,
+  onDiffSaved,
 }: {
   record: ChangeRecord | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   projectCode?: string;
+  /** 粘贴/保存 diff 后通知父页面刷新档案 */
+  onDiffSaved?: () => void;
 }) {
   const navigate = useNavigate();
   const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
+  const [localDiff, setLocalDiff] = useState(record?.diff ?? '');
+  const [pasteOpen, setPasteOpen] = useState(false);
+  const [diffDraft, setDiffDraft] = useState('');
+  const [diffSaving, setDiffSaving] = useState(false);
+  useEffect(() => {
+    setLocalDiff(record?.diff ?? '');
+    setPasteOpen(false);
+    setDiffDraft('');
+  }, [record?.changeNo, record?.diff]);
   if (!record) return null;
   const curatedDiff = diffByCommit[record.commitHash];
   const diff = curatedDiff ?? fallbackDiff;
-  const unifiedDiff = record.diff?.trim() ?? '';
+  const unifiedDiff = (localDiff || record.diff)?.trim() ?? '';
+  const isSvnChange = /svn/i.test(record.source) || /^r\d+$/.test(record.commitHash);
+  const svnCommand = `svn diff -c ${record.commitHash} . > ${record.commitHash}.patch`;
+
+  /** 把粘贴的 unified diff 写进该项目档案（服务端数据库自动同步），之后即可逐行查看 */
+  async function savePastedDiff() {
+    const text = diffDraft.trim();
+    if (!text) {
+      toast.error('请先粘贴 diff 内容');
+      return;
+    }
+    if (!/^(diff |Index:|--- |\+\+\+ |@@)/m.test(text)) {
+      toast.error('看起来不像 unified diff', { description: '应包含 --- / +++ 或 @@ 行，可用 svn diff -c r534 生成' });
+      return;
+    }
+    if (!projectCode) {
+      toast.error('当前没有项目编码，无法保存 diff');
+      return;
+    }
+    setDiffSaving(true);
+    try {
+      const changes = getUserArchive(projectCode).changes.map((c) =>
+        c.changeNo === record!.changeNo ? { ...c, diff: text.slice(0, 120000) } : c,
+      );
+      saveUserArchive(projectCode, { changes });
+      const saved = await flushNow(['trace-user-archives']);
+      setLocalDiff(text);
+      setPasteOpen(false);
+      setDiffDraft('');
+      toast.success(saved.ok ? 'diff 已保存到服务端数据库' : 'diff 已存本机缓存，服务端数据库待同步', {
+        description: saved.ok ? '现在可以在「代码对比」页签逐行查看' : saved.error,
+      });
+      onDiffSaved?.();
+    } finally {
+      setDiffSaving(false);
+    }
+  }
   const changedFiles = record.changedFiles ?? [];
   const isAutoCollected = /git|SVN/i.test(record.source);
   /** 从接口档案等页面跳转过来时带上的返回标签（location.state.backLabel） */
@@ -154,7 +205,7 @@ export function ChangeDetail({
             <Badge variant={typeVariant[record.changeType]}>{record.changeType}</Badge>
             <Badge variant={statusVariant[record.status]}>{record.status}</Badge>
             {record.breaking && <Badge variant="destructive">破坏性变更</Badge>}
-            {isAutoCollected && <Badge variant="outline" className="text-[10px] font-normal">git 自动采集</Badge>}
+            {isAutoCollected && <Badge variant="outline" className="text-[10px] font-normal">{isSvnChange ? 'SVN 自动采集' : 'git 自动采集'}</Badge>}
           </div>
           <DialogTitle className="text-lg leading-snug">{record.summary}</DialogTitle>
           <DialogDescription className="mt-1 flex items-center gap-1.5">
@@ -245,10 +296,65 @@ export function ChangeDetail({
               ) : (
                 <div className="space-y-4">
                   <div className="rounded-md border border-dashed bg-muted/30 p-3 text-xs leading-6 text-muted-foreground">
-                    该记录来自版本库自动采集，但档案里没有保存逐行 diff（本地 git 仅同步了 reflog 提交记录，或 GitHub 拉取 diff 时被限流）；可到源码仓库执行{' '}
-                    <code className="rounded bg-muted px-1.5 py-0.5 font-mono">git show {record.commitHash}</code> 查看逐行差异。
-                    下方是本次提交改动的文件清单：
+                    {isSvnChange ? (
+                      <>
+                        SVN 工作副本的 <code className="rounded bg-muted px-1 py-0.5 font-mono">.svn/wc.db</code> 只记录“哪些文件在 {record.commitHash} 改过”和当前基线内容，
+                        不保存上一版本的文件正文，所以本地导入时无法离线还原逐行 diff（这也正是这里只有文件清单的原因）。
+                        在 SVN 工作副本目录下执行下面的命令，把输出粘贴进来即可像 git 一样逐行查看：
+                      </>
+                    ) : (
+                      <>
+                        该记录来自版本库自动采集，但档案里没有保存逐行 diff（本地 git 仅同步了 reflog 提交记录，或 GitHub 拉取 diff 时被限流）；可到源码仓库执行{' '}
+                        <code className="rounded bg-muted px-1.5 py-0.5 font-mono">git show {record.commitHash}</code> 查看逐行差异，也可把 diff 粘贴到下面。
+                      </>
+                    )}
                   </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <code className="min-w-0 flex-1 rounded-md border bg-card px-2.5 py-2 font-mono text-[11px]">
+                      {isSvnChange ? svnCommand : `git show ${record.commitHash} > ${record.commitHash}.patch`}
+                    </code>
+                    <button
+                      onClick={() => {
+                        void navigator.clipboard.writeText(isSvnChange ? svnCommand : `git show ${record.commitHash} > ${record.commitHash}.patch`).then(
+                          () => toast.success('命令已复制'),
+                          () => toast.error('复制失败，请手动选择'),
+                        );
+                      }}
+                      className="inline-flex shrink-0 items-center gap-1 rounded-md border px-2.5 py-1.5 text-[11px] text-primary transition-colors hover:bg-primary/5"
+                    >
+                      <Copy className="h-3 w-3" /> 复制命令
+                    </button>
+                    <button
+                      onClick={() => setPasteOpen((v) => !v)}
+                      className="inline-flex shrink-0 items-center gap-1 rounded-md bg-primary px-2.5 py-1.5 text-[11px] text-primary-foreground transition-colors hover:bg-primary/90"
+                    >
+                      <Plus className="h-3 w-3" /> {pasteOpen ? '收起' : '粘贴 diff'}
+                    </button>
+                  </div>
+
+                  {pasteOpen && (
+                    <div className="space-y-2 rounded-md border bg-card p-3">
+                      <div className="text-[11px] text-muted-foreground">
+                        粘贴 <code className="font-mono">svn diff -c {record.commitHash}</code> 或 <code className="font-mono">git show</code> 的完整输出，保存后写入服务端数据库并自动同步。
+                      </div>
+                      <textarea
+                        value={diffDraft}
+                        onChange={(e) => setDiffDraft(e.target.value)}
+                        rows={8}
+                        placeholder={'diff --git a/... b/...\n--- a/...\n+++ b/...\n@@ -1,3 +1,3 @@'}
+                        className="w-full resize-y rounded-md border bg-muted/20 p-2 font-mono text-[11px] leading-5 outline-none focus:border-primary/50"
+                      />
+                      <div className="flex justify-end gap-2">
+                        <button onClick={() => { setPasteOpen(false); setDiffDraft(''); }} className="rounded-md border px-2.5 py-1 text-[11px]">取消</button>
+                        <button onClick={() => void savePastedDiff()} disabled={diffSaving} className="rounded-md bg-primary px-2.5 py-1 text-[11px] text-primary-foreground disabled:opacity-50">
+                          {diffSaving ? '保存中…' : '保存到档案并查看'}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="text-[11px] font-medium text-muted-foreground">本次提交改动的文件清单：</div>
                   {changedFiles.length > 0 ? (
                     <ul className="divide-y overflow-hidden rounded-md border bg-card">
                       {changedFiles.map((f) => (

@@ -158,6 +158,8 @@ export type AgentEvent =
   | { type: 'round'; round: number }
   | { type: 'tool_start'; step: ToolStep }
   | { type: 'tool_end'; step: ToolStep }
+  /** 模型流式返回的文字片段（工具轮次一般为空，只有最终回答会逐字到达） */
+  | { type: 'assistant_delta'; text: string }
   | { type: 'assistant_text'; text: string };
 
 /** 工具名 → 中文名（展示在步骤条上） */
@@ -204,7 +206,8 @@ function buildSystemPrompt(ctx: ToolContext): string {
     '7. 回答用中文，结论先行、分点简洁，可使用标准 Markdown：标题（# 后加空格）、无序/有序列表（每项单独一行，列表前后空一行）、加粗、行内代码、表格（标准 GFM 语法：表头行 + | --- | 分隔行 + 数据行，每个表格独占连续行）；不要输出 HTML 标签（如 <br>），表格单元格内需要换行时用分号或顿号代替；提到具体接口/变更/手册时带上编号；如果调用了 open_page，结尾说一句"已为你打开 XX 页面"。',
     `8. 用户当前位置：${ctx.currentPath}；${projectLine}${projectDetail ? ' ' + projectDetail : ''}。系统共有 ${projects.length} 个项目：${projects.map((p) => `${p.projectCode}（${p.projectName}）`).join('、') || '无'}。`,
     '9. 涉及代码对比但工具没返回 diff 时，直接说明"档案未收录该提交的 diff，可到仓库按 commit 查看"。',
-    '10. 多轮对话：结合历史消息理解指代（它/这个/该/上面/刚才那个）；用户追问省略主语时，沿用上一轮讨论的接口、变更或页面继续查证，不要要求用户重复问题。若系统提供了「更早轮次的压缩摘要」，仅用它理解上下文，关键事实仍以工具实时查询结果为准。',
+    '10. 多轮对话严格按「本轮问题是否明确指代上一轮」处理：只有用户用了“它/这个/那个/该模块/这条变更/上面/刚才/继续/再”等指代或延续词，才结合历史理解；否则把本轮当作全新独立问题，禁止把上一轮的项目、模块、接口、变更编号带入回答或检索词，禁止复述上一轮结论。',
+    '10.1 用户问“某模块有哪些接口/变更/字段”时，只统计该模块本身的数据，且必须用工具重新查证（list_interfaces 按 module 过滤、trace_question 查变更关系）；不得把“最近一次变更”当成所有接口的共同结论，除非变更档案明确覆盖这些接口。回答只答所问，不主动扩展用户没问的主题。',
   ].join('\n');
 }
 
@@ -216,6 +219,119 @@ function describeHttpError(status: number, body: string): string {
   if (status === 429) return '请求过于频繁或额度不足（429），稍后再试';
   if (status === 400) return `请求被拒绝（400），可能是该模型不支持工具调用：${snippet}`;
   return `模型接口返回错误（${status}）：${snippet}`;
+}
+
+/** 模型返回的单轮结果（流式与非流式统一成这个形状） */
+interface ChatChoiceResult {
+  content: string | null;
+  tool_calls?: AgentToolCallMsg[];
+}
+
+/**
+ * 发起一次 chat/completions 请求，优先走 SSE 流式返回：
+ * - 服务商返回 text/event-stream 时逐块读取 `choices[0].delta.content`，通过 onDelta 实时回调；
+ *   同时按 index 拼装 tool_calls（函数参数可能分多片到达），保证 function-calling 不受影响。
+ * - 非流式响应（代理降级、mock、部分兼容网关）直接解析 JSON，行为与以前一致。
+ */
+async function requestChatCompletion(opts: {
+  endpoint: string;
+  apiKey: string;
+  model: string;
+  messages: AgentChatMessage[];
+  signal?: AbortSignal;
+  onDelta?: (text: string) => void;
+}): Promise<ChatChoiceResult> {
+  const { endpoint, apiKey, model, messages, signal, onDelta } = opts;
+  let res: Response;
+  try {
+    res = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${apiKey.trim()}`,
+      },
+      body: JSON.stringify({
+        model: model.trim(),
+        messages,
+        tools: AGENT_TOOLS,
+        tool_choice: 'auto',
+        temperature: 0.2,
+        stream: true,
+      }),
+      signal,
+    });
+  } catch (e) {
+    if ((e as Error).name === 'AbortError') throw e;
+    throw new Error('网络请求失败：可能是跨域（CORS）被拦截、地址不可达或代理未生效。请检查 Base URL，或在本地用 npm run dev 启动（开发环境走 Vite 代理）。');
+  }
+
+  if (!res.ok) {
+    const body = await res.text().catch(() => '');
+    throw new Error(describeHttpError(res.status, body));
+  }
+
+  const contentType = res.headers?.get?.('content-type') ?? '';
+  if (!contentType.includes('text/event-stream') || typeof res.body?.getReader !== 'function') {
+    const data = await res.json();
+    const msg = data?.choices?.[0]?.message as ChatChoiceResult | undefined;
+    if (!msg) throw new Error('模型返回为空，请检查模型名称是否正确');
+    return { content: msg.content ?? null, tool_calls: msg.tool_calls };
+  }
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let content = '';
+  let finished = false;
+  const calls = new Map<number, AgentToolCallMsg>();
+
+  while (!finished) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    let sep = buffer.indexOf('\n\n');
+    while (sep >= 0) {
+      const chunk = buffer.slice(0, sep);
+      buffer = buffer.slice(sep + 2);
+      for (const line of chunk.split('\n')) {
+        if (!line.startsWith('data:')) continue;
+        const payload = line.slice(5).trim();
+        if (payload === '[DONE]') {
+          finished = true;
+          break;
+        }
+        let evt: { choices?: Array<{ delta?: { content?: string; tool_calls?: Array<{ index?: number; id?: string; type?: string; function?: { name?: string; arguments?: string } }> } }> } | null = null;
+        try {
+          evt = JSON.parse(payload);
+        } catch {
+          continue;
+        }
+        const delta = evt?.choices?.[0]?.delta;
+        if (!delta) continue;
+        if (typeof delta.content === 'string' && delta.content.length > 0) {
+          content += delta.content;
+          onDelta?.(delta.content);
+        }
+        for (const tc of delta.tool_calls ?? []) {
+          const idx = Number(tc.index ?? 0);
+          const cur = calls.get(idx) ?? { id: '', type: 'function', function: { name: '', arguments: '' } };
+          if (tc.id) cur.id = tc.id;
+          if (tc.type === 'function') cur.type = 'function';
+          if (tc.function?.name) cur.function.name += tc.function.name;
+          if (tc.function?.arguments) cur.function.arguments += tc.function.arguments;
+          calls.set(idx, cur);
+        }
+      }
+      sep = buffer.indexOf('\n\n');
+    }
+  }
+
+  return {
+    content: content || null,
+    tool_calls: calls.size > 0
+      ? [...calls.entries()].sort((a, b) => a[0] - b[0]).map(([, v]) => v)
+      : undefined,
+  };
 }
 
 export interface RunAgentOptions {
@@ -255,39 +371,15 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
   for (let round = 0; round < maxRounds; round++) {
     onEvent?.({ type: 'round', round });
 
-    let res: Response;
-    try {
-      res = await fetch(endpoint, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${config.apiKey.trim()}`,
-        },
-        body: JSON.stringify({
-          model: config.model.trim(),
-          messages,
-          tools: AGENT_TOOLS,
-          tool_choice: 'auto',
-          temperature: 0.2,
-          stream: false,
-        }),
-        signal,
-      });
-    } catch (e) {
-      if ((e as Error).name === 'AbortError') throw e;
-      throw new Error('网络请求失败：可能是跨域（CORS）被拦截、地址不可达或代理未生效。请检查 Base URL，或在本地用 npm run dev 启动（开发环境走 Vite 代理）。');
-    }
-
-    if (!res.ok) {
-      const body = await res.text().catch(() => '');
-      throw new Error(describeHttpError(res.status, body));
-    }
-
-    const data = await res.json();
-    const choice = data?.choices?.[0]?.message as
-      | { content?: string | null; tool_calls?: AgentToolCallMsg[] }
-      | undefined;
-    if (!choice) throw new Error('模型返回为空，请检查模型名称是否正确');
+    // 流式请求：文字片段通过 assistant_delta 事件实时送到界面，工具调用照常循环
+    const choice = await requestChatCompletion({
+      endpoint,
+      apiKey: config.apiKey,
+      model: config.model,
+      messages,
+      signal,
+      onDelta: (text) => onEvent?.({ type: 'assistant_delta', text }),
+    });
 
     // 有工具调用：逐个真实执行，把结果回传给模型
     if (Array.isArray(choice.tool_calls) && choice.tool_calls.length > 0) {

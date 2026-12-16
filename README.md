@@ -213,6 +213,8 @@ cd backend && mvn -DskipTests compile   # 已通过
 
 - 本轮（第十二轮：页签返回定位 + 导入即时落库 + 交互规范）：**10 项全部通过**（`flushNow` 成功批量写入 `/api/v1/user-data/batch` 且只同步 `trace-*` 业务键、写入同步元数据并标记 `online`；无本地值不发请求；失败返回 `ok=false` 标记 `offline` 并自动重试，重试成功后恢复 `online`）；原工具层 23 项、`runAgent` 15 项、真实项目导入 14 项、第十轮 26 项、第十一轮 19 项回归全部通过。Docker 实测 `/api/v1/user-data` 共 13 行，含 `trace-user-projects`（345923B）、`trace-user-archives`（289453B）、`trace-agent-config`、`trace-ai-chat-v1:*` 等。
 
+- 本轮（第十三轮：SSE 流式回答 + 推荐追问 + 上下文隔离）：**14 项全部通过**（mock SSE 分片按 37 字节切块验证流式片段实时到达、流式和最终文本一致、流式下 tool_calls 参数分片仍能拼装并真实执行、工具轮次在回答之前、请求体 `stream=true`；提示词含“禁止把上一轮的项目/模块/接口/变更编号带入回答”和“不得把最近一次变更当成所有接口共同结论”；`isFollowUpQuestion` 独立问句/指代问句判定；`suggestFollowUps` 优先带回答里的 CHG 编号、无编号回退页面通用问题）；原工具层 23、智能体 15、导入 14、第十轮 26、第十一轮 19、第十二轮 10 项回归全部通过。Docker 重建前端后 `/login` 200，bundle 含“推荐追问 / 粘贴 diff / SVN 工作副本 / 全部模块”。
+
 ## 智能体使用说明
 
 1. 点任意项目页顶栏「问助手」或项目概览「问助手」打开右侧固定助手面板（原右下角重复的悬浮按钮已移除）；打开时左侧导航自动收起、主内容区自动让位，关闭助手后恢复原折叠状态。助手面板固定在右侧，跳转页面时保持打开，可一边看页面一边追问。
@@ -351,6 +353,21 @@ cd backend && mvn -DskipTests compile   # 已通过
 - **统一下拉框组件**：新增 `components/ui/select.tsx`（原生 `<select>` + `appearance-none` + 右侧 `ChevronDown`，`forwardRef`，`className` 可覆盖高度）；`AgentSettingsForm` 的「模型服务商」「向量服务商」由平铺按钮组改为下拉框（向量服务商切换时重置 `baseUrl/model`）。
 - **智能体设置入口收敛**：`AiAssistant` 移除头部齿轮按钮、`AgentSettingsDialog` 渲染、`adminUser/isAdmin` 与「检查智能体设置」按钮；错误提示与欢迎语改为引导至「系统维护 → 智能体设置」（`AgentSettingsDialog` 保留为兼容独立弹窗，主入口为系统维护弹框的 `agent` 页签）。
 - **弹框固定头部、仅内容区滚动**：`CreateProjectDialog`、`MaintenanceDialog`、`AgentSettingsDialog`、`ProjectArchitecture`（从数据库同步）等统一为 `DialogContent` `flex max-h-[88vh] flex-col gap-0 overflow-hidden p-0` + `DialogHeader shrink-0 border-b` + 内容区 `min-h-0 flex-1 overflow-y-auto overscroll-contain`；右上角关闭按钮随 `DialogContent` 固定，不再随内容滚走。
+
+## 第十三轮新增：流式回答、推荐追问、上下文隔离、SVN diff 补录与模块下拉
+
+### 流式回答
+- `runAgent` 统一走 `requestChatCompletion`：请求体改为 `stream: true`；若响应 `Content-Type: text/event-stream`，用 `ReadableStream.getReader()` 逐块读取 SSE，实时回调 `assistant_delta(text)`，并按 `index` 拼装分多片到达的 `tool_calls.function.arguments`，function-calling 循环不受影响；非流式响应（代理降级 / mock / 兼容网关）仍走原 JSON 解析。
+- `AiAssistant` 收到 `assistant_delta` 后直接追加到当前助手消息，显示闪烁光标；整段输出期间跳过 localStorage 持久化（避免逐字写盘和服务端同步），结束时写入完整文本；中断/失败会清掉流式标记。Nginx 各 `/llm/*` location 原本已配置 `proxy_buffering off`，Docker 部署可直接流式输出。
+
+### 推荐追问与上下文隔离
+- 新增 `lib/followUps.ts`：`suggestFollowUps` 根据回答中真实出现的档案编号（`CHG-/API-/ADR-/FE-`）、本轮调用过的工具和当前页面生成 3 条可点击追问；本地检索与智能体回答结束时都能显示，点击直接发送。纯规则生成，不增加模型请求与延迟。
+- 收紧 `isFollowUpQuestion`：只有句首出现明确指代（`它/这个/该模块/上面/继续/接着…`）才算追问；原来的“长度 ≤14”“任意位置出现 它/该”“为什么/怎么/影响/关联 开头”等宽松规则全部移除。
+- `AiAssistant.ask()` 只在明确追问时才调用 `buildAgentContext` 注入最近 4 轮原文与更早摘要；独立问题以空历史发送。系统提示词第 10/10.1 条要求：独立问题禁止带入上一轮项目/模块/接口/变更编号，按模块统计必须用工具重新查证，不得把“最近一次变更”当成所有接口的共同结论，回答只答所问。
+
+### SVN 代码对比与模块筛选
+- `ChangeDetail`「代码对比」对 SVN 记录给出真实原因说明：`.svn/wc.db` 只保存改动文件清单和当前基线，不含上一版本正文，本地导入无法离线还原 `svn diff -c rN`；提供可复制命令、diff 粘贴框，保存时校验 unified diff 格式，写入 `trace-user-archives.changes[].diff` 并 `flushNow` 落服务端数据库，之后可像 git 一样逐行查看；`ProjectChanges` 通过 `onDiffSaved` 回调刷新档案。
+- `ProjectInterfaces` 模块筛选从 31 个平铺小胶囊改为带接口数的可搜索下拉（`Select`，按接口数降序），旁边保留搜索框和“清除”按钮；URL `?module=` 行为不变。
 
 ## 已清理的旧文件
 

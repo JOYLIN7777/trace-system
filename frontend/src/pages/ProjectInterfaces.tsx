@@ -3,6 +3,7 @@ import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { Search, ChevronRight } from 'lucide-react';
 import { Card } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
+import { Select } from '@/components/ui/select';
 import { Badge } from '@/components/ui/badge';
 import { InterfaceDetail } from '@/components/features/InterfaceDetail';
 import { WikiPage } from '@/components/wiki/WikiPage';
@@ -26,10 +27,13 @@ export default function ProjectInterfaces() {
   const [mod, setMod] = useState(() => searchParams.get('module') ?? 'all');
   const [limit, setLimit] = useState(40);
 
-  const modules = useMemo(
-    () => (scope ? Array.from(new Set(scope.interfaces.map((a) => a.module))) : []),
-    [scope],
-  );
+  /** 模块下拉：按接口数从多到少排列，同时显示每个模块的接口数 */
+  const moduleCounts = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const a of scope?.interfaces ?? []) m.set(a.module, (m.get(a.module) ?? 0) + 1);
+    return [...m.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  }, [scope]);
+  const modules = useMemo(() => moduleCounts.map(([name]) => name), [moduleCounts]);
 
   useEffect(() => {
     const m = searchParams.get('module');
@@ -89,8 +93,8 @@ export default function ProjectInterfaces() {
       }
     >
       {/* 筛选 */}
-      <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
-        <div className="relative sm:w-72">
+      <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:gap-3">
+        <div className="relative sm:w-80">
           <Search className="absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
           <Input
             value={kw}
@@ -99,28 +103,27 @@ export default function ProjectInterfaces() {
             className="h-9 rounded-lg pl-8 text-[13px]"
           />
         </div>
-        <div className="flex flex-wrap gap-1.5">
-          <button
-            onClick={() => selectMod('all')}
-            className={cn(
-              'rounded-full px-3 py-1 text-xs transition-colors',
-              effectiveMod === 'all' ? 'bg-primary text-primary-foreground' : 'bg-muted text-muted-foreground hover:bg-accent hover:text-foreground',
-            )}
+        <div className="flex min-w-0 items-center gap-2">
+          <span className="shrink-0 text-xs text-muted-foreground">模块</span>
+          <Select
+            value={effectiveMod}
+            onChange={(e) => selectMod(e.target.value)}
+            aria-label="按模块筛选"
+            className="h-9 min-w-[200px] max-w-full text-[13px]"
           >
-            全部 {scope.interfaces.length}
-          </button>
-          {modules.map((m) => (
+            <option value="all">全部模块（{scope.interfaces.length}）</option>
+            {moduleCounts.map(([name, count]) => (
+              <option key={name} value={name}>{name}（{count}）</option>
+            ))}
+          </Select>
+          {effectiveMod !== 'all' && (
             <button
-              key={m}
-              onClick={() => selectMod(m)}
-              className={cn(
-                'rounded-full px-3 py-1 text-xs transition-colors',
-                effectiveMod === m ? 'bg-primary text-primary-foreground' : 'bg-muted text-muted-foreground hover:bg-accent hover:text-foreground',
-              )}
+              onClick={() => selectMod('all')}
+              className="shrink-0 text-xs text-muted-foreground transition-colors hover:text-primary"
             >
-              {m}
+              清除
             </button>
-          ))}
+          )}
         </div>
       </div>
 

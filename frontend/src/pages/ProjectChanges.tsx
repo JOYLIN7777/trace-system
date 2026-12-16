@@ -22,7 +22,8 @@ export default function ProjectChanges() {
   const { code } = useParams<{ code: string }>();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
-  const scope = useMemo(() => getProjectScope(code), [code]);
+  const [version, setVersion] = useState(0);
+  const scope = useMemo(() => getProjectScope(code), [code, version]);
   const [kw, setKw] = useState('');
   const [type, setType] = useState('all');
   const [limit, setLimit] = useState(30);
@@ -175,6 +176,7 @@ export default function ProjectChanges() {
       <ChangeDetail
         record={target}
         projectCode={code}
+        onDiffSaved={() => setVersion((v) => v + 1)}
         open={!!target}
         onOpenChange={(v) => {
           if (!v) {

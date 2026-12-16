@@ -20,6 +20,7 @@ import {
   type AgentConfig, type ToolStep,
 } from '@/lib/agent';
 import { AGENT_PAGES } from '@/lib/agentTools';
+import { suggestFollowUps, isFollowUpQuestion } from '@/lib/followUps';
 import { DEFAULT_PROJECT_CODE, getAllProjects, getProject } from '@/lib/project';
 import { MarkdownLite } from '@/components/features/MarkdownLite';
 import { cn } from '@/lib/utils';
@@ -39,6 +40,10 @@ interface UiMessage {
   note?: string;
   error?: string;
   createdAt?: number;
+  /** 本轮回答结束后给出的可点击追问 */
+  followUps?: string[];
+  /** 流式输出中：未完成时暂不持久化、不显示复制/追问 */
+  streaming?: boolean;
 }
 
 const CHAT_KEY = 'trace-ai-chat-v1';
@@ -151,12 +156,6 @@ function buildAgentContext(messages: UiMessage[]): {
     ? `以下是本次会话更早轮次的压缩摘要（共 ${older.length} 条，仅用于理解指代与上下文；具体细节请以工具实时查询结果为准）：\n${summaryLines.join('\n')}`
     : '';
   return { history, summary, rounds: Math.ceil(recent.length / 2) };
-}
-
-/** 判断是否属于需要结合上一轮的追问（本地检索模式用上一轮问题补充关键词） */
-function isFollowUpQuestion(q: string): boolean {
-  if (q.length <= 14) return true;
-  return /^(它|他|她|这个|那个|该|这|那|上面|刚才|前面|还有|继续|那呢|然后|为什么|怎么|影响|关联)/.test(q) || /[它该]/.test(q);
 }
 
 /** 与顶栏一致的页面名称映射 */
@@ -378,6 +377,8 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
   // 持久化对话（按项目分桶；切换项目的首帧不写入，避免把上一个项目的记录写进新项目）
   useEffect(() => {
     if (loadedKeyRef.current !== chatKey) return;
+    // 流式输出期间不落盘，避免每个字都写 localStorage + 触发服务端同步
+    if (messages.some((m) => m.streaming)) return;
     try {
       const trimmed = messages.slice(-40).map((m) => ({ ...m, text: m.text.slice(0, 6000) }));
       localStorage.setItem(chatKey, JSON.stringify({ messages: trimmed, tab }));
@@ -473,6 +474,12 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
             citations: result.citations,
             mode: 'local',
             note: result.note,
+            followUps: suggestFollowUps({
+              question: q,
+              answer: result.answer,
+              steps: [],
+              pageLabel: pageLabelOf(pathname, projectCode),
+            }),
             createdAt: Date.now(),
           },
         ]);
@@ -495,13 +502,16 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
     }
 
     // ---------- 已配置大模型：真实 function-calling 智能体 ----------
-    // 多轮上下文：最近 4 轮保留原文 + 更早轮次压缩摘要（作为 system 消息注入）
-    const { history, summary: contextSummary } = buildAgentContext(messages);
+    // 只有用户明确指代上一轮时才注入历史，避免新问题和上一轮串味；否则本轮完全独立
+    const followUp = isFollowUpQuestion(q);
+    const ctx = followUp
+      ? buildAgentContext(messages)
+      : { history: [] as Array<{ role: 'user' | 'assistant'; content: string }>, summary: '' };
 
     const assistantId = `a-${Date.now()}`;
     setMessages((m) => [
       ...m,
-      { id: assistantId, role: 'assistant', text: '', mode: 'agent', steps: [], createdAt: Date.now() },
+      { id: assistantId, role: 'assistant', text: '', mode: 'agent', steps: [], streaming: true, createdAt: Date.now() },
     ]);
 
     const controller = new AbortController();
@@ -510,8 +520,8 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
     try {
       const result = await runAgent({
         config: cfg,
-        history,
-        contextSummary,
+        history: ctx.history,
+        contextSummary: ctx.summary,
         userText: q,
         context: {
           currentProjectCode: projectCode,
@@ -521,6 +531,13 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
         },
         signal: controller.signal,
         onEvent: (e) => {
+          if (e.type === 'assistant_delta') {
+            // SSE 逐字到达：直接追加到当前回答，实现真正的流式输出
+            setMessages((m) =>
+              m.map((msg) => (msg.id === assistantId ? { ...msg, text: msg.text + e.text } : msg)),
+            );
+            return;
+          }
           if (e.type === 'tool_start' || e.type === 'tool_end') {
             setMessages((m) =>
               m.map((msg) => {
@@ -539,6 +556,13 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
         text: result.text,
         steps: result.steps.map((s) => ({ ...s })),
         links: result.links,
+        streaming: false,
+        followUps: suggestFollowUps({
+          question: q,
+          answer: result.text,
+          steps: result.steps,
+          pageLabel: pageLabelOf(pathname, projectCode),
+        }),
       });
       const navigated = result.steps.some((s) => s.name === 'open_page' && s.status === 'done' && s.link);
       if (navigated && cfg.autoNavigate) {
@@ -549,10 +573,10 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
       const err = e as Error;
       if (err.name === 'AbortError') {
         setMessages((m) =>
-          m.map((msg) => (msg.id === assistantId ? { ...msg, text: msg.text || '已停止。', steps: msg.steps } : msg)),
+          m.map((msg) => (msg.id === assistantId ? { ...msg, text: msg.text || '已停止。', steps: msg.steps, streaming: false } : msg)),
         );
       } else {
-        updateMessage(assistantId, { text: '', error: err.message || '调用模型失败' });
+        updateMessage(assistantId, { text: '', error: err.message || '调用模型失败', streaming: false });
       }
     } finally {
       abortRef.current = null;
@@ -708,7 +732,10 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
                           {m.role === 'user' ? (
                             <span className="whitespace-pre-wrap">{m.text}</span>
                           ) : (
-                            <MarkdownLite text={m.text} />
+                            <>
+                              <MarkdownLite text={m.text} />
+                              {m.streaming && <span className="ml-0.5 inline-block h-3 w-1 animate-pulse bg-primary/70 align-middle" />}
+                            </>
                           )}
                         </div>
                       )}
@@ -800,6 +827,27 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
                         </div>
                       )}
 
+                      {/* 推荐追问：回答完成后出现，点击直接发送 */}
+                      {m.role === 'assistant' && m.followUps && m.followUps.length > 0 && !m.streaming && !m.error && (
+                        <div className="mt-2.5 w-full rounded-xl border border-primary/15 bg-primary/[0.03] p-2.5">
+                          <div className="mb-1.5 flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                            <Sparkles className="h-3 w-3 text-primary" /> 推荐追问
+                          </div>
+                          <div className="flex flex-wrap gap-1.5">
+                            {m.followUps.map((s) => (
+                              <button
+                                key={s}
+                                onClick={() => ask(s)}
+                                disabled={thinking}
+                                className="inline-flex items-center gap-1 rounded-lg border bg-card px-2.5 py-1 text-[11px] text-primary transition-colors hover:border-primary/40 hover:bg-primary/5 disabled:opacity-50"
+                              >
+                                <ArrowRight className="h-2.5 w-2.5" /> {s}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+
                       {/* 错误提示 */}
                       {m.error && (
                         <div className="mt-2 w-full rounded-xl border border-destructive/30 bg-destructive/5 p-3 text-xs leading-relaxed text-destructive">
@@ -812,7 +860,7 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
                       )}
 
                       {/* 消息操作 */}
-                      {m.role === 'assistant' && m.text && !waiting && (
+                      {m.role === 'assistant' && m.text && !waiting && !m.streaming && (
                         <div className="mt-1.5 flex items-center gap-2 text-[11px] text-muted-foreground">
                           <button
                             onClick={() => copyMessage(m)}
