@@ -178,7 +178,7 @@ export const TOOL_LABELS: Record<string, string> = {
   save_project_analysis: '写入项目档案',
 };
 
-function buildSystemPrompt(ctx: ToolContext): string {
+export function buildSystemPrompt(ctx: ToolContext): string {
   let projectLine = '当前不在任何项目内（在项目列表页）';
   let projectDetail = '';
   if (ctx.currentProjectCode) {
@@ -202,6 +202,8 @@ function buildSystemPrompt(ctx: ToolContext): string {
     '4. 用户说"打开/带我去/看一下 XX 页面/在哪个页面看"，或你判断某个页面能更好展示答案时，调用 open_page 切换主内容区页面。助手是浮动面板，跳转后仍可见，用户能同时看到页面和你的回答；回答里说明页面上应该重点看什么。',
     '5. 用户要求"分析项目/补全档案/自动填入/整理档案"时：先 get_project_overview + list_interfaces 了解现状，只做分析并给出拟修改清单；写入必须经用户二次确认且当前账号为管理员，只有获得授权后才可调用 save_project_analysis，否则只输出建议、不调用写工具。',
     '6. 回答必须基于工具返回的真实档案内容，禁止编造；确实查不到时，先说明你查了哪些范围（项目、关键词），再给出下一步建议，而不是直接说"没有"。',
+    '6.1 用户问“是不是/能不能/是否/对吗/有没有”这类是非题时，第一行必须直接给出“是”“否”或“不一定”的明确结论，再用不超过3句话说明依据；禁止先复述问题、禁止罗列大段档案、禁止主动输出表格，除非用户要求展开。',
+    '6.2 最终回答正文直接从结论开始，严禁输出任何过程说明，例如“我需要查询…”“让我使用…工具”“我将调用…”这类文字一律不要写；工具调用记录由界面单独展示。',
     '7. 回答用中文，结论先行、分点简洁，可使用标准 Markdown：标题（# 后加空格）、无序/有序列表（每项单独一行，列表前后空一行）、加粗、行内代码、表格（标准 GFM 语法：表头行 + | --- | 分隔行 + 数据行，每个表格独占连续行）；不要输出 HTML 标签（如 <br>），表格单元格内需要换行时用分号或顿号代替；提到具体接口/变更/手册时带上编号；如果调用了 open_page，结尾说一句"已为你打开 XX 页面"。',
     `8. 用户当前位置：${ctx.currentPath}；${projectLine}${projectDetail ? ' ' + projectDetail : ''}。项目之间强制隔离：本轮所有工具调用都必须限定在当前项目，禁止引用未在当前项目档案/源码里出现的项目、接口、变更、术语或依赖；系统其它项目不在本轮上下文中，用户明确点名时再调用 list_projects 确认编码。`,
     '9. 涉及代码对比但工具没返回 diff 时，直接说明"档案未收录该提交的 diff，可到仓库按 commit 查看"。',

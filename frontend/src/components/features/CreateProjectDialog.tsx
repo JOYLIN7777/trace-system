@@ -49,11 +49,12 @@ const SAMPLE_JSON = `{
   ]
 }`;
 
-type Mode = 'github' | 'local' | 'create' | 'import';
+type Mode = 'github' | 'local' | 'svn' | 'create' | 'import';
 
 const MODES: Array<{ key: Mode; label: string; icon: typeof Github }> = [
   { key: 'github', label: 'GitHub 地址导入', icon: Github },
   { key: 'local', label: '本地文件夹导入', icon: FolderOpen },
+  { key: 'svn', label: 'SVN 工作副本导入', icon: GitBranch },
   { key: 'create', label: '手动填写', icon: Plus },
   { key: 'import', label: '导入 JSON', icon: FileJson },
 ];
@@ -667,7 +668,7 @@ export function CreateProjectDialog({
                 </Button>
               </div>
               <p className="mt-1.5 text-[11px] leading-5 text-muted-foreground">
-                公开仓库无需登录即可解析；会自动读取仓库信息、文件树、README、后端 Spring Controller 与 DTO 字段、前端页面/路由/API 调用，以及最近 100 条提交记录（并为最近 10 条提交拉取逐行 diff 用于代码对比）。
+                公开仓库无需登录即可解析；会自动读取仓库信息、文件树、README、后端 Spring Controller 与 DTO 字段、前端页面/路由/API 调用，以及全部提交记录（分页拉取，上限 5000 条；并为最近 10 条提交拉取逐行 diff 用于代码对比）。
               </p>
             </div>
 
@@ -679,7 +680,7 @@ export function CreateProjectDialog({
                 type="password"
                 value={ghToken}
                 onChange={(e) => setGhToken(e.target.value)}
-                placeholder="ghp_… / github_pat_…"
+                placeholder="选填：需要时粘贴 Personal Access Token"
                 className="h-9 font-mono text-xs"
               />
               <p className="mt-1.5 text-[11px] leading-5 text-muted-foreground">
@@ -725,6 +726,59 @@ export function CreateProjectDialog({
               <Button variant="outline" className="mt-3" disabled={localLoading} onClick={() => folderRef.current?.click()}>
                 {localLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <FolderOpen className="h-4 w-4" />}
                 {localLoading ? '扫描中…' : '选择项目文件夹'}
+              </Button>
+              <input
+                ref={folderRef}
+                type="file"
+                multiple
+                className="hidden"
+                {...({ webkitdirectory: '', directory: '' } as Record<string, string>)}
+                onChange={(e) => {
+                  pickLocalFolder(e.target.files);
+                  e.target.value = '';
+                }}
+              />
+            </div>
+
+            {localError && (
+              <div className="flex items-start gap-2 rounded-md border border-destructive/30 bg-destructive/5 p-3 text-xs leading-relaxed text-destructive">
+                <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                <span className="whitespace-pre-wrap">{localError}</span>
+              </div>
+            )}
+
+            {preview && (
+              <ImportPreviewPanel
+                preview={preview}
+                enriching={enriching}
+                enriched={enriched}
+                onEnrich={enrichPreview}
+              />
+            )}
+
+            <div className="flex items-center justify-end gap-2 border-t pt-4">
+              <Button variant="outline" onClick={() => onOpenChange(false)}>取消</Button>
+              <Button disabled={!preview || saving} onClick={() => preview && void persistImport(preview)}>
+                {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />}
+                {saving ? '保存到数据库…' : '导入并打开'}
+              </Button>
+            </div>
+          </div>
+        )}
+
+        {mode === 'svn' && (
+          <div className="space-y-4 p-5">
+            <div className="rounded-xl border border-dashed bg-muted/20 p-5 text-center">
+              <GitBranch className="mx-auto h-8 w-8 text-primary" />
+              <div className="mt-2 text-sm font-medium">选择本地 SVN 工作副本</div>
+              <p className="mx-auto mt-1 max-w-md text-[11px] leading-5 text-muted-foreground">
+                选择已经 svn checkout 的工作副本根目录。扫描在浏览器本地完成（不上传代码）：自动识别技术栈、接口、前端路由与 API 调用，
+                并从 <code className="font-mono">.svn/wc.db</code> 同步提交历史（变更编号、提交人、时间与改动文件清单）。
+                注意：SVN 工作副本不含上一版本正文，逐行 diff 需在仓库执行 svn diff 后粘贴。
+              </p>
+              <Button variant="outline" className="mt-3" disabled={localLoading} onClick={() => folderRef.current?.click()}>
+                {localLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <GitBranch className="h-4 w-4" />}
+                {localLoading ? '扫描中…' : '选择 SVN 工作副本'}
               </Button>
               <input
                 ref={folderRef}

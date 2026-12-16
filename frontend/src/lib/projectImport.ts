@@ -1518,6 +1518,10 @@ function routeGroupOf(path: string): string {
 }
 
 function deriveFlows(opts: { frontendPages: FrontendPageArchive[]; interfaces: InterfaceArchive[] }): BusinessFlow[] {
+  // 旧实现按前端路由 / 后端模块分组生成“链路”，本质只是页面清单或接口清单，
+  // 环节之间没有真实业务先后关系（例如 forecast 下 5 个环节都叫“预报”），会误导判断。
+  // 业务流程链路改为人工定义或由智能体基于真实证据生成，自动导入不再伪造链路。
+  return [];
   const flows: BusinessFlow[] = [];
   const ifaceById = new Map(opts.interfaces.map((a) => [a.interfaceId, a]));
   const usedNames = new Set<string>();
@@ -1744,8 +1748,8 @@ async function analyzeSource(paths: string[], rawReadFile: (rel: string) => Prom
   // 先读取 Controller 源码，收集其中引用到的自定义参数类型（@RequestBody / 查询对象等）
   const controllerSources: Array<{ p: string; src: string }> = [];
   const referencedTypes = new Set<string>();
-  for (const p of controllerPaths) {
-    const src = await readFile(p).catch(() => '');
+  const controllerLoaded = await mapLimit(controllerPaths, 8, async (p) => ({ p, src: await readFile(p).catch(() => '') }));
+  for (const { p, src } of controllerLoaded) {
     if (!src || !/@RestController|@Controller/.test(src)) continue;
     controllerSources.push({ p, src });
     // 方法参数里的自定义类型（大写开头、非 JDK 常见类型）都可能是 DTO / 实体
@@ -1785,8 +1789,8 @@ async function analyzeSource(paths: string[], rawReadFile: (rel: string) => Prom
     extraDtoCount++;
   }
   const classInfo = new Map<string, { fields: FieldDictItem[]; parent?: string }>();
-  for (const p of dtoPaths) {
-    const src = await readFile(p).catch(() => '');
+  const dtoLoaded = await mapLimit(dtoPaths, 8, async (p) => ({ p, src: await readFile(p).catch(() => '') }));
+  for (const { src } of dtoLoaded) {
     if (!src) continue;
     const clsName = /(?:class|record|enum)\s+(\w+)/.exec(src)?.[1];
     if (!clsName) continue;
@@ -1847,8 +1851,8 @@ async function analyzeSource(paths: string[], rawReadFile: (rel: string) => Prom
     .slice(0, limits.frontend)
     .map((x) => x.p);
   const loadedFrontend: Array<{ rel: string; src: string }> = [];
-  for (const p of frontendPaths) {
-    const src = await readFile(p).catch(() => '');
+  const frontendLoaded = await mapLimit(frontendPaths, 8, async (p) => ({ rel: p, src: await readFile(p).catch(() => '') }));
+  for (const { rel: p, src } of frontendLoaded) {
     if (!src) continue;
     // 跳过明显不是前端业务代码的文件（如纯配置文件）
     if (p.endsWith('.ts') && !/import\s|export\s|require\(/.test(src)) continue;
@@ -2218,10 +2222,27 @@ interface GhTree {
   truncated?: boolean;
 }
 
-interface GhCommit {
+export interface GhCommit {
   sha: string;
   commit: { message: string; author: { name: string; date: string } };
   author?: { login?: string } | null;
+}
+
+/** 逐页拉取仓库全部提交；GitHub API 每页最多 100 条，50 页保护上限 */
+export async function fetchAllGithubCommits(owner: string, repo: string, token?: string): Promise<GhCommit[]> {
+  const collected: GhCommit[] = [];
+  for (let page = 1; page <= 50; page++) {
+    let batch: GhCommit[] = [];
+    try {
+      batch = await ghFetch<GhCommit[]>(`/repos/${owner}/${repo}/commits?per_page=100&page=${page}`, token);
+    } catch {
+      break;
+    }
+    if (!Array.isArray(batch) || batch.length === 0) break;
+    collected.push(...batch);
+    if (batch.length < 100) break;
+  }
+  return collected;
 }
 
 interface GhContent {
@@ -2287,12 +2308,12 @@ export async function importFromGitHub(input: string, token?: string): Promise<I
     .map((t) => normalizeSlashes(t.path))
     .filter((p) => !p.split('/').some((seg) => IGNORED_DIRS.has(seg)));
 
-  // 最近提交 → 变更记录（最多 100 条）
+  // 全部提交 → 变更记录（GitHub API 每页最多 100 条，这里逐页拉全；50 页保护上限）
   let changes: ChangeRecord[] = [];
   let commits: GhCommit[] = [];
   const projectCode = slugifyProjectCode(meta.name || repo);
   try {
-    commits = await ghFetch<GhCommit[]>(`/repos/${owner}/${repo}/commits?per_page=100`, token);
+    commits = await fetchAllGithubCommits(owner, repo, token);
     changes = commits.map((c, i) => {
       const msg = (c.commit?.message ?? '').trim();
       const [title, ...rest] = msg.split(/\r?\n/);

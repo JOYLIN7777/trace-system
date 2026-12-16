@@ -182,6 +182,25 @@ function pageLabelOf(pathname: string, code: string | null): string {
   return PAGE_LABELS.find((p) => sub === p.suffix || sub.startsWith(`${p.suffix}/`))?.label ?? '项目概览';
 }
 
+/**
+ * 模型偶尔会在正文前写一段“我需要查询…”的过程说明：拆出来单独渲染，和正式答案明显区分。
+ * 只拆回答开头的连续过程句，不碰标题、列表、表格等正文结构。
+ */
+export function splitAssistantText(text: string): { thinking: string; answer: string } {
+  const lines = text.split('\n');
+  const thinking: string[] = [];
+  let i = 0;
+  while (i < lines.length && lines[i].trim()) {
+    const line = lines[i].trim();
+    if (/^#{1,6}\s|^[-*+]\s|^\d+\.\s|^\|/.test(line)) break;
+    if (!/^(我需要|我要|让我|我先|为了|根据问题|这个问题需要|我将|下面我)/.test(line)) break;
+    thinking.push(lines[i]);
+    i++;
+  }
+  if (thinking.length === 0) return { thinking: '', answer: text };
+  return { thinking: thinking.join('\n').trim(), answer: lines.slice(i).join('\n').trimStart() };
+}
+
 /** 根据当前所在页面给出更贴切的示例问题（不绑定具体项目，通用） */
 function quickQuestionsFor(pageLabel: string, projectName: string | null): string[] {
   const p = projectName ? `「${projectName}」` : '这个项目';
@@ -729,6 +748,9 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
             >
               {messages.map((m) => {
                 const waiting = m.role === 'assistant' && !m.text && !m.error && thinking;
+                const parts = m.role === 'assistant' && !m.streaming
+                  ? splitAssistantText(m.text)
+                  : { thinking: '', answer: m.text };
                 return (
                   <div key={m.id} className={cn('flex gap-2.5', m.role === 'user' && 'flex-row-reverse')}>
                     <div
@@ -753,7 +775,13 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
                             <span className="whitespace-pre-wrap">{m.text}</span>
                           ) : (
                             <>
-                              <MarkdownLite text={m.text} />
+                              {parts.thinking && (
+                                <div className="mb-2.5 rounded-r-md border-l-2 border-muted-foreground/40 bg-muted/50 px-2.5 py-1.5">
+                                  <div className="mb-0.5 text-[10px] font-medium tracking-wide text-muted-foreground">推理过程</div>
+                                  <span className="whitespace-pre-wrap text-[11px] leading-5 text-muted-foreground">{parts.thinking}</span>
+                                </div>
+                              )}
+                              {parts.answer && <MarkdownLite text={parts.answer} />}
                               {m.streaming && <span className="ml-0.5 inline-block h-3 w-1 animate-pulse bg-primary/70 align-middle" />}
                             </>
                           )}

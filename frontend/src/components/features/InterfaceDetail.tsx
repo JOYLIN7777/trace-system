@@ -76,6 +76,15 @@ export function InterfaceDetail({
   if (!record) return null;
   /** 从变更记录等页面跳转过来时带上的返回标签（location.state.backLabel） */
   const backLabel = (location.state as { backLabel?: string } | null)?.backLabel;
+  /** 从业务链路等页面跳过来时，关闭弹框直接回原页面，而不是停在目标列表页 */
+  const backOnClose = (location.state as { backOnClose?: boolean } | null)?.backOnClose === true;
+  const handleOpenChange = (v: boolean) => {
+    if (!v && backOnClose) {
+      navigate(-1);
+      return;
+    }
+    onOpenChange(v);
+  };
   /** 当前页签写入 URL（?tab=changes）：跳到关联变更后点返回，可回到原来的「关联变更」页签 */
   const tabParam = searchParams.get('tab') ?? '';
   const activeTab = INTERFACE_TABS.includes(tabParam) ? tabParam : 'business';
@@ -101,7 +110,7 @@ export function InterfaceDetail({
     : [];
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent className="flex max-h-[88vh] w-[94vw] max-w-4xl flex-col gap-0 overflow-hidden rounded-2xl p-0">
         <DialogHeader className="shrink-0 border-b p-6 pb-4">
           {backLabel && (

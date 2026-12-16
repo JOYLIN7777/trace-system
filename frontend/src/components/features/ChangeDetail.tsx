@@ -128,6 +128,14 @@ export function ChangeDetail({
     setPasteOpen(false);
     setDiffDraft('');
   }, [record?.changeNo, record?.diff]);
+  const backOnClose = (location.state as { backOnClose?: boolean } | null)?.backOnClose === true;
+  const handleOpenChange = (v: boolean) => {
+    if (!v && backOnClose) {
+      navigate(-1);
+      return;
+    }
+    onOpenChange(v);
+  };
   if (!record) return null;
   const curatedDiff = diffByCommit[record.commitHash];
   const diff = curatedDiff ?? fallbackDiff;
@@ -188,7 +196,7 @@ export function ChangeDetail({
   };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent className="flex max-h-[88vh] w-[94vw] max-w-5xl flex-col gap-0 overflow-hidden rounded-2xl p-0">
         {/* 头部 */}
         <DialogHeader className="shrink-0 border-b p-6 pb-4">

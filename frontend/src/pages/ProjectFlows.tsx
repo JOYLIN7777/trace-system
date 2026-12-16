@@ -48,14 +48,14 @@ export default function ProjectFlows() {
     <WikiPage
       eyebrow="业务"
       title="业务链路"
-      lead="先看清一条链路解决什么问题，再顺着节点看懂怎么跑通；点任一环节展开业务说明与关联的档案。"
+      lead="只展示可信链路：架构链路来自真实技术结构，业务流程链路由人工或助手基于档案定义；旧的“页面清单伪装成链路”已隐藏。点任一环节展开说明与关联档案。"
       meta={<span>{flows.length} 条链路</span>}
       toc={toc}
     >
       {flows.length === 0 ? (
         <WikiEmpty
           title="还没有登记业务链路"
-          hint="业务链路把分散的接口串成一条完整业务；后续补充链路档案后，这里会按环节编号逐条列出。"
+          hint="该项目暂未定义可信的业务流程链路。可以让智能助手基于真实接口与变更档案生成，或手工补充；仅按页面路径分组的清单不会被当作链路展示。"
         />
       ) : (
         <div className="space-y-6">
@@ -163,9 +163,9 @@ export default function ProjectFlows() {
                             {step.desc || '该环节暂未登记详细说明。'}
                           </p>
                           <div className="mt-3 flex flex-wrap gap-2">
-                            {step.interfaceId && (
+                            {step.interfaceId && !step.interfaceId.startsWith('FE-') && (
                               <button
-                                onClick={() => navigate(`${base}/interfaces?open=${encodeURIComponent(step.interfaceId!)}`)}
+                                onClick={() => navigate(`${base}/interfaces?open=${encodeURIComponent(step.interfaceId!)}`, { state: { backOnClose: true, backLabel: '返回业务链路' } })}
                                 className="inline-flex items-center gap-1 rounded-md border border-sky-500/30 bg-sky-500/5 px-2 py-1 font-mono text-[11px] text-sky-700 transition-colors hover:bg-sky-500/10"
                               >
                                 <Network className="h-3 w-3" /> 查看接口档案 {step.interfaceId}
@@ -173,7 +173,7 @@ export default function ProjectFlows() {
                             )}
                             {step.changeNo && (
                               <button
-                                onClick={() => navigate(`${base}/changes?open=${encodeURIComponent(step.changeNo!)}`)}
+                                onClick={() => navigate(`${base}/changes?open=${encodeURIComponent(step.changeNo!)}`, { state: { backOnClose: true, backLabel: '返回业务链路' } })}
                                 className="inline-flex items-center gap-1 rounded-md border border-primary/30 bg-primary/5 px-2 py-1 font-mono text-[11px] text-primary transition-colors hover:bg-primary/10"
                               >
                                 <GitCommitHorizontal className="h-3 w-3" /> 查看变更记录 {step.changeNo}

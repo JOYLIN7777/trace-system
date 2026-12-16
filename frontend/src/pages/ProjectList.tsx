@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-  ArrowRight, Network, GitCommitHorizontal, BookOpenText, Workflow,
+  Network, GitCommitHorizontal, BookOpenText, Workflow,
   Search, Plus, Trash2, FolderOpen, X, AlertTriangle, Github,
 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -313,7 +313,7 @@ export default function ProjectList() {
                           }}
                           className="inline-flex h-7 items-center gap-1 rounded-md border border-transparent bg-primary/10 px-2.5 text-[11px] font-medium text-primary transition-colors hover:bg-primary hover:text-primary-foreground"
                         >
-                          进入 <ArrowRight className="h-3 w-3" />
+                          进入
                         </button>
                         <button
                           onClick={(e) => {

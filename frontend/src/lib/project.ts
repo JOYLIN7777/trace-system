@@ -162,12 +162,24 @@ export function getProjectScope(code: string | undefined): ProjectScope | null {
   if (!project) return null;
   const projectCode = project.projectCode;
   const archive = getUserArchive(projectCode);
+  // 旧版导入器把页面清单 / 模块接口清单伪装成业务链路，环节之间没有业务先后关系；
+  // 已入库的这类链路在展示层过滤掉，避免继续误导。
+  const legacyFlow = /^(flow-group-|flow-page-|flow-mod-)/;
+  const realFlows = archive.flows.filter((f) => !legacyFlow.test(f.id));
+  // 架构链路来自真实技术结构（前端 → 网关 → 服务 → 存储），作为可信链路优先展示
+  const chainFlows: BusinessFlow[] = (project.chains ?? []).map((chain, i) => ({
+    id: chain.id || `chain-${i + 1}`,
+    projectCode,
+    name: chain.name,
+    summary: chain.desc || '',
+    steps: (chain.steps ?? []).map((label) => ({ label: String(label), desc: '' })),
+  }));
   const baseScope = {
     project,
     interfaces: archive.interfaces,
     changes: archive.changes,
     runbooks: archive.runbooks,
-    flows: archive.flows,
+    flows: [...chainFlows, ...realFlows],
     tables: project.dataTables ?? [],
   };
 
