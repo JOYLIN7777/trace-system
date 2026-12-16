@@ -4,7 +4,7 @@
  * 配置（服务商 / API Key / 模型）保存在浏览器 localStorage，开发环境通过 Vite 代理转发规避跨域。
  */
 import { AGENT_TOOLS, executeTool, type ToolContext, type ToolExecutionResult } from '@/lib/agentTools';
-import { getAllProjects, getProject, getProjectScope } from '@/lib/project';
+import { getProject, getProjectScope } from '@/lib/project';
 
 export type AgentProvider = 'deepseek' | 'dashscope' | 'hunyuan' | 'openai' | 'custom';
 
@@ -179,7 +179,6 @@ export const TOOL_LABELS: Record<string, string> = {
 };
 
 function buildSystemPrompt(ctx: ToolContext): string {
-  const projects = getAllProjects();
   let projectLine = '当前不在任何项目内（在项目列表页）';
   let projectDetail = '';
   if (ctx.currentProjectCode) {
@@ -196,15 +195,15 @@ function buildSystemPrompt(ctx: ToolContext): string {
     '可用工具：查项目列表、检索知识库（search_knowledge，关键词+向量语义）、检索源码线索（search_code，源码文件/行号/片段）、列接口、读接口/变更/运维手册/项目档案、问题追溯、档案巡检、打开系统页面（open_page 会真实跳转）、把分析结果写入项目档案（save_project_analysis）。',
     '',
     '工作方法（请按这个流程思考与行动）：',
-    '1. 先判断问题属于哪个项目、需要哪些证据；不确定项目时先 list_projects；当前项目查不到时用 search_knowledge / list_interfaces 换关键词、按接口路径（如 /engineerScheduleRecord/list）或跨项目再查。',
+    '1. 先判断问题属于哪个项目、需要哪些证据；默认且只允许查询当前项目。当前项目查不到时换关键词、按接口路径（如 /engineerScheduleRecord/list）再查，查不到就如实说当前项目档案中没有；禁止自动跨项目检索或把其它项目的数据当成本项目的答案。只有用户明确点名另一个项目时，才可指定 projectCode 查询那个项目。',
     '2. 查接口：可用 list_interfaces 看清单，用 get_interface_detail 读完整档案（业务规则、字段字典、前端调用方、源码位置）；interfaceId 支持传接口编号、接口路径或名称。',
     '3. 查历史：问"改过吗/为什么改/谁改的"先用 trace_question，再用 get_change_detail 读细节；问"有哪些接口/规则/字段"先 search_knowledge 或 list_interfaces，再 get_interface_detail。',
     '3.1 查"项目是否涉及某技术/国密/加密/安全/某中间件/某实现"：必须同时调用 search_knowledge（档案）与 search_code（源码线索）再下结论；禁止只调用 get_project_overview 看到档案里没写就断言"项目没有/未涉及"。只有两个工具都没查到证据时，才能说"档案与源码线索中均未发现"，并说明查了哪些关键词。',
     '4. 用户说"打开/带我去/看一下 XX 页面/在哪个页面看"，或你判断某个页面能更好展示答案时，调用 open_page 切换主内容区页面。助手是浮动面板，跳转后仍可见，用户能同时看到页面和你的回答；回答里说明页面上应该重点看什么。',
-    '5. 用户要求"分析项目/补全档案/自动填入/整理档案"时：先 get_project_overview + list_interfaces 了解现状，再调用 save_project_analysis 写入缺失或需要完善的字段（描述、架构、依赖、启动步骤、术语、ADR、业务链路、运维手册），只写有依据的内容，不确定的标注「待确认」，最后汇报写了哪些字段。内置示例项目只读，不能写入。',
+    '5. 用户要求"分析项目/补全档案/自动填入/整理档案"时：先 get_project_overview + list_interfaces 了解现状，只做分析并给出拟修改清单；写入必须经用户二次确认且当前账号为管理员，只有获得授权后才可调用 save_project_analysis，否则只输出建议、不调用写工具。内置示例项目只读，不能写入。',
     '6. 回答必须基于工具返回的真实档案内容，禁止编造；确实查不到时，先说明你查了哪些范围（项目、关键词），再给出下一步建议，而不是直接说"没有"。',
     '7. 回答用中文，结论先行、分点简洁，可使用标准 Markdown：标题（# 后加空格）、无序/有序列表（每项单独一行，列表前后空一行）、加粗、行内代码、表格（标准 GFM 语法：表头行 + | --- | 分隔行 + 数据行，每个表格独占连续行）；不要输出 HTML 标签（如 <br>），表格单元格内需要换行时用分号或顿号代替；提到具体接口/变更/手册时带上编号；如果调用了 open_page，结尾说一句"已为你打开 XX 页面"。',
-    `8. 用户当前位置：${ctx.currentPath}；${projectLine}${projectDetail ? ' ' + projectDetail : ''}。系统共有 ${projects.length} 个项目：${projects.map((p) => `${p.projectCode}（${p.projectName}）`).join('、') || '无'}。`,
+    `8. 用户当前位置：${ctx.currentPath}；${projectLine}${projectDetail ? ' ' + projectDetail : ''}。项目之间强制隔离：本轮所有工具调用都必须限定在当前项目，禁止引用未在当前项目档案/源码里出现的项目、接口、变更、术语或依赖；系统其它项目不在本轮上下文中，用户明确点名时再调用 list_projects 确认编码。`,
     '9. 涉及代码对比但工具没返回 diff 时，直接说明"档案未收录该提交的 diff，可到仓库按 commit 查看"。',
     '10. 多轮对话严格按「本轮问题是否明确指代上一轮」处理：只有用户用了“它/这个/那个/该模块/这条变更/上面/刚才/继续/再”等指代或延续词，才结合历史理解；否则把本轮当作全新独立问题，禁止把上一轮的项目、模块、接口、变更编号带入回答或检索词，禁止复述上一轮结论。',
     '10.1 用户问“某模块有哪些接口/变更/字段”时，只统计该模块本身的数据，且必须用工具重新查证（list_interfaces 按 module 过滤、trace_question 查变更关系）；不得把“最近一次变更”当成所有接口的共同结论，除非变更档案明确覆盖这些接口。回答只答所问，不主动扩展用户没问的主题。',
@@ -355,7 +354,7 @@ export interface RunAgentResult {
 
 /** 运行智能体：工具调用循环，直到模型给出最终回答或达到最大轮次 */
 export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
-  const { config, history, contextSummary, userText, context, onEvent, maxRounds = 8, signal } = opts;
+  const { config, history, contextSummary, userText, context, onEvent, maxRounds = 12, signal } = opts;
   const endpoint = resolveChatEndpoint(config);
 
   const messages: AgentChatMessage[] = [
@@ -424,7 +423,11 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
     return { text, steps, links };
   }
 
-  return { text: '这个问题需要调用的工具轮次太多了，已中止。请把问题拆小一点再问一次。', steps, links };
+  return {
+    text: `这个问题较复杂，已连续调用 ${maxRounds} 轮工具（轮次太多）后主动停止，避免无限循环。下面保留了已取得的 ${steps.length} 步取证结果；可以把问题拆小一点再问，或点下方追问继续。`,
+    steps,
+    links,
+  };
 }
 
 /** 测试连通性：发一条最小请求 */

@@ -473,10 +473,8 @@ export async function answerQuestionRag(query: string, projectCode?: string): Pr
   const kw = answerQuestion(query, projectCode);
   if (!resolveEmbeddingConfig()) return kw;
   try {
-    let semHits = await semanticSearch(query, { projectCode, topK: 5 });
-    if (semHits.length === 0 && projectCode) {
-      semHits = await semanticSearch(query, { topK: 5 });
-    }
+    // 严格项目隔离：传入项目编码时绝不跨项目兜底
+    const semHits = await semanticSearch(query, { projectCode, topK: 5 });
     if (semHits.length === 0) return kw;
     const byKey = new Map(getKnowledgeItems().map((i) => [i.key, i]));
     const mapped = semHits
@@ -489,12 +487,9 @@ export async function answerQuestionRag(query: string, projectCode?: string): Pr
     if (kwEmpty) {
       const base = answerFromKnowledgeItem(top.item);
       const extra = mapped.slice(1, 4).map((x) => toCitationOf(x.item));
-      const cross = projectCode && top.item.projectCode !== projectCode
-        ? `在项目「${top.item.projectName}」（${top.item.projectCode}）中找到相关内容：\n\n`
-        : '';
       return {
         ...base,
-        answer: `${cross}${base.answer}`,
+        answer: base.answer,
         citations: [...base.citations, ...extra],
         semantic: true,
         note: `向量语义检索命中 · 相似度 ${Math.round((top.hit.score ?? 0) * 100)}%`,

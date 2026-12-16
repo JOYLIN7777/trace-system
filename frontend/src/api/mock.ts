@@ -19,7 +19,7 @@ import type {
   SelfCheckItem,
   DataTableArchive,
 } from '@/types';
-import { scannedInterfaces, scannedChanges, curatedCommitDiffs } from '@/api/rag-archive.generated';
+import { scannedInterfaces, scannedChanges, scannedFrontendPages, curatedCommitDiffs } from '@/api/rag-archive.generated';
 
 export const projectArchives: ProjectArchive[] = [
   {
@@ -27,6 +27,8 @@ export const projectArchives: ProjectArchive[] = [
     projectCode: 'water-kb-rag',
     projectName: '水利知识库智能问答系统',
     techStack: ['Spring Boot 3.4.5', 'Java 17', 'Spring AI 1.0.x', 'Elasticsearch 8.13', 'PostgreSQL 16', 'Redis 7', 'React 18', 'Ant Design', 'Vite'],
+    /** 前端页面档案：扫描 frontend-react/src/App.tsx 的 React Router 路由 + API 封装生成 */
+    frontendPages: scannedFrontendPages,
     moduleCount: 16,
     owner: 'AI应用组',
     status: '使用中',

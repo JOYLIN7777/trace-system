@@ -8,9 +8,10 @@ import {
 } from '@/lib/knowledge';
 import { hybridSearch } from '@/lib/rag';
 import {
-  getAllProjects, getProjectScope, getProject, DEFAULT_PROJECT_CODE, type ProjectScope,
+  getAllProjects, getProjectScope, getProject, type ProjectScope,
 } from '@/lib/project';
 import { isBuiltinProject, saveUserArchive, updateProject } from '@/lib/projectStore';
+import { isAdmin } from '@/lib/auth';
 import type { AdrItem, BusinessFlow, OpsRunbook } from '@/types';
 
 /** 工具执行上下文：由页面注入（路由跳转 + 当前所在项目/路径） */
@@ -20,6 +21,8 @@ export interface ToolContext {
   navigate: (to: string) => void;
   /** 是否允许工具自动跳转页面（用户可在智能体设置里关闭） */
   autoNavigate: boolean;
+  /** 本次提问是否经过管理员二次确认并明确授权写入项目档案（默认 false） */
+  allowWrite?: boolean;
 }
 
 export interface ToolExecutionResult {
@@ -89,12 +92,12 @@ export const AGENT_TOOLS = [
       name: 'search_knowledge',
       description:
         '在项目知识库中检索（接口/变更/业务链路/前端页面/术语/模块/ADR/运维/字段），关键词 + 向量语义混合检索，支持按接口路径（如 /engineerScheduleRecord/list）、接口名、功能名、编号以及自然语言描述检索。' +
-        '返回命中列表：类型、所属项目、编号、标题、摘要、可直接打开的页面地址。回答任何与项目业务相关的问题前，先用它查证据。当前项目查不到时会自动跨项目检索。',
+        '返回命中列表：类型、所属项目、编号、标题、摘要、可直接打开的页面地址。回答任何与项目业务相关的问题前，先用它查证据。严格限定当前项目，不会自动跨项目；用户明确点名其它项目时才可指定 projectCode。',
       parameters: {
         type: 'object',
         properties: {
           query: { type: 'string', description: '检索关键词、问题或接口路径' },
-          projectCode: { type: 'string', description: '限定项目编码，不传用当前项目（当前项目无结果会自动查全部项目）' },
+          projectCode: { type: 'string', description: '限定项目编码，不传则严格限定当前项目，禁止自动跨项目' },
           type: {
             type: 'string',
             enum: ['all', 'interface', 'change', 'term', 'module', 'adr', 'runbook', 'field', 'flow', 'page', 'code', 'project'],
@@ -117,7 +120,7 @@ export const AGENT_TOOLS = [
         type: 'object',
         properties: {
           query: { type: 'string', description: '检索关键词，如 国密、SM2、SM4、加密、鉴权、Redis、deepwater 等' },
-          projectCode: { type: 'string', description: '项目编码，不传用当前项目（当前项目无结果会自动查全部项目）' },
+          projectCode: { type: 'string', description: '项目编码，不传则严格限定当前项目，禁止自动跨项目' },
           topic: { type: 'string', description: '限定主题（国密 / 加密与签名 / 鉴权与安全 / 数据与中间件 / 外部集成），可不传' },
           limit: { type: 'integer', description: '返回条数，默认 12，最大 30' },
         },
@@ -151,7 +154,7 @@ export const AGENT_TOOLS = [
         type: 'object',
         properties: {
           interfaceId: { type: 'string', description: '接口编号（如 API-CHAT-001）、接口路径（如 /engineerScheduleRecord/list）或接口名称' },
-          projectCode: { type: 'string', description: '项目编码，不传用当前项目（当前项目找不到会自动查全部项目）' },
+          projectCode: { type: 'string', description: '项目编码，不传则严格限定当前项目，禁止自动跨项目' },
         },
         required: ['interfaceId'],
       },
@@ -166,7 +169,7 @@ export const AGENT_TOOLS = [
         type: 'object',
         properties: {
           changeNo: { type: 'string', description: '变更编号（如 CHG-20261214-002）、commit hash 或关键词' },
-          projectCode: { type: 'string', description: '项目编码，不传用当前项目（找不到会自动查全部项目）' },
+          projectCode: { type: 'string', description: '项目编码，不传则严格限定当前项目，禁止自动跨项目' },
         },
         required: ['changeNo'],
       },
@@ -176,7 +179,7 @@ export const AGENT_TOOLS = [
     type: 'function',
     function: {
       name: 'get_runbook',
-      description: '读取运维手册全文（按手册ID或标题/正文关键词），不传项目时先在当前项目找、找不到自动查全部项目。',
+      description: '读取运维手册全文（按手册ID或标题/正文关键词），不传项目时只查当前项目，禁止自动跨项目。',
       parameters: {
         type: 'object',
         properties: {
@@ -208,7 +211,7 @@ export const AGENT_TOOLS = [
         type: 'object',
         properties: {
           query: { type: 'string', description: '用户的问题' },
-          projectCode: { type: 'string', description: '项目编码，不传用当前项目（当前项目无结果会自动查全部项目）' },
+          projectCode: { type: 'string', description: '项目编码，不传则严格限定当前项目，禁止自动跨项目' },
         },
         required: ['query'],
       },
@@ -231,7 +234,7 @@ export const AGENT_TOOLS = [
     function: {
       name: 'save_project_analysis',
       description:
-        '把分析结果写入项目档案（自动补全/更新）。用户要求"分析项目/补全档案/自动填入/整理档案"，或你通过工具读完项目后认为可以补全缺失字段时调用。' +
+        '把分析结果写入项目档案（自动补全/更新）。仅在用户明确要求写入且已通过界面二次确认授权、当前账号为管理员时才可成功；禁止自行决定写入。' +
         '只传需要更新的字段；flows / runbooks 传入会替换该项目原有的业务链路 / 运维手册；内置示例项目不可修改。',
       parameters: {
         type: 'object',
@@ -307,30 +310,26 @@ export const AGENT_TOOLS = [
   },
 ] as const;
 
+/** 严格项目隔离：只解析用户显式指定的项目或当前项目，不回退到其它项目 */
 function resolveProject(ctx: ToolContext, projectCode?: string): string {
-  return projectCode?.trim() || ctx.currentProjectCode || getAllProjects()[0]?.projectCode || DEFAULT_PROJECT_CODE;
+  return projectCode?.trim() || ctx.currentProjectCode || '';
 }
 
-/** 在指定项目/当前项目优先查找，找不到时遍历全部项目 */
-function findAcrossProjects<T>(
+/**
+ * 严格项目隔离：只在用户显式指定的项目或当前项目内查找，绝不自动遍历其它项目。
+ * 用户没有点名其他项目时，模型不得跨项目取证。
+ */
+function findInProject<T>(
   ctx: ToolContext,
   explicitProject: string | undefined,
   pick: (scope: ProjectScope) => T | undefined,
 ): { item: T; projectCode: string } | null {
-  const order: string[] = [];
-  const pushCode = (c?: string | null) => {
-    if (c && !order.includes(c)) order.push(c);
-  };
-  pushCode(explicitProject);
-  pushCode(ctx.currentProjectCode);
-  getAllProjects().forEach((p) => pushCode(p.projectCode));
-  for (const c of order) {
-    const scope = getProjectScope(c);
-    if (!scope) continue;
-    const item = pick(scope);
-    if (item !== undefined) return { item, projectCode: c };
-  }
-  return null;
+  const code = explicitProject?.trim() || ctx.currentProjectCode;
+  if (!code) return null;
+  const scope = getProjectScope(code);
+  if (!scope) return null;
+  const item = pick(scope);
+  return item === undefined ? null : { item, projectCode: code };
 }
 
 function findInterface(scope: ProjectScope, key: string) {
@@ -432,16 +431,13 @@ export async function executeTool(name: string, rawArgs: Record<string, unknown>
       if (!query) return { ok: false, summary: '检索失败：缺少关键词', content: JSON.stringify({ error: 'query 不能为空' }) };
       const explicit = args.projectCode ? String(args.projectCode) : undefined;
       const project = explicit ?? ctx.currentProjectCode ?? undefined;
+      if (!project) {
+        return { ok: false, summary: '检索失败：请先进入某个项目或明确指定 projectCode', content: JSON.stringify({ error: '项目隔离限制：未指定项目时不允许跨项目检索' }) };
+      }
       const type = (args.type as KnowledgeType | 'all' | undefined) ?? 'all';
       const limit = typeof args.limit === 'number' ? Math.min(Math.max(args.limit, 1), 20) : 10;
-      let res = await hybridSearch(query, { type, limit, project });
-      let hits = res.hits;
-      let searchedAll = false;
-      if (hits.length === 0 && !explicit) {
-        res = await hybridSearch(query, { type, limit });
-        hits = res.hits;
-        searchedAll = true;
-      }
+      const res = await hybridSearch(query, { type, limit, project });
+      const hits = res.hits;
       const items = hits.map((h) => ({
         type: h.type,
         projectCode: h.projectCode,
@@ -455,10 +451,11 @@ export async function executeTool(name: string, rawArgs: Record<string, unknown>
       const semanticTag = res.semantic ? '（关键词+向量语义）' : '';
       return {
         ok: true,
-        summary: `检索「${query}」命中 ${items.length} 条${semanticTag}${searchedAll ? '（跨项目）' : ''}`,
+        summary: `检索「${query}」命中 ${items.length} 条${semanticTag}（仅限 ${project}）`,
         content: JSON.stringify({
           query,
-          project: explicit ?? (searchedAll ? '全部项目' : project ?? '全部'),
+          project,
+          isolation: 'strict',
           semantic: res.semantic,
           semanticError: res.error,
           total: items.length,
@@ -501,23 +498,11 @@ export async function executeTool(name: string, rawArgs: Record<string, unknown>
         return { proj, scored };
       };
 
-      const target = explicit ?? ctx.currentProjectCode ?? getAllProjects()[0]?.projectCode ?? DEFAULT_PROJECT_CODE;
-      let code = target;
-      let { proj, scored } = searchIn(target);
-      let searchedAll = false;
-      if (scored.length === 0 && !explicit) {
-        for (const p of getAllProjects()) {
-          if (p.projectCode === target) continue;
-          const r = searchIn(p.projectCode);
-          if (r.scored.length > 0) {
-            code = p.projectCode;
-            proj = r.proj;
-            scored = r.scored;
-            searchedAll = true;
-            break;
-          }
-        }
+      const code = explicit?.trim() || ctx.currentProjectCode;
+      if (!code) {
+        return { ok: false, summary: '源码检索失败：请先进入项目或明确指定 projectCode', content: JSON.stringify({ error: '项目隔离限制：未指定项目时不跨项目检索源码' }) };
       }
+      const { proj, scored } = searchIn(code);
       const hits = scored.slice(0, limit).map(({ ev }) => ({
         topic: ev.topic,
         term: ev.term,
@@ -541,14 +526,14 @@ export async function executeTool(name: string, rawArgs: Record<string, unknown>
       }
       return {
         ok: true,
-        summary: `源码检索「${query || topicFilter}」命中 ${hits.length} 处（${files.length} 个文件${searchedAll ? '，跨项目' : ''}）`,
+        summary: `源码检索「${query || topicFilter}」命中 ${hits.length} 处（${files.length} 个文件，仅限 ${code}）`,
         link: { label: `查看源码线索${topics[0] ? `：${topics[0]}` : ''}`, to: `/projects/${code}/code${topics[0] ? `?topic=${encodeURIComponent(topics[0])}` : ''}` },
         content: JSON.stringify({
           projectCode: code,
           projectName: proj?.projectName,
           query,
           topic: topicFilter || undefined,
-          searchedAll,
+          isolation: 'strict',
           totalHits: scored.length,
           returned: hits.length,
           files,
@@ -592,7 +577,7 @@ export async function executeTool(name: string, rawArgs: Record<string, unknown>
     case 'get_interface_detail': {
       const key = String(args.interfaceId ?? '').trim();
       if (!key) return { ok: false, summary: '读取接口失败：缺少 interfaceId', content: JSON.stringify({ error: 'interfaceId 不能为空，可传接口编号、路径或名称' }) };
-      const found = findAcrossProjects<ProjectScope['interfaces'][number]>(
+      const found = findInProject<ProjectScope['interfaces'][number]>(
         ctx,
         args.projectCode ? String(args.projectCode) : undefined,
         (s) => findInterface(s, key),
@@ -632,7 +617,7 @@ export async function executeTool(name: string, rawArgs: Record<string, unknown>
     case 'get_change_detail': {
       const key = String(args.changeNo ?? '').trim();
       if (!key) return { ok: false, summary: '读取变更失败：缺少 changeNo', content: JSON.stringify({ error: 'changeNo 不能为空，可传变更编号、commit hash 或关键词' }) };
-      const found = findAcrossProjects<ProjectScope['changes'][number]>(
+      const found = findInProject<ProjectScope['changes'][number]>(
         ctx,
         args.projectCode ? String(args.projectCode) : undefined,
         (s) => findChange(s, key),
@@ -675,7 +660,7 @@ export async function executeTool(name: string, rawArgs: Record<string, unknown>
       const id = args.id ? String(args.id) : '';
       const keyword = args.keyword ? String(args.keyword) : '';
       if (!id && !keyword) return { ok: false, summary: '读取手册失败：缺少 id 或 keyword', content: JSON.stringify({ error: '请提供 id 或 keyword' }) };
-      const found = findAcrossProjects<ProjectScope['runbooks'][number]>(
+      const found = findInProject<ProjectScope['runbooks'][number]>(
         ctx,
         args.projectCode ? String(args.projectCode) : undefined,
         (s) => s.runbooks.find((r) => (id ? String(r.id) === id : r.title.includes(keyword) || r.content.includes(keyword))),
@@ -805,6 +790,9 @@ export async function executeTool(name: string, rawArgs: Record<string, unknown>
 
     case 'inspect_archive': {
       const project = args.projectCode ? String(args.projectCode) : ctx.currentProjectCode ?? undefined;
+      if (!project) {
+        return { ok: false, summary: '巡检失败：请先进入项目或明确指定 projectCode', content: JSON.stringify({ error: '项目隔离限制：未指定项目时不巡检全部项目' }) };
+      }
       const findings = runInspection(project);
       return {
         ok: true,
@@ -814,6 +802,13 @@ export async function executeTool(name: string, rawArgs: Record<string, unknown>
     }
 
     case 'save_project_analysis': {
+      // 双重闸门：用户二次确认授权（本轮 allowWrite）+ 当前登录用户是管理员
+      if (!ctx.allowWrite) {
+        return { ok: false, summary: '写入被拒绝：需要用户二次确认授权', content: JSON.stringify({ error: '写入项目档案需要用户在提问时明确授权（二次确认）。请提示用户说“允许写入档案”或在确认弹窗中同意后重试；禁止自行写入。' }) };
+      }
+      if (!isAdmin()) {
+        return { ok: false, summary: '写入被拒绝：当前账号无管理员权限', content: JSON.stringify({ error: '只有管理员可以授权智能体写入项目档案，请联系管理员。' }) };
+      }
       const code = resolveProject(ctx, args.projectCode as string | undefined);
       const project = getProject(code);
       if (!project) {

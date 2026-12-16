@@ -369,6 +369,29 @@ cd backend && mvn -DskipTests compile   # 已通过
 - `ChangeDetail`「代码对比」对 SVN 记录给出真实原因说明：`.svn/wc.db` 只保存改动文件清单和当前基线，不含上一版本正文，本地导入无法离线还原 `svn diff -c rN`；提供可复制命令、diff 粘贴框，保存时校验 unified diff 格式，写入 `trace-user-archives.changes[].diff` 并 `flushNow` 落服务端数据库，之后可像 git 一样逐行查看；`ProjectChanges` 通过 `onDiffSaved` 回调刷新档案。
 - `ProjectInterfaces` 模块筛选从 31 个平铺小胶囊改为带接口数的可搜索下拉（`Select`，按接口数降序），旁边保留搜索框和“清除”按钮；URL `?module=` 行为不变。
 
+## 第十四轮新增：前端档案识别、项目强隔离、写入安全闸门与回答区降噪
+
+### water-kb-rag 前端识别
+- **根因**：内置样例档案由 `scripts/generate_rag_archive.py` 生成，原脚本只扫 Java Controller 与 git 历史，不解析 `frontend-react/src/App.tsx`；通用导入器 `projectImport.ts` 本来就能解析 React Router `<Route path>`，只是内置样例没有前端页面数据，所以系统误判成“无前端”。
+- **修复**：生成脚本新增 `scan_frontend_pages()`，解析 React Router 路由（含 `WithShell` 包裹层内的真实页面组件）、`api/index.ts` / `api/auth.ts` 的 `http.get/post/put/delete` 与 `fetch()`，按 `/api/chat`、`/api/auth`、`/api/docs`、`/api/search`、`/api/admin` 等前缀把接口挂到对应页面并回填 `interfaceId`。重跑生成 19 个前端页面（`frontendPages=19`），`mock.ts` 挂载 `scannedFrontendPages`，架构页/问答现在能识别到前端。
+
+### 项目强隔离（不允许自动跨项目）
+- `agentTools.ts` 的 `resolveProject()` 只认显式 `projectCode` 或 `ctx.currentProjectCode`；删除 `DEFAULT_PROJECT_CODE` 兜底，`findAcrossProjects()` 改为 `findInProject()`。`search_knowledge`、`search_code`、`inspect_archive`、接口/变更/运维手册详情未指定项目时直接返回拒绝信息，不再回退到默认项目或全部项目。
+- `knowledge.ts` 的 `answerQuestion()` / `traceQuestion()` 与 `rag.ts` 的 `answerQuestionRag()` 删除“当前项目无结果再查全部项目”的兜底与“跨项目命中”提示前缀；答不出就明说没有，不借用其它项目内容。
+- 系统提示词第 1、8 条改为“默认且只允许查询当前项目，只有用户明确点名另一个项目才可指定 `projectCode`”，并删除“系统共有 N 个项目”的枚举，避免模型自行带入其它项目名。
+
+### 写入安全闸门
+- `ToolContext` 新增 `allowWrite`。`save_project_analysis` 依次检查：本轮 `allowWrite`（用户已二次确认）→ `isAdmin()` 管理员权限 → 内置样例项目只读。任一不满足直接返回失败并给出具体原因。
+- `AiAssistant.ask(text, { allowWrite })` 检测“补全档案/写入档案/修改档案”等写意图：非管理员直接提示无权限并把问题放回输入框；管理员弹确认框，说明将修改哪些内容，点「确认允许本轮写入」后才带 `allowWrite: true` 调用智能体。取消则原样放回输入框，不发请求。
+
+### 工具调用与回答区降噪
+- 默认工具轮次上限从 8 提到 12，超限提示改为“已连续调用 12 轮工具后主动停止”，工具步骤区展示“上限 12 轮”。
+- 工具调用详情（推理/执行过程）默认折叠，点「展开工具调用（N 步）」才显示，不再刷屏。
+- 落地页链接按 `to|label` 去重并最多显示 4 个；推荐追问去掉蓝色底框改为虚线轻边框，欢迎语/引导式回答不再叠加推荐追问，解决“推荐追问重复、回答下面一大堆不好看”的问题。
+
+### 验证
+- 新增 `smoke14.ts`（16 项）验证前端档案、项目隔离、写入权限、追问去重与提示词隔离；全量 9 个冒烟脚本共 156 项全部通过。Docker 重建前端后 8088 `/login` 返回 200，产物含本轮新文案。
+
 ## 已清理的旧文件
 
 当前架构为"项目列表 + 左侧页面树侧栏 + 9 个独立主题页（另加源码线索页）+ 右侧本页目录 + 右侧固定助手面板"。历次重构中删除的旧文件：

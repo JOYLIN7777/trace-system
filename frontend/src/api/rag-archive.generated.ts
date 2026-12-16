@@ -4,7 +4,7 @@
  * 数据来源：water-kb-rag 源码（16 个 Controller）与 git 历史（421 条提交）
  * 已排除 mock.ts 中人工精选的接口与提交，避免重复。
  */
-import type { ChangeRecord, InterfaceArchive } from '@/types';
+import type { ChangeRecord, FrontendPageArchive, InterfaceArchive } from '@/types';
 
 export const scannedInterfaces: InterfaceArchive[] = [
   {
@@ -18270,10 +18270,1657 @@ export const scannedChanges: ChangeRecord[] = [
   }
 ];
 
+export const scannedFrontendPages: FrontendPageArchive[] = [
+  {
+    "path": "/login.html",
+    "name": "Login",
+    "sourceFile": "frontend-react/src/pages/LoginPage.tsx",
+    "apis": []
+  },
+  {
+    "path": "/settings.html",
+    "name": "Settings",
+    "sourceFile": "frontend-react/src/pages/SettingsPage.tsx",
+    "apis": [
+      {
+        "method": "GET",
+        "path": "/api/usage/records",
+        "interfaceId": "API-USAGE-002",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "records"
+      },
+      {
+        "method": "POST",
+        "path": "/api/models",
+        "interfaceId": "API-MODEL-002",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "models"
+      },
+      {
+        "method": "PUT",
+        "path": "/api/models/${id}",
+        "interfaceId": "API-MODEL-003",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "id"
+      },
+      {
+        "method": "PUT",
+        "path": "/api/models/${id}/context-window",
+        "interfaceId": "API-MODEL-007",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "context-window"
+      },
+      {
+        "method": "DELETE",
+        "path": "/api/models/${id}",
+        "interfaceId": "API-MODEL-003",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "id"
+      },
+      {
+        "method": "POST",
+        "path": "/api/models/${id}/activate",
+        "interfaceId": "API-MODEL-008",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "activate"
+      },
+      {
+        "method": "POST",
+        "path": "/api/models/${id}/test",
+        "interfaceId": "API-MODEL-001",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "test"
+      },
+      {
+        "method": "POST",
+        "path": "/api/models/test",
+        "interfaceId": "API-MODEL-011",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "test"
+      },
+      {
+        "method": "PUT",
+        "path": "/api/prompts",
+        "interfaceId": "API-PROMPT-001",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "prompts"
+      },
+      {
+        "method": "PUT",
+        "path": "/api/prompts/reset",
+        "interfaceId": "API-PROMPT-003",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "reset"
+      },
+      {
+        "method": "POST",
+        "path": "/api/admin/users",
+        "interfaceId": "API-ADMIN-007",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "users"
+      },
+      {
+        "method": "PUT",
+        "path": "/api/admin/users/${encodeURIComponent(username)}",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "id"
+      }
+    ]
+  },
+  {
+    "path": "/profile.html",
+    "name": "Profile",
+    "sourceFile": "frontend-react/src/pages/ProfilePage.tsx",
+    "apis": [
+      {
+        "method": "POST",
+        "path": "/api/admin/users",
+        "interfaceId": "API-ADMIN-007",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "users"
+      },
+      {
+        "method": "PUT",
+        "path": "/api/admin/users/${encodeURIComponent(username)}",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "id"
+      },
+      {
+        "method": "DELETE",
+        "path": "/api/admin/users/${encodeURIComponent(username)}",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "id"
+      },
+      {
+        "method": "POST",
+        "path": "/api/admin/users/${encodeURIComponent(username)}/reset-password",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "reset-password"
+      },
+      {
+        "method": "GET",
+        "path": "/api/admin/password-resets",
+        "interfaceId": "API-ADMIN-012",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "password-resets"
+      },
+      {
+        "method": "POST",
+        "path": "/api/admin/password-resets/${encodeURIComponent(id)}/approve",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "approve"
+      },
+      {
+        "method": "POST",
+        "path": "/api/admin/password-resets/${encodeURIComponent(id)}/reject",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "reject"
+      },
+      {
+        "method": "POST",
+        "path": "/api/admin/orgs",
+        "interfaceId": "API-ADMIN-002",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "orgs"
+      },
+      {
+        "method": "PUT",
+        "path": "/api/admin/orgs/${encodeURIComponent(key)}",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "id"
+      },
+      {
+        "method": "DELETE",
+        "path": "/api/admin/orgs/${encodeURIComponent(key)}",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "id"
+      },
+      {
+        "method": "GET",
+        "path": "/api/admin/roles",
+        "interfaceId": "API-ADMIN-015",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "roles"
+      },
+      {
+        "method": "PUT",
+        "path": "/api/admin/roles/${encodeURIComponent(role)}/permissions",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "permissions"
+      }
+    ]
+  },
+  {
+    "path": "/search.html",
+    "name": "Search",
+    "sourceFile": "frontend-react/src/pages/SearchPage.tsx",
+    "apis": [
+      {
+        "method": "GET",
+        "path": "/api/search/health",
+        "interfaceId": "API-SEARCH-002",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "health"
+      },
+      {
+        "method": "POST",
+        "path": "/api/admin/users",
+        "interfaceId": "API-ADMIN-007",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "users"
+      },
+      {
+        "method": "PUT",
+        "path": "/api/admin/users/${encodeURIComponent(username)}",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "id"
+      },
+      {
+        "method": "DELETE",
+        "path": "/api/admin/users/${encodeURIComponent(username)}",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "id"
+      },
+      {
+        "method": "POST",
+        "path": "/api/admin/users/${encodeURIComponent(username)}/reset-password",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "reset-password"
+      },
+      {
+        "method": "GET",
+        "path": "/api/admin/password-resets",
+        "interfaceId": "API-ADMIN-012",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "password-resets"
+      },
+      {
+        "method": "POST",
+        "path": "/api/admin/password-resets/${encodeURIComponent(id)}/approve",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "approve"
+      },
+      {
+        "method": "POST",
+        "path": "/api/admin/password-resets/${encodeURIComponent(id)}/reject",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "reject"
+      },
+      {
+        "method": "POST",
+        "path": "/api/admin/orgs",
+        "interfaceId": "API-ADMIN-002",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "orgs"
+      },
+      {
+        "method": "PUT",
+        "path": "/api/admin/orgs/${encodeURIComponent(key)}",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "id"
+      },
+      {
+        "method": "DELETE",
+        "path": "/api/admin/orgs/${encodeURIComponent(key)}",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "id"
+      },
+      {
+        "method": "GET",
+        "path": "/api/admin/roles",
+        "interfaceId": "API-ADMIN-015",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "roles"
+      }
+    ]
+  },
+  {
+    "path": "/index.html",
+    "name": "Index",
+    "sourceFile": "frontend-react/src/pages/IndexPage.tsx",
+    "apis": [
+      {
+        "method": "GET",
+        "path": "/api/auth/permissions",
+        "interfaceId": "API-AUTH-007",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "permissions"
+      },
+      {
+        "method": "POST",
+        "path": "/api/auth/change-password",
+        "interfaceId": "API-AUTH-008",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "change-password"
+      },
+      {
+        "method": "GET",
+        "path": "/api/chat/bootstrap",
+        "interfaceId": "API-CHAT-005",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "bootstrap"
+      },
+      {
+        "method": "GET",
+        "path": "/api/chat/sessions",
+        "interfaceId": "API-CHAT-007",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "sessions"
+      },
+      {
+        "method": "GET",
+        "path": "/api/chat/history",
+        "interfaceId": "API-CHAT-003",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "history"
+      },
+      {
+        "method": "POST",
+        "path": "/api/chat/sessions",
+        "interfaceId": "API-CHAT-007",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "sessions"
+      },
+      {
+        "method": "DELETE",
+        "path": "/api/chat/sessions/${encodeURIComponent(id)}",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "id"
+      },
+      {
+        "method": "GET",
+        "path": "/api/chat/suggestions",
+        "interfaceId": "API-CHAT-002",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "suggestions"
+      },
+      {
+        "method": "GET",
+        "path": "/api/chat/my-context-window",
+        "interfaceId": "API-CHAT-012",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "my-context-window"
+      },
+      {
+        "method": "PUT",
+        "path": "/api/chat/my-context-window",
+        "interfaceId": "API-CHAT-012",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "my-context-window"
+      },
+      {
+        "method": "GET",
+        "path": "/api/chat/memory",
+        "interfaceId": "API-MEMORY-001",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "memory"
+      },
+      {
+        "method": "POST",
+        "path": "/api/chat/memory",
+        "interfaceId": "API-MEMORY-001",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "memory"
+      }
+    ]
+  },
+  {
+    "path": "/manage.html",
+    "name": "Manage",
+    "sourceFile": "frontend-react/src/pages/ManagePage.tsx",
+    "apis": [
+      {
+        "method": "GET",
+        "path": "/api/docs/list",
+        "interfaceId": "API-DOC-003",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "list"
+      },
+      {
+        "method": "GET",
+        "path": "/api/docs/formats",
+        "interfaceId": "API-DOC-002",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "formats"
+      },
+      {
+        "method": "GET",
+        "path": "/api/docs/chunks",
+        "interfaceId": "API-DOC-004",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "chunks"
+      },
+      {
+        "method": "POST",
+        "path": "/api/admin/users",
+        "interfaceId": "API-ADMIN-007",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "users"
+      },
+      {
+        "method": "PUT",
+        "path": "/api/admin/users/${encodeURIComponent(username)}",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "id"
+      },
+      {
+        "method": "DELETE",
+        "path": "/api/admin/users/${encodeURIComponent(username)}",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "id"
+      },
+      {
+        "method": "POST",
+        "path": "/api/admin/users/${encodeURIComponent(username)}/reset-password",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "reset-password"
+      },
+      {
+        "method": "GET",
+        "path": "/api/admin/password-resets",
+        "interfaceId": "API-ADMIN-012",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "password-resets"
+      },
+      {
+        "method": "POST",
+        "path": "/api/admin/password-resets/${encodeURIComponent(id)}/approve",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "approve"
+      },
+      {
+        "method": "POST",
+        "path": "/api/admin/password-resets/${encodeURIComponent(id)}/reject",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "reject"
+      },
+      {
+        "method": "POST",
+        "path": "/api/admin/orgs",
+        "interfaceId": "API-ADMIN-002",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "orgs"
+      },
+      {
+        "method": "PUT",
+        "path": "/api/admin/orgs/${encodeURIComponent(key)}",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "id"
+      }
+    ]
+  },
+  {
+    "path": "/users.html",
+    "name": "AdminLayout",
+    "sourceFile": "frontend-react/src/layouts/AdminLayout.tsx",
+    "apis": [
+      {
+        "method": "POST",
+        "path": "/api/admin/users",
+        "interfaceId": "API-ADMIN-007",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "users"
+      },
+      {
+        "method": "PUT",
+        "path": "/api/admin/users/${encodeURIComponent(username)}",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "id"
+      },
+      {
+        "method": "DELETE",
+        "path": "/api/admin/users/${encodeURIComponent(username)}",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "id"
+      },
+      {
+        "method": "POST",
+        "path": "/api/admin/users/${encodeURIComponent(username)}/reset-password",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "reset-password"
+      },
+      {
+        "method": "GET",
+        "path": "/api/admin/password-resets",
+        "interfaceId": "API-ADMIN-012",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "password-resets"
+      },
+      {
+        "method": "POST",
+        "path": "/api/admin/password-resets/${encodeURIComponent(id)}/approve",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "approve"
+      },
+      {
+        "method": "POST",
+        "path": "/api/admin/password-resets/${encodeURIComponent(id)}/reject",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "reject"
+      },
+      {
+        "method": "POST",
+        "path": "/api/admin/orgs",
+        "interfaceId": "API-ADMIN-002",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "orgs"
+      },
+      {
+        "method": "PUT",
+        "path": "/api/admin/orgs/${encodeURIComponent(key)}",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "id"
+      },
+      {
+        "method": "DELETE",
+        "path": "/api/admin/orgs/${encodeURIComponent(key)}",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "id"
+      },
+      {
+        "method": "GET",
+        "path": "/api/admin/roles",
+        "interfaceId": "API-ADMIN-015",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "roles"
+      },
+      {
+        "method": "PUT",
+        "path": "/api/admin/roles/${encodeURIComponent(role)}/permissions",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "permissions"
+      }
+    ]
+  },
+  {
+    "path": "/org.html",
+    "name": "AdminLayout",
+    "sourceFile": "frontend-react/src/layouts/AdminLayout.tsx",
+    "apis": [
+      {
+        "method": "POST",
+        "path": "/api/admin/users",
+        "interfaceId": "API-ADMIN-007",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "users"
+      },
+      {
+        "method": "PUT",
+        "path": "/api/admin/users/${encodeURIComponent(username)}",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "id"
+      },
+      {
+        "method": "DELETE",
+        "path": "/api/admin/users/${encodeURIComponent(username)}",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "id"
+      },
+      {
+        "method": "POST",
+        "path": "/api/admin/users/${encodeURIComponent(username)}/reset-password",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "reset-password"
+      },
+      {
+        "method": "GET",
+        "path": "/api/admin/password-resets",
+        "interfaceId": "API-ADMIN-012",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "password-resets"
+      },
+      {
+        "method": "POST",
+        "path": "/api/admin/password-resets/${encodeURIComponent(id)}/approve",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "approve"
+      },
+      {
+        "method": "POST",
+        "path": "/api/admin/password-resets/${encodeURIComponent(id)}/reject",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "reject"
+      },
+      {
+        "method": "POST",
+        "path": "/api/admin/orgs",
+        "interfaceId": "API-ADMIN-002",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "orgs"
+      },
+      {
+        "method": "PUT",
+        "path": "/api/admin/orgs/${encodeURIComponent(key)}",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "id"
+      },
+      {
+        "method": "DELETE",
+        "path": "/api/admin/orgs/${encodeURIComponent(key)}",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "id"
+      },
+      {
+        "method": "GET",
+        "path": "/api/admin/roles",
+        "interfaceId": "API-ADMIN-015",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "roles"
+      },
+      {
+        "method": "PUT",
+        "path": "/api/admin/roles/${encodeURIComponent(role)}/permissions",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "permissions"
+      }
+    ]
+  },
+  {
+    "path": "/roles.html",
+    "name": "AdminLayout",
+    "sourceFile": "frontend-react/src/layouts/AdminLayout.tsx",
+    "apis": [
+      {
+        "method": "POST",
+        "path": "/api/admin/users",
+        "interfaceId": "API-ADMIN-007",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "users"
+      },
+      {
+        "method": "PUT",
+        "path": "/api/admin/users/${encodeURIComponent(username)}",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "id"
+      },
+      {
+        "method": "DELETE",
+        "path": "/api/admin/users/${encodeURIComponent(username)}",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "id"
+      },
+      {
+        "method": "POST",
+        "path": "/api/admin/users/${encodeURIComponent(username)}/reset-password",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "reset-password"
+      },
+      {
+        "method": "GET",
+        "path": "/api/admin/password-resets",
+        "interfaceId": "API-ADMIN-012",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "password-resets"
+      },
+      {
+        "method": "POST",
+        "path": "/api/admin/password-resets/${encodeURIComponent(id)}/approve",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "approve"
+      },
+      {
+        "method": "POST",
+        "path": "/api/admin/password-resets/${encodeURIComponent(id)}/reject",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "reject"
+      },
+      {
+        "method": "POST",
+        "path": "/api/admin/orgs",
+        "interfaceId": "API-ADMIN-002",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "orgs"
+      },
+      {
+        "method": "PUT",
+        "path": "/api/admin/orgs/${encodeURIComponent(key)}",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "id"
+      },
+      {
+        "method": "DELETE",
+        "path": "/api/admin/orgs/${encodeURIComponent(key)}",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "id"
+      },
+      {
+        "method": "GET",
+        "path": "/api/admin/roles",
+        "interfaceId": "API-ADMIN-015",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "roles"
+      },
+      {
+        "method": "PUT",
+        "path": "/api/admin/roles/${encodeURIComponent(role)}/permissions",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "permissions"
+      }
+    ]
+  },
+  {
+    "path": "/perms.html",
+    "name": "AdminLayout",
+    "sourceFile": "frontend-react/src/layouts/AdminLayout.tsx",
+    "apis": [
+      {
+        "method": "POST",
+        "path": "/api/admin/users",
+        "interfaceId": "API-ADMIN-007",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "users"
+      },
+      {
+        "method": "PUT",
+        "path": "/api/admin/users/${encodeURIComponent(username)}",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "id"
+      },
+      {
+        "method": "DELETE",
+        "path": "/api/admin/users/${encodeURIComponent(username)}",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "id"
+      },
+      {
+        "method": "POST",
+        "path": "/api/admin/users/${encodeURIComponent(username)}/reset-password",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "reset-password"
+      },
+      {
+        "method": "GET",
+        "path": "/api/admin/password-resets",
+        "interfaceId": "API-ADMIN-012",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "password-resets"
+      },
+      {
+        "method": "POST",
+        "path": "/api/admin/password-resets/${encodeURIComponent(id)}/approve",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "approve"
+      },
+      {
+        "method": "POST",
+        "path": "/api/admin/password-resets/${encodeURIComponent(id)}/reject",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "reject"
+      },
+      {
+        "method": "POST",
+        "path": "/api/admin/orgs",
+        "interfaceId": "API-ADMIN-002",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "orgs"
+      },
+      {
+        "method": "PUT",
+        "path": "/api/admin/orgs/${encodeURIComponent(key)}",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "id"
+      },
+      {
+        "method": "DELETE",
+        "path": "/api/admin/orgs/${encodeURIComponent(key)}",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "id"
+      },
+      {
+        "method": "GET",
+        "path": "/api/admin/roles",
+        "interfaceId": "API-ADMIN-015",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "roles"
+      },
+      {
+        "method": "PUT",
+        "path": "/api/admin/roles/${encodeURIComponent(role)}/permissions",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "permissions"
+      }
+    ]
+  },
+  {
+    "path": "/docs.html",
+    "name": "AdminLayout",
+    "sourceFile": "frontend-react/src/layouts/AdminLayout.tsx",
+    "apis": [
+      {
+        "method": "POST",
+        "path": "/api/admin/users",
+        "interfaceId": "API-ADMIN-007",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "users"
+      },
+      {
+        "method": "PUT",
+        "path": "/api/admin/users/${encodeURIComponent(username)}",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "id"
+      },
+      {
+        "method": "DELETE",
+        "path": "/api/admin/users/${encodeURIComponent(username)}",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "id"
+      },
+      {
+        "method": "POST",
+        "path": "/api/admin/users/${encodeURIComponent(username)}/reset-password",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "reset-password"
+      },
+      {
+        "method": "GET",
+        "path": "/api/admin/password-resets",
+        "interfaceId": "API-ADMIN-012",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "password-resets"
+      },
+      {
+        "method": "POST",
+        "path": "/api/admin/password-resets/${encodeURIComponent(id)}/approve",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "approve"
+      },
+      {
+        "method": "POST",
+        "path": "/api/admin/password-resets/${encodeURIComponent(id)}/reject",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "reject"
+      },
+      {
+        "method": "POST",
+        "path": "/api/admin/orgs",
+        "interfaceId": "API-ADMIN-002",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "orgs"
+      },
+      {
+        "method": "PUT",
+        "path": "/api/admin/orgs/${encodeURIComponent(key)}",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "id"
+      },
+      {
+        "method": "DELETE",
+        "path": "/api/admin/orgs/${encodeURIComponent(key)}",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "id"
+      },
+      {
+        "method": "GET",
+        "path": "/api/admin/roles",
+        "interfaceId": "API-ADMIN-015",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "roles"
+      },
+      {
+        "method": "PUT",
+        "path": "/api/admin/roles/${encodeURIComponent(role)}/permissions",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "permissions"
+      }
+    ]
+  },
+  {
+    "path": "/models.html",
+    "name": "AdminLayout",
+    "sourceFile": "frontend-react/src/layouts/AdminLayout.tsx",
+    "apis": [
+      {
+        "method": "POST",
+        "path": "/api/admin/users",
+        "interfaceId": "API-ADMIN-007",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "users"
+      },
+      {
+        "method": "PUT",
+        "path": "/api/admin/users/${encodeURIComponent(username)}",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "id"
+      },
+      {
+        "method": "DELETE",
+        "path": "/api/admin/users/${encodeURIComponent(username)}",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "id"
+      },
+      {
+        "method": "POST",
+        "path": "/api/admin/users/${encodeURIComponent(username)}/reset-password",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "reset-password"
+      },
+      {
+        "method": "GET",
+        "path": "/api/admin/password-resets",
+        "interfaceId": "API-ADMIN-012",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "password-resets"
+      },
+      {
+        "method": "POST",
+        "path": "/api/admin/password-resets/${encodeURIComponent(id)}/approve",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "approve"
+      },
+      {
+        "method": "POST",
+        "path": "/api/admin/password-resets/${encodeURIComponent(id)}/reject",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "reject"
+      },
+      {
+        "method": "POST",
+        "path": "/api/admin/orgs",
+        "interfaceId": "API-ADMIN-002",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "orgs"
+      },
+      {
+        "method": "PUT",
+        "path": "/api/admin/orgs/${encodeURIComponent(key)}",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "id"
+      },
+      {
+        "method": "DELETE",
+        "path": "/api/admin/orgs/${encodeURIComponent(key)}",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "id"
+      },
+      {
+        "method": "GET",
+        "path": "/api/admin/roles",
+        "interfaceId": "API-ADMIN-015",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "roles"
+      },
+      {
+        "method": "PUT",
+        "path": "/api/admin/roles/${encodeURIComponent(role)}/permissions",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "permissions"
+      }
+    ]
+  },
+  {
+    "path": "/sql-tools.html",
+    "name": "AdminLayout",
+    "sourceFile": "frontend-react/src/layouts/AdminLayout.tsx",
+    "apis": [
+      {
+        "method": "POST",
+        "path": "/api/admin/users",
+        "interfaceId": "API-ADMIN-007",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "users"
+      },
+      {
+        "method": "PUT",
+        "path": "/api/admin/users/${encodeURIComponent(username)}",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "id"
+      },
+      {
+        "method": "DELETE",
+        "path": "/api/admin/users/${encodeURIComponent(username)}",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "id"
+      },
+      {
+        "method": "POST",
+        "path": "/api/admin/users/${encodeURIComponent(username)}/reset-password",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "reset-password"
+      },
+      {
+        "method": "GET",
+        "path": "/api/admin/password-resets",
+        "interfaceId": "API-ADMIN-012",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "password-resets"
+      },
+      {
+        "method": "POST",
+        "path": "/api/admin/password-resets/${encodeURIComponent(id)}/approve",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "approve"
+      },
+      {
+        "method": "POST",
+        "path": "/api/admin/password-resets/${encodeURIComponent(id)}/reject",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "reject"
+      },
+      {
+        "method": "POST",
+        "path": "/api/admin/orgs",
+        "interfaceId": "API-ADMIN-002",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "orgs"
+      },
+      {
+        "method": "PUT",
+        "path": "/api/admin/orgs/${encodeURIComponent(key)}",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "id"
+      },
+      {
+        "method": "DELETE",
+        "path": "/api/admin/orgs/${encodeURIComponent(key)}",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "id"
+      },
+      {
+        "method": "GET",
+        "path": "/api/admin/roles",
+        "interfaceId": "API-ADMIN-015",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "roles"
+      },
+      {
+        "method": "PUT",
+        "path": "/api/admin/roles/${encodeURIComponent(role)}/permissions",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "permissions"
+      }
+    ]
+  },
+  {
+    "path": "/usage.html",
+    "name": "AdminLayout",
+    "sourceFile": "frontend-react/src/layouts/AdminLayout.tsx",
+    "apis": [
+      {
+        "method": "GET",
+        "path": "/api/usage/records",
+        "interfaceId": "API-USAGE-002",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "records"
+      },
+      {
+        "method": "POST",
+        "path": "/api/models",
+        "interfaceId": "API-MODEL-002",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "models"
+      },
+      {
+        "method": "PUT",
+        "path": "/api/models/${id}",
+        "interfaceId": "API-MODEL-003",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "id"
+      },
+      {
+        "method": "PUT",
+        "path": "/api/models/${id}/context-window",
+        "interfaceId": "API-MODEL-007",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "context-window"
+      },
+      {
+        "method": "DELETE",
+        "path": "/api/models/${id}",
+        "interfaceId": "API-MODEL-003",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "id"
+      },
+      {
+        "method": "POST",
+        "path": "/api/models/${id}/activate",
+        "interfaceId": "API-MODEL-008",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "activate"
+      },
+      {
+        "method": "POST",
+        "path": "/api/models/${id}/test",
+        "interfaceId": "API-MODEL-001",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "test"
+      },
+      {
+        "method": "POST",
+        "path": "/api/models/test",
+        "interfaceId": "API-MODEL-011",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "test"
+      },
+      {
+        "method": "PUT",
+        "path": "/api/prompts",
+        "interfaceId": "API-PROMPT-001",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "prompts"
+      },
+      {
+        "method": "PUT",
+        "path": "/api/prompts/reset",
+        "interfaceId": "API-PROMPT-003",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "reset"
+      },
+      {
+        "method": "POST",
+        "path": "/api/admin/users",
+        "interfaceId": "API-ADMIN-007",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "users"
+      },
+      {
+        "method": "PUT",
+        "path": "/api/admin/users/${encodeURIComponent(username)}",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "id"
+      }
+    ]
+  },
+  {
+    "path": "/loginlogs.html",
+    "name": "AdminLayout",
+    "sourceFile": "frontend-react/src/layouts/AdminLayout.tsx",
+    "apis": [
+      {
+        "method": "POST",
+        "path": "/api/admin/users",
+        "interfaceId": "API-ADMIN-007",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "users"
+      },
+      {
+        "method": "PUT",
+        "path": "/api/admin/users/${encodeURIComponent(username)}",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "id"
+      },
+      {
+        "method": "DELETE",
+        "path": "/api/admin/users/${encodeURIComponent(username)}",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "id"
+      },
+      {
+        "method": "POST",
+        "path": "/api/admin/users/${encodeURIComponent(username)}/reset-password",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "reset-password"
+      },
+      {
+        "method": "GET",
+        "path": "/api/admin/password-resets",
+        "interfaceId": "API-ADMIN-012",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "password-resets"
+      },
+      {
+        "method": "POST",
+        "path": "/api/admin/password-resets/${encodeURIComponent(id)}/approve",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "approve"
+      },
+      {
+        "method": "POST",
+        "path": "/api/admin/password-resets/${encodeURIComponent(id)}/reject",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "reject"
+      },
+      {
+        "method": "POST",
+        "path": "/api/admin/orgs",
+        "interfaceId": "API-ADMIN-002",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "orgs"
+      },
+      {
+        "method": "PUT",
+        "path": "/api/admin/orgs/${encodeURIComponent(key)}",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "id"
+      },
+      {
+        "method": "DELETE",
+        "path": "/api/admin/orgs/${encodeURIComponent(key)}",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "id"
+      },
+      {
+        "method": "GET",
+        "path": "/api/admin/roles",
+        "interfaceId": "API-ADMIN-015",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "roles"
+      },
+      {
+        "method": "PUT",
+        "path": "/api/admin/roles/${encodeURIComponent(role)}/permissions",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "permissions"
+      }
+    ]
+  },
+  {
+    "path": "/audit.html",
+    "name": "AdminLayout",
+    "sourceFile": "frontend-react/src/layouts/AdminLayout.tsx",
+    "apis": [
+      {
+        "method": "POST",
+        "path": "/api/admin/users",
+        "interfaceId": "API-ADMIN-007",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "users"
+      },
+      {
+        "method": "PUT",
+        "path": "/api/admin/users/${encodeURIComponent(username)}",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "id"
+      },
+      {
+        "method": "DELETE",
+        "path": "/api/admin/users/${encodeURIComponent(username)}",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "id"
+      },
+      {
+        "method": "POST",
+        "path": "/api/admin/users/${encodeURIComponent(username)}/reset-password",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "reset-password"
+      },
+      {
+        "method": "GET",
+        "path": "/api/admin/password-resets",
+        "interfaceId": "API-ADMIN-012",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "password-resets"
+      },
+      {
+        "method": "POST",
+        "path": "/api/admin/password-resets/${encodeURIComponent(id)}/approve",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "approve"
+      },
+      {
+        "method": "POST",
+        "path": "/api/admin/password-resets/${encodeURIComponent(id)}/reject",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "reject"
+      },
+      {
+        "method": "POST",
+        "path": "/api/admin/orgs",
+        "interfaceId": "API-ADMIN-002",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "orgs"
+      },
+      {
+        "method": "PUT",
+        "path": "/api/admin/orgs/${encodeURIComponent(key)}",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "id"
+      },
+      {
+        "method": "DELETE",
+        "path": "/api/admin/orgs/${encodeURIComponent(key)}",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "id"
+      },
+      {
+        "method": "GET",
+        "path": "/api/admin/roles",
+        "interfaceId": "API-ADMIN-015",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "roles"
+      },
+      {
+        "method": "PUT",
+        "path": "/api/admin/roles/${encodeURIComponent(role)}/permissions",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "permissions"
+      }
+    ]
+  },
+  {
+    "path": "/admin.html",
+    "name": "AdminLayout",
+    "sourceFile": "frontend-react/src/layouts/AdminLayout.tsx",
+    "apis": [
+      {
+        "method": "POST",
+        "path": "/api/admin/users",
+        "interfaceId": "API-ADMIN-007",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "users"
+      },
+      {
+        "method": "PUT",
+        "path": "/api/admin/users/${encodeURIComponent(username)}",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "id"
+      },
+      {
+        "method": "DELETE",
+        "path": "/api/admin/users/${encodeURIComponent(username)}",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "id"
+      },
+      {
+        "method": "POST",
+        "path": "/api/admin/users/${encodeURIComponent(username)}/reset-password",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "reset-password"
+      },
+      {
+        "method": "GET",
+        "path": "/api/admin/password-resets",
+        "interfaceId": "API-ADMIN-012",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "password-resets"
+      },
+      {
+        "method": "POST",
+        "path": "/api/admin/password-resets/${encodeURIComponent(id)}/approve",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "approve"
+      },
+      {
+        "method": "POST",
+        "path": "/api/admin/password-resets/${encodeURIComponent(id)}/reject",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "reject"
+      },
+      {
+        "method": "POST",
+        "path": "/api/admin/orgs",
+        "interfaceId": "API-ADMIN-002",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "orgs"
+      },
+      {
+        "method": "PUT",
+        "path": "/api/admin/orgs/${encodeURIComponent(key)}",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "id"
+      },
+      {
+        "method": "DELETE",
+        "path": "/api/admin/orgs/${encodeURIComponent(key)}",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "id"
+      },
+      {
+        "method": "GET",
+        "path": "/api/admin/roles",
+        "interfaceId": "API-ADMIN-015",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "roles"
+      },
+      {
+        "method": "PUT",
+        "path": "/api/admin/roles/${encodeURIComponent(role)}/permissions",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "permissions"
+      }
+    ]
+  },
+  {
+    "path": "/admin-profile.html",
+    "name": "AdminLayout",
+    "sourceFile": "frontend-react/src/layouts/AdminLayout.tsx",
+    "apis": [
+      {
+        "method": "POST",
+        "path": "/api/admin/users",
+        "interfaceId": "API-ADMIN-007",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "users"
+      },
+      {
+        "method": "PUT",
+        "path": "/api/admin/users/${encodeURIComponent(username)}",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "id"
+      },
+      {
+        "method": "DELETE",
+        "path": "/api/admin/users/${encodeURIComponent(username)}",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "id"
+      },
+      {
+        "method": "POST",
+        "path": "/api/admin/users/${encodeURIComponent(username)}/reset-password",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "reset-password"
+      },
+      {
+        "method": "GET",
+        "path": "/api/admin/password-resets",
+        "interfaceId": "API-ADMIN-012",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "password-resets"
+      },
+      {
+        "method": "POST",
+        "path": "/api/admin/password-resets/${encodeURIComponent(id)}/approve",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "approve"
+      },
+      {
+        "method": "POST",
+        "path": "/api/admin/password-resets/${encodeURIComponent(id)}/reject",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "reject"
+      },
+      {
+        "method": "POST",
+        "path": "/api/admin/orgs",
+        "interfaceId": "API-ADMIN-002",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "orgs"
+      },
+      {
+        "method": "PUT",
+        "path": "/api/admin/orgs/${encodeURIComponent(key)}",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "id"
+      },
+      {
+        "method": "DELETE",
+        "path": "/api/admin/orgs/${encodeURIComponent(key)}",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "id"
+      },
+      {
+        "method": "GET",
+        "path": "/api/admin/roles",
+        "interfaceId": "API-ADMIN-015",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "roles"
+      },
+      {
+        "method": "PUT",
+        "path": "/api/admin/roles/${encodeURIComponent(role)}/permissions",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "permissions"
+      }
+    ]
+  },
+  {
+    "path": "/forgot.html",
+    "name": "Forgot",
+    "sourceFile": "frontend-react/src/pages/ForgotPage.tsx",
+    "apis": [
+      {
+        "method": "POST",
+        "path": "/api/admin/users",
+        "interfaceId": "API-ADMIN-007",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "users"
+      },
+      {
+        "method": "PUT",
+        "path": "/api/admin/users/${encodeURIComponent(username)}",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "id"
+      },
+      {
+        "method": "DELETE",
+        "path": "/api/admin/users/${encodeURIComponent(username)}",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "id"
+      },
+      {
+        "method": "POST",
+        "path": "/api/admin/users/${encodeURIComponent(username)}/reset-password",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "reset-password"
+      },
+      {
+        "method": "GET",
+        "path": "/api/admin/password-resets",
+        "interfaceId": "API-ADMIN-012",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "password-resets"
+      },
+      {
+        "method": "POST",
+        "path": "/api/admin/password-resets/${encodeURIComponent(id)}/approve",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "approve"
+      },
+      {
+        "method": "POST",
+        "path": "/api/admin/password-resets/${encodeURIComponent(id)}/reject",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "reject"
+      },
+      {
+        "method": "POST",
+        "path": "/api/admin/orgs",
+        "interfaceId": "API-ADMIN-002",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "orgs"
+      },
+      {
+        "method": "PUT",
+        "path": "/api/admin/orgs/${encodeURIComponent(key)}",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "id"
+      },
+      {
+        "method": "DELETE",
+        "path": "/api/admin/orgs/${encodeURIComponent(key)}",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "id"
+      },
+      {
+        "method": "GET",
+        "path": "/api/admin/roles",
+        "interfaceId": "API-ADMIN-015",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "roles"
+      },
+      {
+        "method": "PUT",
+        "path": "/api/admin/roles/${encodeURIComponent(role)}/permissions",
+        "interfaceId": "",
+        "sourceFile": "frontend-react/src/api/index.ts",
+        "name": "permissions"
+      }
+    ]
+  }
+];
+
 export const curatedCommitDiffs: Record<string, string> = {
-  "80a1fcc": "diff --git a/frontend-react/src/hooks/useChatStream.ts b/frontend-react/src/hooks/useChatStream.ts\nindex a9060f8..b218348 100644\n--- a/frontend-react/src/hooks/useChatStream.ts\n+++ b/frontend-react/src/hooks/useChatStream.ts\n@@ -167,5 +167,9 @@ export function useChatStream(opts: UseChatStreamOptions) {\n             if (ev === 'sources') { try { ai.sources = JSON.parse(data) } catch { /* 忽略 */ } }\n             else if (ev === 'error') { ai.content = data; ai.sources = []; setError(data) }\n-            else if (ev === 'message') ai.content += data\n+            else if (ev === 'message') {\n+              // 回答开始流出 = 压缩已结束，清掉卡片内的压缩状态，让回答接着显示\n+              if (!ai.content) onCompacting?.({ text: '' })\n+              ai.content += data\n+            }\n             else if (ev === 'done') {\n               finished = true\n@@ -201,12 +205,8 @@ export function useChatStream(opts: UseChatStreamOptions) {\n                     onMemorySaved?.()\n                   }\n-                  // 压缩完成：把\"正在压缩\"提示更新为完成文案\n-                  if (d?.contextCompressed && d.contextCompressed > 0) {\n-                    onCompacting?.({\n-                      text: `已压缩 ${d.contextCompressed} 条历史对话`,\n-                      detail: d.contextCompressedLocal ? '已整理为简要记录' : '已生成智能摘要，历史记录完整保留',\n-                      done: true\n-                    })\n-                  }\n+                  // 压缩条数随 done 带回（供用量提示/排障），但不再弹完成态提示：\n+                  // 回答首个 token 到达时已清空压缩状态，done 在回答结束后才到，此时再弹就错了时序。\n+                  void d?.contextCompressed\n+                  void d?.contextCompressedLocal\n                   // 推荐追问：用模型专用标记块的内容，剥掉正文里的标记文字避免显示原文标记\n                   if (Array.isArray(d?.suggestions) && d.suggestions.length) {\ndiff --git a/frontend-react/src/pages/IndexPage.tsx b/frontend-react/src/pages/IndexPage.tsx\nindex 840f1cd..e399f69 100644\n--- a/frontend-react/src/pages/IndexPage.tsx\n+++ b/frontend-react/src/pages/IndexPage.tsx\n@@ -1143,4 +1143,14 @@ export default function IndexPage() {\n                     </span>\n                   </div>\n+                  {/* 压缩状态内联在回答卡片里：压缩时先于回答文本出现，压缩完即消失、回答接着输出。\n+                      行业做法（Claude Code/Cursor）就是把它当作回答前的准备步骤，不另起一条消息。 */}\n+                  {m.streaming && i === msgs.length - 1 && compacting.text &&\n+                    <div className={'compacting-inline' + (compacting.done ? ' is-done' : '')}>\n+                      <span className=\"compacting-icon\">\n+                        {compacting.done ? '✓' : <span className=\"compacting-spinner\" />}\n+                      </span>\n+                      <span className=\"compacting-title\">{compacting.text}</span>\n+                      {compacting.detail && <span className=\"compacting-detail\">{compacting.detail}</span>}\n+                    </div>}\n                   <div className=\"ai-card-body\"\n                     onClick={e => {\n@@ -1171,14 +1181,4 @@ export default function IndexPage() {\n               </div>\n             ))}\n-            {/* 压缩提示：内联系统提示条（行业常见做法），压缩中与完成两态 */}\n-            {compacting.text && <div className={'compacting-hint' + (compacting.done ? ' is-done' : '')}>\n-              <span className=\"compacting-icon\">\n-                {compacting.done ? '✓' : <span className=\"compacting-spinner\" />}\n-              </span>\n-              <span className=\"compacting-body\">\n-                <span className=\"compacting-title\">{compacting.text}</span>\n-                {compacting.detail && <span className=\"compacting-detail\">{compacting.detail}</span>}\n-              </span>\n-            </div>}\n           </div>\n         )}\ndiff --git a/frontend-react/src/styles/chat.css b/frontend-react/src/styles/chat.css\nindex a76fafe..5f08490 100644\n--- a/frontend-react/src/styles/chat.css\n+++ b/frontend-react/src/styles/chat.css\n@@ -505,20 +505,17 @@\n .retry-inline:hover{color:var(--primary)}\n \n-/* 上下文压缩提示：内联系统状态条（参考 Claude Code/Cursor 做法）。\n-   居左、与消息卡片同列，带图标+主文案+副文案，两态区分。 */\n-.compressing-hint{display:flex;align-items:flex-start;gap:10px;\n-  width:fit-content;max-width:min(76%,600px);margin:10px 4px 14px;\n-  padding:9px 13px;border:1px solid #dbe5ff;border-radius:9px;background:#f6f9ff;\n-  color:var(--ink-2);animation:compacting-in .2s ease-out}\n-.compressing-hint.is-done{border-color:#c6ead8;background:#f2fbf6}\n-@keyframes compacting-in{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}\n-/* 图标位：转圈 or 完成勾，固定宽度让两态文案对齐 */\n-.compacting-icon{flex:none;width:16px;height:16px;display:inline-flex;align-items:center;\n-  justify-content:center;color:var(--primary);font-size:14px;font-weight:700}\n+/* 上下文压缩状态：内联在回答卡片内部（参考 Claude Code/Cursor）。\n+   压缩时先于回答文本出现，压缩完消失、回答接着输出；不另起一条消息。 */\n+.compacting-inline{display:flex;align-items:center;gap:8px;flex-wrap:wrap;\n+  margin:0 22px 10px;padding:8px 11px;border:1px solid #dbe5ff;border-radius:8px;\n+  background:#f6f9ff;color:var(--ink-2);animation:compacting-in .2s ease-out}\n+.compacting-inline.is-done{border-color:#c6ead8;background:#f2fbf6}\n+@keyframes compacting-in{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}\n+.compacting-icon{flex:none;width:15px;height:15px;display:inline-flex;align-items:center;\n+  justify-content:center;color:var(--primary);font-size:13px;font-weight:700}\n .is-done .compacting-icon{color:#16a34a}\n-.compacting-body{display:flex;flex-direction:column;gap:2px;min-width:0}\n .compacting-title{font-size:12.5px;font-weight:600;color:var(--primary)}\n .is-done .compacting-title{color:#15803d}\n-.compacting-detail{font-size:11px;color:var(--muted);line-height:1.5}\n+.compacting-detail{font-size:11px;color:var(--muted);margin-left:auto}\n .compacting-spinner{width:13px;height:13px;border:2px solid var(--primary);\n   border-right-color:transparent;border-radius:50%;animation:compacting-spin .7s linear infinite;display:block}\ndiff --git a/src/main/java/com/joylin/waterkb/config/RagProperties.java b/src/main/java/com/joylin/waterkb/config/RagProperties.java\nindex 2d44216..4b17256 100644\n--- a/src/main/java/com/joylin/waterkb/config/RagProperties.java\n+++ b/src/main/java/com/joylin/waterkb/config/RagProperties.java\n@@ -44,4 +44,11 @@ public class RagProperties {\n     private int historyTtlHours = 24;\n \n+    /**\n+     * 历史对话在整段 prompt 中允许占的字符预算比例（再除以 1.5 折算 token）。\n+     * 从 0.2 放宽到 0.6：让历史能真实增长、占用率能涨到压缩阈值，\n+     * 否则圆环永远上不去、压缩功能形同虚设。\n+     */\n+    private double historyBudgetRatio = 0.6;\n+\n     /**\n      * 上下文压缩总开关。关闭时保持原有的硬截断行为（旧历史直接不送模型，不做摘要）。\n@@ -247,4 +254,18 @@ public class RagProperties {\n     }\n \n+    /**\n+     * 获取HistoryBudgetRatio。\n+     */\n+    public double getHistoryBudgetRatio() {\n+        return historyBudgetRatio;\n+    }\n+\n+    /**\n+     * 设置HistoryBudgetRatio。\n+     */\n+    public void setHistoryBudgetRatio(double historyBudgetRatio) {\n+        this.historyBudgetRatio = historyBudgetRatio;\n+    }\n+\n     /**\n      * 获取ContextCompressionEnabled。\ndiff --git a/src/main/java/com/joylin/waterkb/service/ChatPromptBuilder.java b/src/main/java/com/joylin/waterkb/service/ChatPromptBuilder.java\nindex 6bdd206..baa6c43 100644\n--- a/src/main/java/com/joylin/waterkb/service/ChatPromptBuilder.java\n+++ b/src/main/java/com/joylin/waterkb/service/ChatPromptBuilder.java\n@@ -145,6 +145,34 @@ public class ChatPromptBuilder {\n \n     /**\n-     * 本轮将被压缩的旧消息。用于压缩前精确判断\"要不要调大模型\"、决定是否提示用户。\n-     * 纯读、无副作用；返回空表示本轮不会压缩。\n+     * 最近一轮真实上下文占用率（promptTokens / 窗口），与前端圆环同源。\n+     * 行业做法：接近窗口上限才压缩，平时不压。历史节点里没有 usage（首轮/降级）时为 0。\n+     */\n+    public double lastUsageRatio(String sessionId, String parentId, int windowTokens) {\n+        if (windowTokens <= 0) {\n+            return 0;\n+        }\n+        try {\n+            List<TreeNode> nodes = parentId == null || parentId.isBlank()\n+                    ? historyStore.path(sessionId)\n+                    : historyStore.pathTo(sessionId, parentId);\n+            for (int i = nodes.size() - 1; i >= 0; i--) {\n+                TreeNode n = nodes.get(i);\n+                if (!\"assistant\".equals(n.role()) || n.usage() == null) {\n+                    continue;\n+                }\n+   \n...（diff 过长已截断）",
+  "ffbd3b7": "diff --git a/frontend-react/package.json b/frontend-react/package.json\nindex eb72835..55f4a50 100644\n--- a/frontend-react/package.json\n+++ b/frontend-react/package.json\n@@ -19,4 +19,9 @@\n   \"dependencies\": {\n     \"@ant-design/icons\": \"^5.5.2\",\n+    \"@tiptap/core\": \"^2.27.3\",\n+    \"@tiptap/extension-placeholder\": \"^2.27.3\",\n+    \"@tiptap/pm\": \"^2.27.3\",\n+    \"@tiptap/react\": \"^2.27.3\",\n+    \"@tiptap/starter-kit\": \"^2.27.3\",\n     \"antd\": \"^5.22.7\",\n     \"dompurify\": \"^3.2.4\",\ndiff --git a/frontend-react/src/components/ImageChipNode.tsx b/frontend-react/src/components/ImageChipNode.tsx\nnew file mode 100644\nindex 0000000..59f6f4d\n--- /dev/null\n+++ b/frontend-react/src/components/ImageChipNode.tsx\n@@ -0,0 +1,69 @@\n+/**\n+ * TipTap 行内图片 chip 节点：让图片像文字一样嵌在输入区任意位置。\n+ * 用成熟编辑器内核(ProseMirror)管理文档树，光标/Ctrl+Z/删除全部原生正确，\n+ * 不再手写 contenteditable DOM 操作（那套方案导致 undo 失效、光标乱、删除要退两次）。\n+ */\n+import { Node, mergeAttributes } from '@tiptap/core'\n+import type { NodeViewRendererProps } from '@tiptap/react'\n+import { createRoot, type Root } from 'react-dom/client'\n+import ImageChipView from './ImageChipView'\n+\n+/** 图片删除/预览回调：通知外层同步图片列表、悬浮预览 */\n+export interface ImageChipOptions {\n+  onRemove?: (url: string, name: string) => void\n+  onPreview?: (el: HTMLElement, url: string, name: string) => void\n+  hidePreview?: () => void\n+}\n+\n+export const ImageChip = Node.create<ImageChipOptions>({\n+  name: 'imageChip',\n+  group: 'inline',\n+  inline: true,\n+  atom: true,          // 整体作为不可编辑单元：光标跳过它、退格整体删除、Ctrl+Z 可撤回\n+  selectable: true,\n+\n+  addOptions() {\n+    return { onRemove: undefined, onPreview: undefined, hidePreview: undefined }\n+  },\n+\n+  addAttributes() {\n+    return {\n+      url: { default: '' },\n+      name: { default: '' }\n+    }\n+  },\n+\n+  parseHTML() {\n+    return [{ tag: 'span[data-type=\"image-chip\"]' }]\n+  },\n+\n+  renderHTML({ HTMLAttributes }) {\n+    return ['span', mergeAttributes({ 'data-type': 'image-chip' }, HTMLAttributes)]\n+  },\n+\n+  addNodeView() {\n+    return (props: NodeViewRendererProps) => {\n+      // 用 React 渲染 chip（带删除按钮、悬浮预览），TipTap 负责文档树里的位置/undo/删除\n+      const host = document.createElement('span')\n+      host.className = 'image-chip-node'\n+      host.contentEditable = 'false'\n+      const root: Root = createRoot(host)\n+      root.render(\n+        <ImageChipView\n+          name={props.node.attrs.name as string}\n+          onRemove={() => {\n+            this.options.onRemove?.(props.node.attrs.url, props.node.attrs.name)\n+            const pos = props.getPos()\n+            props.editor.commands.deleteRange({ from: pos, to: pos + props.node.nodeSize })\n+          }}\n+          onPreview={(el) => this.options.onPreview?.(el, props.node.attrs.url, props.node.attrs.name)}\n+          onLeave={() => this.options.hidePreview?.()}\n+        />\n+      )\n+      return {\n+        dom: host,\n+        destroy: () => root.unmount()\n+      }\n+    }\n+  }\n+})\ndiff --git a/frontend-react/src/components/ImageChipView.tsx b/frontend-react/src/components/ImageChipView.tsx\nnew file mode 100644\nindex 0000000..2beeb9b\n--- /dev/null\n+++ b/frontend-react/src/components/ImageChipView.tsx\n@@ -0,0 +1,24 @@\n+/** TipTap 行内图片 chip 的 React 视图：▧ 文件名 ×，悬浮弹出预览 */\n+interface Props {\n+  name: string\n+  onRemove: () => void\n+  onPreview: (el: HTMLElement) => void\n+  onLeave: () => void\n+}\n+\n+export default function ImageChipView({ name, onRemove, onPreview, onLeave }: Props) {\n+  return (\n+    <span className=\"inline-img-chip\"\n+      onMouseEnter={e => onPreview(e.currentTarget)}\n+      onMouseLeave={onLeave}>\n+      <span className=\"attach-chip-label\">\n+        <span className=\"attach-chip-icon\">▧</span>\n+        <span className=\"attach-chip-name\">{name}</span>\n+        <button type=\"button\" className=\"attach-chip-remove\" title=\"移除\" onClick={e => {\n+          e.stopPropagation()\n+          onRemove()\n+        }}>×</button>\n+      </span>\n+    </span>\n+  )\n+}\ndiff --git a/frontend-react/src/pages/IndexPage.tsx b/frontend-react/src/pages/IndexPage.tsx\nindex 00aa897..3b8268a 100644\n--- a/frontend-react/src/pages/IndexPage.tsx\n+++ b/frontend-react/src/pages/IndexPage.tsx\n@@ -1,5 +1,9 @@\n /** 问答页：流式输出、引用卡片、分支、草稿隔离。 */\n import { safeGet, safeSet } from '@/lib/storage'\n-import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'\n+import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'\n+import { useEditor, EditorContent } from '@tiptap/react'\n+import StarterKit from '@tiptap/starter-kit'\n+import Placeholder from '@tiptap/extension-placeholder'\n+import { ImageChip } from '@/components/ImageChipNode'\n import { marked } from 'marked'\n import DOMPurify from 'dompurify'\n@@ -395,6 +399,6 @@ export default function IndexPage() {\n   const imageInput = useRef<HTMLInputElement>(null)\n   const triggerRef = useRef<HTMLButtonElement>(null)\n-  const [attachImages, setAttachImages] = useState<AttachImage[]>([])\n-  // 已用图片名集合（ref）：同步维护，避免连续快速选图时读到 attachImages 旧快照导致序号重复\n+  // 图片列表由 TipTap 文档树管理（currentImageUrls 读取），不再用独立 state\n+  // 已用图片名集合（ref）：同步维护，避免连续快速选图时序号重复\n   const usedImageNames = useRef<Set<string>>(new Set())\n   // 我的记忆：问答中让助手记住的要求，可查看/删除\n@@ -450,4 +454,42 @@ export default function IndexPage() {\n   const previewPop = useRef<HTMLDivElement | null>(null)\n   const previewHideTimer = useRef<number | null>(null)\n+\n+  // TipTap 编辑器：行内图片 chip 由文档树管理，光标/退格/Ctrl+Z 全部原生正确\n+  const editorRef = useRef<ReturnType<typeof useEditor>>(null)\n+  const editor = useEditor({\n+    extensions: [\n+      StarterKit.configure({ heading: false, bulletList: false, orderedList: false, blockquote: false, codeBlock: false, horizontalRule: false }),\n+      Placeholder.configure({ placeholder: '输入你的问题，Enter 发送，Shift+Enter 换行' }),\n+      ImageChip.configure({\n+        onRemove: (url, name) => {\n+          usedImageNames.current.delete(name)\n+          syncFromEditor(editorRef.current)\n+        },\n+        onPreview: (el, url, name) => showImagePreview(el, { url, name }, currentImageUrls()),\n+        hidePreview: () => hideImagePreview()\n+      })\n+    ],\n+    content: '',\n+    editorProps: {\n+      handleKeyDown: (_view, event) => {\n+        // Enter(非Shift、非输入法)发送；其余交给 TipTap 原生处理（退格/Ctrl+Z 等）\n+        if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {\n+          submitFromEditor()\n+          return true\n+        }\n+        return false\n+      },\n+      handlePaste: (_view, event) => {\n+        const items = Array.from(event.clipboardData?.items || [])\n+        const imageFiles = items.filter(it => it.kind === 'file' && it.type.startsWith('image/'))\n+          .map(it => it.getAsFile()).filter((f): f is File => !!f)\n+        if (!imageFiles.length) return false   // 文字粘贴走 TipTap 默认\n+        pickImages(imageFiles)\n+        return true\n+      }\n+    },\n+    onUpdate: ({ editor: e }) => syncFromEditor(e)\n+  })\n+  editorRef.current = editor\n   const [force, setForce] = useState(0)   // 触发重渲染（流式增量）\n   const [initializing, setInitializing] = useState(true)  // 刷新时先不渲染欢迎页，避免闪一下\n@@ -591,6 +633,5 @@ export default function IndexPage() {\n       let next = ''\n       try { next = localStorage.getItem(`draft:${scope()}:${chat.currentId}`) || '' } catch { /* 同上 */ }\n-      setAttachImages([])   // 图片不进草稿：切会话时连同 DOM 一起清掉\n-      usedImageNames.current.clear()\n+      usedImageNames.current.clear()   // 图片不进草稿：setEditorText 会覆盖内容，chip 一并清掉\n       setEditorText(next)\n       prevSid.current = chat.currentId\n@@ -599,12 +640,4 @@ export default function IndexPage() {\n   }, [chat.currentId])\n \n-  // 草稿载入 / 会话切换后立刻按内容定高，避免首屏先渲染 1 行再变高导致按钮跳动\n-  useLayoutEffect(() => {\n-    const el = inputRef.current\n-    if (!el) return\n-    el.style.height = 'auto'\n-    el.style.height = Math.min(200, Math.max(38, el.scrollHeight)) + 'px'\n-  }, [q, chat.currentId])\n-\n   /** 拉取我的记忆列表；打开弹窗或写入成功时刷新 */\n   const loadMemories = useCallback(() => {\n@@ -738,96 +771,72 @@ export default function IndexPage() {\n   const myQueued = queuedForSession(queuedList, chat.currentId)\n   // =====\n...（diff 过长已截断）",
   "f745234": "diff --git a/frontend-react/src/styles/chat.css b/frontend-react/src/styles/chat.css\nindex 5f08490..9021b07 100644\n--- a/frontend-react/src/styles/chat.css\n+++ b/frontend-react/src/styles/chat.css\n@@ -465,5 +465,7 @@\n \n /* 上下文用量分段面板（对齐 WorkBuddy 风格） */\n-.ctx-ring-tip .ctx-used-line{font-size:20px;font-weight:600;color:var(--ink)}\n+/* 已用额度强制单行：弹框只有 230px 宽，20px 字号会把 \"16.3K / 64.0K\" 折成两行 */\n+.ctx-ring-tip .ctx-used-line{font-size:15px;font-weight:600;color:var(--ink);\n+  white-space:nowrap;letter-spacing:-.2px}\n .ctx-bar{display:flex;width:100%;height:8px;border-radius:4px;overflow:hidden;background:#eef1f6;margin:10px 0 12px}\n .ctx-bar i{display:block;height:100%}\ndiff --git a/src/main/java/com/joylin/waterkb/service/ConversationSummaryService.java b/src/main/java/com/joylin/waterkb/service/ConversationSummaryService.java\nindex 1dcf572..7559461 100644\n--- a/src/main/java/com/joylin/waterkb/service/ConversationSummaryService.java\n+++ b/src/main/java/com/joylin/waterkb/service/ConversationSummaryService.java\n@@ -83,5 +83,8 @@ public class ConversationSummaryService {\n             return SummaryResult.EMPTY;\n         }\n-        String key = cacheKey(sessionId);\n+        // key 带当前分支链头 id（最早一条）：同一分支内稳定，rewind/切分支后链头变化即失效，\n+        // 避免拿上一分支的摘要套到新分支（covered 只是条数，识别不出内容变化）。\n+        // 不能用链尾 id——那会每轮变化，退化成\"每轮重压\"。\n+        String key = cacheKey(sessionId, nodes.get(0).id());\n         CachedSummary cached = readCache(key);\n         // 缓存已覆盖当前全部旧消息：直接复用，本轮零开销\n@@ -150,5 +153,5 @@ public class ConversationSummaryService {\n             return false;\n         }\n-        CachedSummary cached = readCache(cacheKey(sessionId));\n+        CachedSummary cached = readCache(cacheKey(sessionId, nodes.get(0).id()));\n         if (cached != null && cached.covered() >= nodes.size()) {\n             return false;   // 命中缓存，不会调模型\n@@ -209,9 +212,10 @@ public class ConversationSummaryService {\n     }\n \n-    private String cacheKey(String sessionId) {\n+    private String cacheKey(String sessionId, String branchHeadId) {\n         UserContext.CurrentUser u = UserContext.get();\n         String tenant = normalize(u.tenantId());\n         String user = normalize(u.userId());\n-        return PREFIX + tenant + \":\" + user + \":\" + sessionId;\n+        return PREFIX + tenant + \":\" + user + \":\" + sessionId + \":\"\n+                + (branchHeadId == null ? \"root\" : branchHeadId);\n     }\n ",
   "9cb8b8f": "diff --git a/frontend-react/src/App.tsx b/frontend-react/src/App.tsx\nindex 2d6f7fb..738af7c 100644\n--- a/frontend-react/src/App.tsx\n+++ b/frontend-react/src/App.tsx\n@@ -1,5 +1,5 @@\n /** 路由：路径与页面一一对应。 */\n import { useEffect } from 'react'\n-import { Routes, Route, Navigate, useNavigate } from 'react-router-dom'\n+import { Routes, Route, Navigate, useNavigate, useLocation } from 'react-router-dom'\n import LoginPage from './pages/LoginPage'\n import SettingsPage from './pages/SettingsPage'\n@@ -13,4 +13,24 @@ import Shell from './layouts/Shell'\n import { useAuthStore } from './store/auth'\n import { isLoggedIn } from './api/auth'\n+import { adminHome, adminLanding, canEnterAdmin, findMenu } from './lib/perm'\n+import type { MenuItem } from './types'\n+\n+/** 权限接口失败时的兜底页：给出重试入口，不自动无限重试 */\n+function BootError({ onRetry }: { onRetry: () => void }) {\n+  return (\n+    <div className=\"app-boot\" role=\"alert\">\n+      <div className=\"boot-error-card\">\n+        <div className=\"boot-error-title\">权限信息加载失败</div>\n+        <div className=\"boot-error-desc\">暂时无法获取当前账号的菜单与权限，请检查网络后重试。</div>\n+        <button type=\"button\" className=\"btn btn-primary\" onClick={onRetry}>重新加载</button>\n+      </div>\n+    </div>\n+  )\n+}\n+\n+/** 管理后台首页：按当前账号可见的后台面板落到第一个可用页面 */\n+function AdminHome({ menus }: { menus: MenuItem[] }) {\n+  return <Navigate to={adminHome(menus)} replace />\n+}\n \n /** 已移植页统一外壳；登录页独立 */\n@@ -18,20 +38,29 @@ function WithShell({ children, perm }: { children: React.ReactNode; perm?: strin\n   const auth = useAuthStore()\n   const navigate = useNavigate()\n+  const location = useLocation()\n   useEffect(() => {\n     if (!isLoggedIn()) { navigate('/login.html', { replace: true }); return }\n-    if (!auth.loaded) void auth.loadPermissions()\n+    // 失败后不自动重试（由错误页的重试按钮触发），避免权限接口持续异常时请求死循环\n+    if (!auth.loaded && !auth.loading && !auth.loadError) void auth.loadPermissions()\n   }, [auth, navigate])\n   if (!isLoggedIn()) return null\n+  if (auth.loadError && !auth.loaded) return <BootError onRetry={() => void auth.loadPermissions()} />\n   // 权限未加载完时菜单为空，直接渲染会闪一下「只有框架没有内容」的空白页；\n   // 先给一个极简骨架，等 loaded 后再渲染真实界面。\n   if (!auth.loaded) return <div className=\"app-boot\"><div className=\"app-boot-spin\" /><span>加载中…</span></div>\n-  // 服务端菜单是权威：菜单里标记 allowed=false 的页面一律拒绝；\n-  // perm 只在权限接口未返回时兜底，避免权限视图抖动造成误拦。\n-  if (auth.loaded) {\n-    const here = '/' + location.pathname.split('/').pop()\n-    const menu = auth.menus.find(m => m.href === here)\n-    if (menu && !menu.allowed) return <Navigate to=\"/profile.html\" replace />\n-    if (!menu && auth.menus.length && perm && !auth.has(perm)) return <Navigate to=\"/profile.html\" replace />\n+\n+  const path = location.pathname\n+  if (path === '/admin.html') return <AdminHome menus={auth.menus} />\n+  // 后台个人中心：没有任何后台面板权限的账号回落工作台个人中心\n+  if (path === '/admin-profile.html' && !canEnterAdmin(auth.menus)) return <Navigate to=\"/profile.html\" replace />\n+\n+  // 服务端菜单是权威：菜单里标记 allowed=false 的页面一律拒绝，\n+  // 有其它后台面板权限时回落到首个可见面板，否则回个人中心；\n+  // perm 只在菜单里没有该页面时兜底，避免权限视图抖动造成误拦。\n+  const menu = findMenu(auth.menus, path)\n+  if (menu && !menu.allowed) {\n+    return <Navigate to={adminLanding(auth.menus) || '/profile.html'} replace />\n   }\n+  if (!menu && auth.menus.length && perm && !auth.has(perm)) return <Navigate to=\"/profile.html\" replace />\n   return <Shell>{children}</Shell>\n }\ndiff --git a/frontend-react/src/components/AdminEntry.tsx b/frontend-react/src/components/AdminEntry.tsx\nindex 102c6a8..0475633 100644\n--- a/frontend-react/src/components/AdminEntry.tsx\n+++ b/frontend-react/src/components/AdminEntry.tsx\n@@ -1,19 +1,9 @@\n-/** 顶栏右上角管理后台入口：菜单与目标页全部由服务端下发，前端只做兜底 */\n+/** 顶栏右上角管理后台入口：落地页由服务端菜单推导，前端不猜路径 */\n import { useLocation, useNavigate } from 'react-router-dom'\n import { useAuthStore } from '@/store/auth'\n-import type { MenuItem } from '@/types'\n+import { adminLanding, canEnterAdmin } from '@/lib/perm'\n \n-/** 后台入口目标页：只认真正的管理权限码。\n- *  原来把 usage:read 也列进去，审计员/分析员只因为能看用量统计，\n- *  就在问答页看到「管理后台」按钮，点进去侧栏几乎全是空白——属于越权露出入口。 */\n-/** 后台页路径：由服务端菜单 group=console.* 推导，这里只留最小兜底 */\n-const ADMIN_PATHS = /admin\\.html|admin-profile\\.html|users\\.html|org\\.html|roles\\.html|perms\\.html|docs\\.html|models\\.html|usage\\.html|loginlogs\\.html|audit\\.html/\n-\n-/** 后台菜单项：group 属于 console.* 且非 admin.html / profile.html 的菜单 */\n-function consoleMenus(auth: { menus: MenuItem[] }): MenuItem[] {\n-  return auth.menus.filter((m: MenuItem) => m.allowed &&\n-    /^console\\./.test(String(m.group || '')) &&\n-    !String(m.href).includes('admin.html') && !String(m.href).includes('profile.html'))\n-}\n+/** 后台页路径：命中即不重复显示入口 */\n+const ADMIN_PATHS = /admin\\.html|admin-profile\\.html|users\\.html|org\\.html|roles\\.html|perms\\.html|docs\\.html|models\\.html|sql-tools\\.html|usage\\.html|loginlogs\\.html|audit\\.html/\n \n export default function AdminEntry() {\n@@ -22,18 +12,12 @@ export default function AdminEntry() {\n   const { pathname } = useLocation()\n   const inAdmin = ADMIN_PATHS.test(pathname)\n-  // 落地页跟左边栏一致：按服务端菜单顺序取第一个 allowed 的后台页，\n-  // 避免「侧栏第一项是用量统计、点进去却是登录日志」这种错位。\n-  const consoleItems = consoleMenus(auth)\n-  const firstAdmin = consoleItems[0]\n-  // 只有 console.* 分组里有可用页面才露入口；纯业务权限（usage:read 等）不再触发入口\n-  // 服务端菜单是唯一来源：没有可用的后台页就不露入口，不靠前端猜路径\n-  const target = auth.loaded && auth.has('chat:use') && firstAdmin\n-    ? String(firstAdmin.href).replace(/^\\//, '') : undefined\n+  // 有任一可见后台面板（或 admin:access 入口）才露入口；落地页取首个可见面板，没有则进入口页由路由分发\n+  const target = auth.loaded && canEnterAdmin(auth.menus) ? (adminLanding(auth.menus) || '/admin.html') : undefined\n \n   if (inAdmin || !target) return <span id=\"adminEntrySlot\" className=\"admin-slot\" />\n   return (\n     <span id=\"adminEntrySlot\" className=\"admin-slot\">\n-      <a className=\"admin-entry-btn\" href={'/' + target} title=\"进入管理后台\"\n-        onClick={e => { e.preventDefault(); navigate('/' + target) }}>⚙ 管理后台</a>\n+      <a className=\"admin-entry-btn\" href={target} title=\"进入管理后台\"\n+        onClick={e => { e.preventDefault(); navigate(target) }}>⚙ 管理后台</a>\n     </span>\n   )\ndiff --git a/frontend-react/src/components/ImageChipView.tsx b/frontend-react/src/components/ImageChipView.tsx\nindex f50c849..8193e7d 100644\n--- a/frontend-react/src/components/ImageChipView.tsx\n+++ b/frontend-react/src/components/ImageChipView.tsx\n@@ -22,5 +22,5 @@ export default function ImageChipView(props: NodeViewProps & ChipOptions) {\n           <span className=\"attach-chip-icon\" contentEditable={false}>▧</span>\n           <span className=\"attach-chip-name\" contentEditable={false}>{name}</span>\n-          <button type=\"button\" className=\"attach-chip-remove\" contentEditable={false} title=\"移除\" onClick={e => {\n+          <button type=\"button\" className=\"attach-chip-remove\" contentEditable={false} title=\"移除\" aria-label={`移除图片 ${name}`} onClick={e => {\n             e.stopPropagation()\n             // 顺序很重要：先删文档节点（文档树是唯一数据源，onUpdate 会把文字/图片同步给界面），\ndiff --git a/frontend-react/src/components/PermTreeEditor.tsx b/frontend-react/src/components/PermTreeEditor.tsx\nindex 5b1688a..7b1bc18 100644\n--- a/frontend-react/src/components/PermTreeEditor.tsx\n+++ b/frontend-react/src/components/PermTreeEditor.tsx\n@@ -7,4 +7,5 @@ export interface PermNode {\n   name: string\n   nodeType: string\n+  module?: string\n   parentCode?: string\n   orderNum?: number\ndiff --git a/frontend-react/src/components/admin/DataTable.tsx b/frontend-react/src/components/admin/DataTable.tsx\nnew file mode 100644\nindex 0000000..9fd9bd4\n--- /dev/null\n+++ b/frontend-react/src/components/admin/DataTable.tsx\n@@ -0,0 +1,58 @@\n+/** 后台通用数据表格：统一表头/空态/行渲染，消除各面板重复的 table 模板。 */\n+import type { CSSProperties, HTMLAttributes, ReactNode } from 'react'\n+\n+export interface DataColumn<T> {\n+  /** 列标题 */\n+  title: ReactNode\n+  /** 单元格渲染函数；不传时按 key 取字段 */\n+  render?: (row: T, index: number) => ReactNode\n+  /** 无 render 时的字段名，同时作为列 key */\n+  key?: string\n+  className?: string\n+  width?: number | string\n+  /** 单元格 title 悬浮提示 */\n+  cellTitle?: (row: T, index: number) => string | undefined\n+  /** 按行动态追加单元格 class */\n+  cellClassName?: (row: T, index: number) => string\n+  /** 按行动态设置单元格 sty\n...（diff 过长已截断）",
-  "be57d92": "diff --git a/frontend-react/src/components/ImageChipView.tsx b/frontend-react/src/components/ImageChipView.tsx\nindex e747e2d..6645f91 100644\n--- a/frontend-react/src/components/ImageChipView.tsx\n+++ b/frontend-react/src/components/ImageChipView.tsx\n@@ -15,11 +15,12 @@ export default function ImageChipView(props: NodeViewProps & ChipOptions) {\n     // as=\"span\"：inline atom node 必须是行内元素，光标才会落在 chip 外部而非内部\n     <NodeViewWrapper className=\"image-chip-node\" as=\"span\" contentEditable={false}>\n-      <span className=\"inline-img-chip\"\n+      {/* 内部每个元素都显式 contentEditable=false：否则光标会跳进 chip 里的文字节点（TipTap 文档明确说明） */}\n+      <span className=\"inline-img-chip\" contentEditable={false}\n         onMouseEnter={e => onPreview?.(e.currentTarget, url, name)}\n         onMouseLeave={() => hidePreview?.()}>\n-        <span className=\"attach-chip-label\">\n-          <span className=\"attach-chip-icon\">▧</span>\n-          <span className=\"attach-chip-name\">{name}</span>\n-          <button type=\"button\" className=\"attach-chip-remove\" title=\"移除\" onClick={e => {\n+        <span className=\"attach-chip-label\" contentEditable={false}>\n+          <span className=\"attach-chip-icon\" contentEditable={false}>▧</span>\n+          <span className=\"attach-chip-name\" contentEditable={false}>{name}</span>\n+          <button type=\"button\" className=\"attach-chip-remove\" contentEditable={false} title=\"移除\" onClick={e => {\n             e.stopPropagation()\n             onRemove?.(url, name)\ndiff --git a/frontend-react/src/hooks/useChatStream.ts b/frontend-react/src/hooks/useChatStream.ts\nindex e9e0868..271bcd9 100644\n--- a/frontend-react/src/hooks/useChatStream.ts\n+++ b/frontend-react/src/hooks/useChatStream.ts\n@@ -13,5 +13,11 @@ import { useChatStore, type ChatMessageExt } from '@/store/chat'\n import { stripFollowUpBlock } from '@/lib/chatText'\n \n-export interface QueuedQuestion { text: string; sid: string }\n+export interface QueuedQuestion {\n+  text: string\n+  sid: string\n+  /** 排队时附带的图片 data URL 与文件名（纯文字排队时为空） */\n+  images?: string[]\n+  imageNames?: string[]\n+}\n \n export interface UseChatStreamOptions {\n@@ -57,6 +63,8 @@ export function useChatStream(opts: UseChatStreamOptions) {\n   }\n \n-  function enqueue(text: string) {\n-    queuedRef.current = [...queuedRef.current, { text, sid: useChatStore.getState().currentId }]\n+  function enqueue(text: string, images?: string[], imageNames?: string[]) {\n+    queuedRef.current = [...queuedRef.current, {\n+      text, sid: useChatStore.getState().currentId, images, imageNames\n+    }]\n     setQueuedList([...queuedRef.current])\n   }\n@@ -246,5 +254,5 @@ export function useChatStream(opts: UseChatStreamOptions) {\n             await useChatStore.getState().switchSession(queued.sid)\n           }\n-          await send(queued.text)\n+          await send(queued.text, queued.images, queued.imageNames)\n         }, 200)\n       }\ndiff --git a/frontend-react/src/pages/IndexPage.tsx b/frontend-react/src/pages/IndexPage.tsx\nindex 425c7c2..19c3980 100644\n--- a/frontend-react/src/pages/IndexPage.tsx\n+++ b/frontend-react/src/pages/IndexPage.tsx\n@@ -406,4 +406,5 @@ export default function IndexPage() {\n   const [memoryEditId, setMemoryEditId] = useState<number | null>(null)\n   const [memoryEditText, setMemoryEditText] = useState('')\n+  const [memoryError, setMemoryError] = useState('')\n   // 按模型缓存的窗口偏好：key 为模型 id（'active' 表示当前激活模型）\n   const [myCtxByModel, setMyCtxByModel] = useState<\n@@ -643,5 +644,6 @@ export default function IndexPage() {\n   /** 拉取我的记忆列表；打开弹窗或写入成功时刷新 */\n   const loadMemories = useCallback(() => {\n-    void memoryApi.list().then(setMemories).catch(() => { /* 记忆读不到不影响问答 */ })\n+    void memoryApi.list().then(list => { setMemories(list || []); setMemoryError('') })\n+      .catch(e => { setMemoryError('读取失败：' + (e instanceof Error ? e.message : String(e))) })\n   }, [])\n   useEffect(() => { loadMemories() }, [loadMemories])\n@@ -835,5 +837,9 @@ export default function IndexPage() {\n     // send 内部会把占位符去掉再发给模型/检索，纯图时自动补引导语。\n     if (busy) {\n-      if (hasText) { enqueue(e!.getText().trim()); clearEditor(); message.info(`已排队（第 ${myQueued.length + 1} 条），本会话回答结束后依次发送`) }\n+      // busy 时只要有内容就排队（含纯图片）。排队项记录图片，回答结束后原样发送。\n+      const queueText = hasText ? editorTextWithSlots(e!) : ''\n+      enqueue(queueText, hasImg ? currentImageUrls() : undefined, hasImg ? currentImageNames() : undefined)\n+      clearEditor()\n+      message.info(`已排队（第 ${myQueued.length + 1} 条），本会话回答结束后依次发送`)\n       return\n     }\n@@ -1135,9 +1141,18 @@ export default function IndexPage() {\n                 onClick={() => {\n                   setEditorText(item.text)\n+                  // 恢复排队时附带的图片到编辑器（setEditorText 已清空内容）\n+                  if (item.images?.length) {\n+                    const chain = editorRef.current?.chain().focus()\n+                    item.images.forEach((url, k) => chain?.insertContent({\n+                      type: 'imageChip',\n+                      attrs: { url, name: item.imageNames?.[k] || ('图片' + (k + 1)) }\n+                    }))\n+                    chain?.run()\n+                  }\n                   dequeueAt(i)\n                   setTimeout(() => editorRef.current?.commands.focus(), 50)\n                 }}>\n                 <span className=\"queue-no\">{idx + 1}</span>\n-                <span className=\"queue-text\">{item.text}</span>\n+                <span className=\"queue-text\">{item.text || (item.images?.length ? `图片提问（${item.images.length}张）` : '')}</span>\n                 <span className=\"queue-undo\">↩</span>\n               </span>\n@@ -1356,5 +1371,8 @@ export default function IndexPage() {\n         onCancel={() => { setMemoryOpen(false); setMemoryEditId(null) }}>\n         <div className=\"memory-modal\">\n-          <div className=\"memory-tip\">在问答里说「记住：……」助手会自动写入；也可以在这里手动添加或删除。记忆只对你生效，跨会话保留。</div>\n+          <div className=\"memory-tip\">在问答里说「记住：……」助手会自动写入；也可以在这里手动添加或修改。记忆只对你生效，跨会话保留。\n+            <button className=\"memory-refresh\" title=\"重新加载\" onClick={loadMemories}>↻ 刷新</button>\n+          </div>\n+          {memoryError && <div className=\"memory-error\">{memoryError}</div>}\n           <div className=\"memory-add\">\n             <input id=\"memory-new\" placeholder=\"输入要让助手记住的要求，回车添加\" />\ndiff --git a/frontend-react/src/styles/chat.css b/frontend-react/src/styles/chat.css\nindex 9923472..3c335fc 100644\n--- a/frontend-react/src/styles/chat.css\n+++ b/frontend-react/src/styles/chat.css\n@@ -331,4 +331,7 @@\n .memory-edit-save{flex:none;border:1px solid var(--primary);background:var(--primary);color:#fff;\n   font-size:11.5px;padding:4px 10px;border-radius:6px;cursor:pointer}\n+.memory-refresh{float:right;border:0;background:transparent;color:var(--primary);font-size:11.5px;cursor:pointer;padding:0}\n+.memory-refresh:hover{text-decoration:underline}\n+.memory-error{font-size:12px;color:#c0392b;background:#fdecec;border-radius:6px;padding:6px 9px;margin-bottom:10px}\n \n /* 上下文用量圆环（紧贴模型选择左侧） */",
-  "ffbd3b7": "diff --git a/frontend-react/package.json b/frontend-react/package.json\nindex eb72835..55f4a50 100644\n--- a/frontend-react/package.json\n+++ b/frontend-react/package.json\n@@ -19,4 +19,9 @@\n   \"dependencies\": {\n     \"@ant-design/icons\": \"^5.5.2\",\n+    \"@tiptap/core\": \"^2.27.3\",\n+    \"@tiptap/extension-placeholder\": \"^2.27.3\",\n+    \"@tiptap/pm\": \"^2.27.3\",\n+    \"@tiptap/react\": \"^2.27.3\",\n+    \"@tiptap/starter-kit\": \"^2.27.3\",\n     \"antd\": \"^5.22.7\",\n     \"dompurify\": \"^3.2.4\",\ndiff --git a/frontend-react/src/components/ImageChipNode.tsx b/frontend-react/src/components/ImageChipNode.tsx\nnew file mode 100644\nindex 0000000..59f6f4d\n--- /dev/null\n+++ b/frontend-react/src/components/ImageChipNode.tsx\n@@ -0,0 +1,69 @@\n+/**\n+ * TipTap 行内图片 chip 节点：让图片像文字一样嵌在输入区任意位置。\n+ * 用成熟编辑器内核(ProseMirror)管理文档树，光标/Ctrl+Z/删除全部原生正确，\n+ * 不再手写 contenteditable DOM 操作（那套方案导致 undo 失效、光标乱、删除要退两次）。\n+ */\n+import { Node, mergeAttributes } from '@tiptap/core'\n+import type { NodeViewRendererProps } from '@tiptap/react'\n+import { createRoot, type Root } from 'react-dom/client'\n+import ImageChipView from './ImageChipView'\n+\n+/** 图片删除/预览回调：通知外层同步图片列表、悬浮预览 */\n+export interface ImageChipOptions {\n+  onRemove?: (url: string, name: string) => void\n+  onPreview?: (el: HTMLElement, url: string, name: string) => void\n+  hidePreview?: () => void\n+}\n+\n+export const ImageChip = Node.create<ImageChipOptions>({\n+  name: 'imageChip',\n+  group: 'inline',\n+  inline: true,\n+  atom: true,          // 整体作为不可编辑单元：光标跳过它、退格整体删除、Ctrl+Z 可撤回\n+  selectable: true,\n+\n+  addOptions() {\n+    return { onRemove: undefined, onPreview: undefined, hidePreview: undefined }\n+  },\n+\n+  addAttributes() {\n+    return {\n+      url: { default: '' },\n+      name: { default: '' }\n+    }\n+  },\n+\n+  parseHTML() {\n+    return [{ tag: 'span[data-type=\"image-chip\"]' }]\n+  },\n+\n+  renderHTML({ HTMLAttributes }) {\n+    return ['span', mergeAttributes({ 'data-type': 'image-chip' }, HTMLAttributes)]\n+  },\n+\n+  addNodeView() {\n+    return (props: NodeViewRendererProps) => {\n+      // 用 React 渲染 chip（带删除按钮、悬浮预览），TipTap 负责文档树里的位置/undo/删除\n+      const host = document.createElement('span')\n+      host.className = 'image-chip-node'\n+      host.contentEditable = 'false'\n+      const root: Root = createRoot(host)\n+      root.render(\n+        <ImageChipView\n+          name={props.node.attrs.name as string}\n+          onRemove={() => {\n+            this.options.onRemove?.(props.node.attrs.url, props.node.attrs.name)\n+            const pos = props.getPos()\n+            props.editor.commands.deleteRange({ from: pos, to: pos + props.node.nodeSize })\n+          }}\n+          onPreview={(el) => this.options.onPreview?.(el, props.node.attrs.url, props.node.attrs.name)}\n+          onLeave={() => this.options.hidePreview?.()}\n+        />\n+      )\n+      return {\n+        dom: host,\n+        destroy: () => root.unmount()\n+      }\n+    }\n+  }\n+})\ndiff --git a/frontend-react/src/components/ImageChipView.tsx b/frontend-react/src/components/ImageChipView.tsx\nnew file mode 100644\nindex 0000000..2beeb9b\n--- /dev/null\n+++ b/frontend-react/src/components/ImageChipView.tsx\n@@ -0,0 +1,24 @@\n+/** TipTap 行内图片 chip 的 React 视图：▧ 文件名 ×，悬浮弹出预览 */\n+interface Props {\n+  name: string\n+  onRemove: () => void\n+  onPreview: (el: HTMLElement) => void\n+  onLeave: () => void\n+}\n+\n+export default function ImageChipView({ name, onRemove, onPreview, onLeave }: Props) {\n+  return (\n+    <span className=\"inline-img-chip\"\n+      onMouseEnter={e => onPreview(e.currentTarget)}\n+      onMouseLeave={onLeave}>\n+      <span className=\"attach-chip-label\">\n+        <span className=\"attach-chip-icon\">▧</span>\n+        <span className=\"attach-chip-name\">{name}</span>\n+        <button type=\"button\" className=\"attach-chip-remove\" title=\"移除\" onClick={e => {\n+          e.stopPropagation()\n+          onRemove()\n+        }}>×</button>\n+      </span>\n+    </span>\n+  )\n+}\ndiff --git a/frontend-react/src/pages/IndexPage.tsx b/frontend-react/src/pages/IndexPage.tsx\nindex 00aa897..3b8268a 100644\n--- a/frontend-react/src/pages/IndexPage.tsx\n+++ b/frontend-react/src/pages/IndexPage.tsx\n@@ -1,5 +1,9 @@\n /** 问答页：流式输出、引用卡片、分支、草稿隔离。 */\n import { safeGet, safeSet } from '@/lib/storage'\n-import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'\n+import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'\n+import { useEditor, EditorContent } from '@tiptap/react'\n+import StarterKit from '@tiptap/starter-kit'\n+import Placeholder from '@tiptap/extension-placeholder'\n+import { ImageChip } from '@/components/ImageChipNode'\n import { marked } from 'marked'\n import DOMPurify from 'dompurify'\n@@ -395,6 +399,6 @@ export default function IndexPage() {\n   const imageInput = useRef<HTMLInputElement>(null)\n   const triggerRef = useRef<HTMLButtonElement>(null)\n-  const [attachImages, setAttachImages] = useState<AttachImage[]>([])\n-  // 已用图片名集合（ref）：同步维护，避免连续快速选图时读到 attachImages 旧快照导致序号重复\n+  // 图片列表由 TipTap 文档树管理（currentImageUrls 读取），不再用独立 state\n+  // 已用图片名集合（ref）：同步维护，避免连续快速选图时序号重复\n   const usedImageNames = useRef<Set<string>>(new Set())\n   // 我的记忆：问答中让助手记住的要求，可查看/删除\n@@ -450,4 +454,42 @@ export default function IndexPage() {\n   const previewPop = useRef<HTMLDivElement | null>(null)\n   const previewHideTimer = useRef<number | null>(null)\n+\n+  // TipTap 编辑器：行内图片 chip 由文档树管理，光标/退格/Ctrl+Z 全部原生正确\n+  const editorRef = useRef<ReturnType<typeof useEditor>>(null)\n+  const editor = useEditor({\n+    extensions: [\n+      StarterKit.configure({ heading: false, bulletList: false, orderedList: false, blockquote: false, codeBlock: false, horizontalRule: false }),\n+      Placeholder.configure({ placeholder: '输入你的问题，Enter 发送，Shift+Enter 换行' }),\n+      ImageChip.configure({\n+        onRemove: (url, name) => {\n+          usedImageNames.current.delete(name)\n+          syncFromEditor(editorRef.current)\n+        },\n+        onPreview: (el, url, name) => showImagePreview(el, { url, name }, currentImageUrls()),\n+        hidePreview: () => hideImagePreview()\n+      })\n+    ],\n+    content: '',\n+    editorProps: {\n+      handleKeyDown: (_view, event) => {\n+        // Enter(非Shift、非输入法)发送；其余交给 TipTap 原生处理（退格/Ctrl+Z 等）\n+        if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {\n+          submitFromEditor()\n+          return true\n+        }\n+        return false\n+      },\n+      handlePaste: (_view, event) => {\n+        const items = Array.from(event.clipboardData?.items || [])\n+        const imageFiles = items.filter(it => it.kind === 'file' && it.type.startsWith('image/'))\n+          .map(it => it.getAsFile()).filter((f): f is File => !!f)\n+        if (!imageFiles.length) return false   // 文字粘贴走 TipTap 默认\n+        pickImages(imageFiles)\n+        return true\n+      }\n+    },\n+    onUpdate: ({ editor: e }) => syncFromEditor(e)\n+  })\n+  editorRef.current = editor\n   const [force, setForce] = useState(0)   // 触发重渲染（流式增量）\n   const [initializing, setInitializing] = useState(true)  // 刷新时先不渲染欢迎页，避免闪一下\n@@ -591,6 +633,5 @@ export default function IndexPage() {\n       let next = ''\n       try { next = localStorage.getItem(`draft:${scope()}:${chat.currentId}`) || '' } catch { /* 同上 */ }\n-      setAttachImages([])   // 图片不进草稿：切会话时连同 DOM 一起清掉\n-      usedImageNames.current.clear()\n+      usedImageNames.current.clear()   // 图片不进草稿：setEditorText 会覆盖内容，chip 一并清掉\n       setEditorText(next)\n       prevSid.current = chat.currentId\n@@ -599,12 +640,4 @@ export default function IndexPage() {\n   }, [chat.currentId])\n \n-  // 草稿载入 / 会话切换后立刻按内容定高，避免首屏先渲染 1 行再变高导致按钮跳动\n-  useLayoutEffect(() => {\n-    const el = inputRef.current\n-    if (!el) return\n-    el.style.height = 'auto'\n-    el.style.height = Math.min(200, Math.max(38, el.scrollHeight)) + 'px'\n-  }, [q, chat.currentId])\n-\n   /** 拉取我的记忆列表；打开弹窗或写入成功时刷新 */\n   const loadMemories = useCallback(() => {\n@@ -738,96 +771,72 @@ export default function IndexPage() {\n   const myQueued = queuedForSession(queuedList, chat.currentId)\n   // =====\n...（diff 过长已截断）"
+  "80a1fcc": "diff --git a/frontend-react/src/hooks/useChatStream.ts b/frontend-react/src/hooks/useChatStream.ts\nindex a9060f8..b218348 100644\n--- a/frontend-react/src/hooks/useChatStream.ts\n+++ b/frontend-react/src/hooks/useChatStream.ts\n@@ -167,5 +167,9 @@ export function useChatStream(opts: UseChatStreamOptions) {\n             if (ev === 'sources') { try { ai.sources = JSON.parse(data) } catch { /* 忽略 */ } }\n             else if (ev === 'error') { ai.content = data; ai.sources = []; setError(data) }\n-            else if (ev === 'message') ai.content += data\n+            else if (ev === 'message') {\n+              // 回答开始流出 = 压缩已结束，清掉卡片内的压缩状态，让回答接着显示\n+              if (!ai.content) onCompacting?.({ text: '' })\n+              ai.content += data\n+            }\n             else if (ev === 'done') {\n               finished = true\n@@ -201,12 +205,8 @@ export function useChatStream(opts: UseChatStreamOptions) {\n                     onMemorySaved?.()\n                   }\n-                  // 压缩完成：把\"正在压缩\"提示更新为完成文案\n-                  if (d?.contextCompressed && d.contextCompressed > 0) {\n-                    onCompacting?.({\n-                      text: `已压缩 ${d.contextCompressed} 条历史对话`,\n-                      detail: d.contextCompressedLocal ? '已整理为简要记录' : '已生成智能摘要，历史记录完整保留',\n-                      done: true\n-                    })\n-                  }\n+                  // 压缩条数随 done 带回（供用量提示/排障），但不再弹完成态提示：\n+                  // 回答首个 token 到达时已清空压缩状态，done 在回答结束后才到，此时再弹就错了时序。\n+                  void d?.contextCompressed\n+                  void d?.contextCompressedLocal\n                   // 推荐追问：用模型专用标记块的内容，剥掉正文里的标记文字避免显示原文标记\n                   if (Array.isArray(d?.suggestions) && d.suggestions.length) {\ndiff --git a/frontend-react/src/pages/IndexPage.tsx b/frontend-react/src/pages/IndexPage.tsx\nindex 840f1cd..e399f69 100644\n--- a/frontend-react/src/pages/IndexPage.tsx\n+++ b/frontend-react/src/pages/IndexPage.tsx\n@@ -1143,4 +1143,14 @@ export default function IndexPage() {\n                     </span>\n                   </div>\n+                  {/* 压缩状态内联在回答卡片里：压缩时先于回答文本出现，压缩完即消失、回答接着输出。\n+                      行业做法（Claude Code/Cursor）就是把它当作回答前的准备步骤，不另起一条消息。 */}\n+                  {m.streaming && i === msgs.length - 1 && compacting.text &&\n+                    <div className={'compacting-inline' + (compacting.done ? ' is-done' : '')}>\n+                      <span className=\"compacting-icon\">\n+                        {compacting.done ? '✓' : <span className=\"compacting-spinner\" />}\n+                      </span>\n+                      <span className=\"compacting-title\">{compacting.text}</span>\n+                      {compacting.detail && <span className=\"compacting-detail\">{compacting.detail}</span>}\n+                    </div>}\n                   <div className=\"ai-card-body\"\n                     onClick={e => {\n@@ -1171,14 +1181,4 @@ export default function IndexPage() {\n               </div>\n             ))}\n-            {/* 压缩提示：内联系统提示条（行业常见做法），压缩中与完成两态 */}\n-            {compacting.text && <div className={'compacting-hint' + (compacting.done ? ' is-done' : '')}>\n-              <span className=\"compacting-icon\">\n-                {compacting.done ? '✓' : <span className=\"compacting-spinner\" />}\n-              </span>\n-              <span className=\"compacting-body\">\n-                <span className=\"compacting-title\">{compacting.text}</span>\n-                {compacting.detail && <span className=\"compacting-detail\">{compacting.detail}</span>}\n-              </span>\n-            </div>}\n           </div>\n         )}\ndiff --git a/frontend-react/src/styles/chat.css b/frontend-react/src/styles/chat.css\nindex a76fafe..5f08490 100644\n--- a/frontend-react/src/styles/chat.css\n+++ b/frontend-react/src/styles/chat.css\n@@ -505,20 +505,17 @@\n .retry-inline:hover{color:var(--primary)}\n \n-/* 上下文压缩提示：内联系统状态条（参考 Claude Code/Cursor 做法）。\n-   居左、与消息卡片同列，带图标+主文案+副文案，两态区分。 */\n-.compressing-hint{display:flex;align-items:flex-start;gap:10px;\n-  width:fit-content;max-width:min(76%,600px);margin:10px 4px 14px;\n-  padding:9px 13px;border:1px solid #dbe5ff;border-radius:9px;background:#f6f9ff;\n-  color:var(--ink-2);animation:compacting-in .2s ease-out}\n-.compressing-hint.is-done{border-color:#c6ead8;background:#f2fbf6}\n-@keyframes compacting-in{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}\n-/* 图标位：转圈 or 完成勾，固定宽度让两态文案对齐 */\n-.compacting-icon{flex:none;width:16px;height:16px;display:inline-flex;align-items:center;\n-  justify-content:center;color:var(--primary);font-size:14px;font-weight:700}\n+/* 上下文压缩状态：内联在回答卡片内部（参考 Claude Code/Cursor）。\n+   压缩时先于回答文本出现，压缩完消失、回答接着输出；不另起一条消息。 */\n+.compacting-inline{display:flex;align-items:center;gap:8px;flex-wrap:wrap;\n+  margin:0 22px 10px;padding:8px 11px;border:1px solid #dbe5ff;border-radius:8px;\n+  background:#f6f9ff;color:var(--ink-2);animation:compacting-in .2s ease-out}\n+.compacting-inline.is-done{border-color:#c6ead8;background:#f2fbf6}\n+@keyframes compacting-in{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}\n+.compacting-icon{flex:none;width:15px;height:15px;display:inline-flex;align-items:center;\n+  justify-content:center;color:var(--primary);font-size:13px;font-weight:700}\n .is-done .compacting-icon{color:#16a34a}\n-.compacting-body{display:flex;flex-direction:column;gap:2px;min-width:0}\n .compacting-title{font-size:12.5px;font-weight:600;color:var(--primary)}\n .is-done .compacting-title{color:#15803d}\n-.compacting-detail{font-size:11px;color:var(--muted);line-height:1.5}\n+.compacting-detail{font-size:11px;color:var(--muted);margin-left:auto}\n .compacting-spinner{width:13px;height:13px;border:2px solid var(--primary);\n   border-right-color:transparent;border-radius:50%;animation:compacting-spin .7s linear infinite;display:block}\ndiff --git a/src/main/java/com/joylin/waterkb/config/RagProperties.java b/src/main/java/com/joylin/waterkb/config/RagProperties.java\nindex 2d44216..4b17256 100644\n--- a/src/main/java/com/joylin/waterkb/config/RagProperties.java\n+++ b/src/main/java/com/joylin/waterkb/config/RagProperties.java\n@@ -44,4 +44,11 @@ public class RagProperties {\n     private int historyTtlHours = 24;\n \n+    /**\n+     * 历史对话在整段 prompt 中允许占的字符预算比例（再除以 1.5 折算 token）。\n+     * 从 0.2 放宽到 0.6：让历史能真实增长、占用率能涨到压缩阈值，\n+     * 否则圆环永远上不去、压缩功能形同虚设。\n+     */\n+    private double historyBudgetRatio = 0.6;\n+\n     /**\n      * 上下文压缩总开关。关闭时保持原有的硬截断行为（旧历史直接不送模型，不做摘要）。\n@@ -247,4 +254,18 @@ public class RagProperties {\n     }\n \n+    /**\n+     * 获取HistoryBudgetRatio。\n+     */\n+    public double getHistoryBudgetRatio() {\n+        return historyBudgetRatio;\n+    }\n+\n+    /**\n+     * 设置HistoryBudgetRatio。\n+     */\n+    public void setHistoryBudgetRatio(double historyBudgetRatio) {\n+        this.historyBudgetRatio = historyBudgetRatio;\n+    }\n+\n     /**\n      * 获取ContextCompressionEnabled。\ndiff --git a/src/main/java/com/joylin/waterkb/service/ChatPromptBuilder.java b/src/main/java/com/joylin/waterkb/service/ChatPromptBuilder.java\nindex 6bdd206..baa6c43 100644\n--- a/src/main/java/com/joylin/waterkb/service/ChatPromptBuilder.java\n+++ b/src/main/java/com/joylin/waterkb/service/ChatPromptBuilder.java\n@@ -145,6 +145,34 @@ public class ChatPromptBuilder {\n \n     /**\n-     * 本轮将被压缩的旧消息。用于压缩前精确判断\"要不要调大模型\"、决定是否提示用户。\n-     * 纯读、无副作用；返回空表示本轮不会压缩。\n+     * 最近一轮真实上下文占用率（promptTokens / 窗口），与前端圆环同源。\n+     * 行业做法：接近窗口上限才压缩，平时不压。历史节点里没有 usage（首轮/降级）时为 0。\n+     */\n+    public double lastUsageRatio(String sessionId, String parentId, int windowTokens) {\n+        if (windowTokens <= 0) {\n+            return 0;\n+        }\n+        try {\n+            List<TreeNode> nodes = parentId == null || parentId.isBlank()\n+                    ? historyStore.path(sessionId)\n+                    : historyStore.pathTo(sessionId, parentId);\n+            for (int i = nodes.size() - 1; i >= 0; i--) {\n+                TreeNode n = nodes.get(i);\n+                if (!\"assistant\".equals(n.role()) || n.usage() == null) {\n+                    continue;\n+                }\n+   \n...（diff 过长已截断）",
+  "be57d92": "diff --git a/frontend-react/src/components/ImageChipView.tsx b/frontend-react/src/components/ImageChipView.tsx\nindex e747e2d..6645f91 100644\n--- a/frontend-react/src/components/ImageChipView.tsx\n+++ b/frontend-react/src/components/ImageChipView.tsx\n@@ -15,11 +15,12 @@ export default function ImageChipView(props: NodeViewProps & ChipOptions) {\n     // as=\"span\"：inline atom node 必须是行内元素，光标才会落在 chip 外部而非内部\n     <NodeViewWrapper className=\"image-chip-node\" as=\"span\" contentEditable={false}>\n-      <span className=\"inline-img-chip\"\n+      {/* 内部每个元素都显式 contentEditable=false：否则光标会跳进 chip 里的文字节点（TipTap 文档明确说明） */}\n+      <span className=\"inline-img-chip\" contentEditable={false}\n         onMouseEnter={e => onPreview?.(e.currentTarget, url, name)}\n         onMouseLeave={() => hidePreview?.()}>\n-        <span className=\"attach-chip-label\">\n-          <span className=\"attach-chip-icon\">▧</span>\n-          <span className=\"attach-chip-name\">{name}</span>\n-          <button type=\"button\" className=\"attach-chip-remove\" title=\"移除\" onClick={e => {\n+        <span className=\"attach-chip-label\" contentEditable={false}>\n+          <span className=\"attach-chip-icon\" contentEditable={false}>▧</span>\n+          <span className=\"attach-chip-name\" contentEditable={false}>{name}</span>\n+          <button type=\"button\" className=\"attach-chip-remove\" contentEditable={false} title=\"移除\" onClick={e => {\n             e.stopPropagation()\n             onRemove?.(url, name)\ndiff --git a/frontend-react/src/hooks/useChatStream.ts b/frontend-react/src/hooks/useChatStream.ts\nindex e9e0868..271bcd9 100644\n--- a/frontend-react/src/hooks/useChatStream.ts\n+++ b/frontend-react/src/hooks/useChatStream.ts\n@@ -13,5 +13,11 @@ import { useChatStore, type ChatMessageExt } from '@/store/chat'\n import { stripFollowUpBlock } from '@/lib/chatText'\n \n-export interface QueuedQuestion { text: string; sid: string }\n+export interface QueuedQuestion {\n+  text: string\n+  sid: string\n+  /** 排队时附带的图片 data URL 与文件名（纯文字排队时为空） */\n+  images?: string[]\n+  imageNames?: string[]\n+}\n \n export interface UseChatStreamOptions {\n@@ -57,6 +63,8 @@ export function useChatStream(opts: UseChatStreamOptions) {\n   }\n \n-  function enqueue(text: string) {\n-    queuedRef.current = [...queuedRef.current, { text, sid: useChatStore.getState().currentId }]\n+  function enqueue(text: string, images?: string[], imageNames?: string[]) {\n+    queuedRef.current = [...queuedRef.current, {\n+      text, sid: useChatStore.getState().currentId, images, imageNames\n+    }]\n     setQueuedList([...queuedRef.current])\n   }\n@@ -246,5 +254,5 @@ export function useChatStream(opts: UseChatStreamOptions) {\n             await useChatStore.getState().switchSession(queued.sid)\n           }\n-          await send(queued.text)\n+          await send(queued.text, queued.images, queued.imageNames)\n         }, 200)\n       }\ndiff --git a/frontend-react/src/pages/IndexPage.tsx b/frontend-react/src/pages/IndexPage.tsx\nindex 425c7c2..19c3980 100644\n--- a/frontend-react/src/pages/IndexPage.tsx\n+++ b/frontend-react/src/pages/IndexPage.tsx\n@@ -406,4 +406,5 @@ export default function IndexPage() {\n   const [memoryEditId, setMemoryEditId] = useState<number | null>(null)\n   const [memoryEditText, setMemoryEditText] = useState('')\n+  const [memoryError, setMemoryError] = useState('')\n   // 按模型缓存的窗口偏好：key 为模型 id（'active' 表示当前激活模型）\n   const [myCtxByModel, setMyCtxByModel] = useState<\n@@ -643,5 +644,6 @@ export default function IndexPage() {\n   /** 拉取我的记忆列表；打开弹窗或写入成功时刷新 */\n   const loadMemories = useCallback(() => {\n-    void memoryApi.list().then(setMemories).catch(() => { /* 记忆读不到不影响问答 */ })\n+    void memoryApi.list().then(list => { setMemories(list || []); setMemoryError('') })\n+      .catch(e => { setMemoryError('读取失败：' + (e instanceof Error ? e.message : String(e))) })\n   }, [])\n   useEffect(() => { loadMemories() }, [loadMemories])\n@@ -835,5 +837,9 @@ export default function IndexPage() {\n     // send 内部会把占位符去掉再发给模型/检索，纯图时自动补引导语。\n     if (busy) {\n-      if (hasText) { enqueue(e!.getText().trim()); clearEditor(); message.info(`已排队（第 ${myQueued.length + 1} 条），本会话回答结束后依次发送`) }\n+      // busy 时只要有内容就排队（含纯图片）。排队项记录图片，回答结束后原样发送。\n+      const queueText = hasText ? editorTextWithSlots(e!) : ''\n+      enqueue(queueText, hasImg ? currentImageUrls() : undefined, hasImg ? currentImageNames() : undefined)\n+      clearEditor()\n+      message.info(`已排队（第 ${myQueued.length + 1} 条），本会话回答结束后依次发送`)\n       return\n     }\n@@ -1135,9 +1141,18 @@ export default function IndexPage() {\n                 onClick={() => {\n                   setEditorText(item.text)\n+                  // 恢复排队时附带的图片到编辑器（setEditorText 已清空内容）\n+                  if (item.images?.length) {\n+                    const chain = editorRef.current?.chain().focus()\n+                    item.images.forEach((url, k) => chain?.insertContent({\n+                      type: 'imageChip',\n+                      attrs: { url, name: item.imageNames?.[k] || ('图片' + (k + 1)) }\n+                    }))\n+                    chain?.run()\n+                  }\n                   dequeueAt(i)\n                   setTimeout(() => editorRef.current?.commands.focus(), 50)\n                 }}>\n                 <span className=\"queue-no\">{idx + 1}</span>\n-                <span className=\"queue-text\">{item.text}</span>\n+                <span className=\"queue-text\">{item.text || (item.images?.length ? `图片提问（${item.images.length}张）` : '')}</span>\n                 <span className=\"queue-undo\">↩</span>\n               </span>\n@@ -1356,5 +1371,8 @@ export default function IndexPage() {\n         onCancel={() => { setMemoryOpen(false); setMemoryEditId(null) }}>\n         <div className=\"memory-modal\">\n-          <div className=\"memory-tip\">在问答里说「记住：……」助手会自动写入；也可以在这里手动添加或删除。记忆只对你生效，跨会话保留。</div>\n+          <div className=\"memory-tip\">在问答里说「记住：……」助手会自动写入；也可以在这里手动添加或修改。记忆只对你生效，跨会话保留。\n+            <button className=\"memory-refresh\" title=\"重新加载\" onClick={loadMemories}>↻ 刷新</button>\n+          </div>\n+          {memoryError && <div className=\"memory-error\">{memoryError}</div>}\n           <div className=\"memory-add\">\n             <input id=\"memory-new\" placeholder=\"输入要让助手记住的要求，回车添加\" />\ndiff --git a/frontend-react/src/styles/chat.css b/frontend-react/src/styles/chat.css\nindex 9923472..3c335fc 100644\n--- a/frontend-react/src/styles/chat.css\n+++ b/frontend-react/src/styles/chat.css\n@@ -331,4 +331,7 @@\n .memory-edit-save{flex:none;border:1px solid var(--primary);background:var(--primary);color:#fff;\n   font-size:11.5px;padding:4px 10px;border-radius:6px;cursor:pointer}\n+.memory-refresh{float:right;border:0;background:transparent;color:var(--primary);font-size:11.5px;cursor:pointer;padding:0}\n+.memory-refresh:hover{text-decoration:underline}\n+.memory-error{font-size:12px;color:#c0392b;background:#fdecec;border-radius:6px;padding:6px 9px;margin-bottom:10px}\n \n /* 上下文用量圆环（紧贴模型选择左侧） */"
 };

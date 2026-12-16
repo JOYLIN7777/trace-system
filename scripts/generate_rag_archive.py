@@ -553,6 +553,107 @@ def classify_change(subject, body):
     return '修改'
 
 
+def scan_frontend_pages(interfaces):
+    """扫描 frontend-react 的 React Router 路由与 API 封装，生成前端页面档案。
+    内置样例早期生成时该目录还不存在，导致档案里 frontendPages 为 0。"""
+    app = None
+    rel_prefix = ''
+    for rel in ('frontend-react/src/App.tsx', 'frontend/src/App.tsx', 'src/App.tsx'):
+        p = os.path.join(RAG, rel)
+        if os.path.isfile(p):
+            app, rel_prefix = p, rel
+            break
+    if not app:
+        return []
+    src = read(app)
+    imports = {}
+    for m in re.finditer(r"import\s+([A-Za-z_$][\w$]*)\s+from\s+['\"](\.[^'\"]+)['\"]", src):
+        imports[m.group(1)] = m.group(2)
+
+    pages, seen = [], set()
+    for m in re.finditer(r"<Route\s+path=['\"]([^'\"]+)['\"][^>]*?element=\{<([^>\s]+)", src):
+        raw_path, comp = m.group(1), m.group(2).split('.')[0]
+        tail = src[m.end():m.end() + 200]
+        inner = re.search(r"<\s*([A-Z][A-Za-z0-9_]*)", tail)
+        if comp == 'WithShell' and inner:
+            comp = inner.group(1)
+        if comp not in imports:
+            continue
+        base = os.path.normpath(os.path.join(os.path.dirname(app), imports[comp]))
+        src_file = ''
+        for ext in ('.tsx', '.ts', '/index.tsx', '/index.ts'):
+            if os.path.isfile(base + ext):
+                src_file = os.path.relpath(base + ext, RAG).replace(os.sep, '/')
+                break
+        path = raw_path if raw_path.startswith('/') else '/' + raw_path
+        if path in seen:
+            continue
+        seen.add(path)
+        pages.append({
+            'path': path,
+            'name': re.sub(r'Page$', '', comp),
+            'sourceFile': src_file or app.replace(RAG + os.sep, '').replace(os.sep, '/'),
+            'apis': [],
+        })
+    if not pages:
+        return []
+
+    # API 调用：从 api/*.ts 提取路径与方法，按前缀归类到页面，并尽量匹配已有接口编号
+    api_src = ''
+    for name in ('index.ts', 'auth.ts'):
+        p = os.path.join(RAG, rel_prefix.rsplit('/', 1)[0], 'api', name)
+        if os.path.isfile(p):
+            api_src += read(p) + '\n'
+    norm = lambda s: re.sub(r'[^a-zA-Z0-9/_]', '', s.replace('${', '{').replace('}', '')).replace('//', '/')
+    by_path = {}
+    for it in interfaces:
+        by_path.setdefault(norm(it.get('path', '')), it.get('interfaceId', ''))
+    for (method, path), iid in CURATED_APIS.items():
+        by_path.setdefault(norm(path), iid)
+    calls = []
+    for m in re.finditer(r"http\.(get|post|put|delete)\w*(?:<[^>]*>)?\(\s*[`'\"]([^`'\"]+)", api_src):
+        calls.append((m.group(1).upper(), m.group(2)))
+    for m in re.finditer(r"fetch\(\s*['\"]([^'\"]+)['\"]", api_src):
+        calls.append(('GET', m.group(1)))
+    # fetch('/api/chat/stream') 的 method 在 body 里，显式修正为 POST
+    calls = [('POST' if p == '/api/chat/stream' else meth, p) for meth, p in calls]
+
+    def target_pages(path):
+        if path.startswith('/api/chat') or path.startswith('/api/auth') and 'login' not in path:
+            return ['/index.html']
+        if path.startswith('/api/docs'):
+            return ['/manage.html']
+        if path.startswith('/api/search'):
+            return ['/search.html']
+        if path.startswith('/api/auth'):
+            return ['/login.html', '/settings.html']
+        if path.startswith('/api/admin') or path.startswith('/api/org') or path.startswith('/api/perm') or path.startswith('/api/role'):
+            return [p['path'] for p in pages if p['path'].endswith('.html') and p['path'] not in ('/index.html', '/login.html')]
+        if path.startswith('/api/models') or path.startswith('/api/prompts') or path.startswith('/api/usage') or path.startswith('/api/audit'):
+            return ['/settings.html', '/usage.html']
+        return ['/index.html']
+
+    for fp in pages:
+        seen_call = set()
+        for meth, path in calls:
+            if fp['path'] not in target_pages(path):
+                continue
+            clean = path.split('?')[0]
+            key = (meth, clean)
+            if key in seen_call:
+                continue
+            seen_call.add(key)
+            fp['apis'].append({
+                'method': meth,
+                'path': clean,
+                'interfaceId': by_path.get(norm(clean), ''),
+                'sourceFile': rel_prefix.rsplit('/', 1)[0] + '/api/index.ts',
+                'name': re.sub(r'\$\{[^}]+\}', 'id', clean).rsplit('/', 1)[-1],
+            })
+        fp['apis'] = fp['apis'][:12]
+    return pages
+
+
 def main():
     ctrl_files = sorted(
         [p for p in os.listdir(os.path.join(RAG, 'src/main/java/com/joylin/waterkb/controller')) if p.endswith('Controller.java')]
@@ -700,6 +801,7 @@ def main():
                 changes[-1]['diff'] = d
         scanned_index += 1
 
+    frontend_pages = scan_frontend_pages(interfaces)
     os.makedirs(os.path.dirname(OUT), exist_ok=True)
     with io.open(OUT, 'w', encoding='utf-8', newline='\n') as f:
         f.write('/**\n')
@@ -708,9 +810,10 @@ def main():
         f.write(f' * 数据来源：water-kb-rag 源码（16 个 Controller）与 git 历史（{len(commits)} 条提交）\n')
         f.write(' * 已排除 mock.ts 中人工精选的接口与提交，避免重复。\n')
         f.write(' */\n')
-        f.write("import type { ChangeRecord, InterfaceArchive } from '@/types';\n\n")
+        f.write("import type { ChangeRecord, FrontendPageArchive, InterfaceArchive } from '@/types';\n\n")
         f.write(f'export const scannedInterfaces: InterfaceArchive[] = {json.dumps(interfaces, ensure_ascii=False, indent=2)};\n\n')
         f.write(f'export const scannedChanges: ChangeRecord[] = {json.dumps(changes, ensure_ascii=False, indent=2)};\n\n')
+        f.write(f'export const scannedFrontendPages: FrontendPageArchive[] = {json.dumps(frontend_pages, ensure_ascii=False, indent=2)};\n\n')
         # 人工精选提交的逐行 diff（供 mock.ts 的 curatedChanges 合并）
         curated_diffs = {}
         for h in CURATED_CHANGE_HASHES:
@@ -719,7 +822,7 @@ def main():
                 curated_diffs[h] = d
         f.write(f'export const curatedCommitDiffs: Record<string, string> = {json.dumps(curated_diffs, ensure_ascii=False, indent=2)};\n')
 
-    print(f'controllers={len(ctrl_files)} scannedInterfaces={len(interfaces)} scannedChanges={len(changes)} commits={len(commits)}')
+    print(f'controllers={len(ctrl_files)} scannedInterfaces={len(interfaces)} scannedChanges={len(changes)} frontendPages={len(frontend_pages)} commits={len(commits)}')
     print('total interfaces =', len(interfaces) + len(CURATED_APIS), 'total changes =', len(changes) + len(CURATED_CHANGE_HASHES))
 
 

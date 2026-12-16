@@ -668,19 +668,15 @@ function answerFromItem(item: KnowledgeItem): AnswerResult {
 }
 
 /**
- * 本地问答：先在当前项目检索，未命中再跨项目检索；按命中类型做结构化抽取；命中不足时明确说"没找到"，绝不编造。
+ * 本地问答：严格限定当前项目（未传 projectCode 时才检索全部项目），绝不自动跨项目兜底；
+ * 按命中类型做结构化抽取；命中不足时明确说"没找到"，绝不编造。
  */
 export function answerQuestion(query: string, projectCode?: string): AnswerResult {
   const q = query.trim();
   if (!q) {
     return { answer: '请输入你想了解的业务逻辑、接口、变更或运维问题。', bullets: [], citations: [] };
   }
-  let hits = searchKnowledge(q, { limit: 5, project: projectCode });
-  let crossProject = false;
-  if (hits.length === 0 && projectCode) {
-    hits = searchKnowledge(q, { limit: 5 });
-    crossProject = hits.length > 0;
-  }
+  const hits = searchKnowledge(q, { limit: 5, project: projectCode });
   if (hits.length === 0) {
     return {
       answer: `没有在追溯库中找到与「${q}」直接相关的内容。`,
@@ -697,10 +693,7 @@ export function answerQuestion(query: string, projectCode?: string): AnswerResul
     .filter((h) => h.key !== primary.key)
     .slice(0, 3)
     .map(toCitation);
-  const prefix = crossProject
-    ? `在项目「${primary.projectName}」（${primary.projectCode}）中找到相关内容：\n\n`
-    : '';
-  return { ...result, answer: prefix + result.answer, citations: [...result.citations, ...extra] };
+  return { ...result, citations: [...result.citations, ...extra] };
 }
 
 // ---------- 规则巡检 ----------
@@ -858,12 +851,8 @@ const TRACE_GROUP_ORDER: KnowledgeType[] = [
  */
 export function traceQuestion(query: string, projectCode?: string): TraceResult {
   const q = query.trim();
-  let hits = q ? searchKnowledge(q, { limit: 40, project: projectCode }) : [];
-  let crossProject = false;
-  if (q && hits.length === 0 && projectCode) {
-    hits = searchKnowledge(q, { limit: 40 });
-    crossProject = hits.length > 0;
-  }
+  // 严格项目隔离：传入 projectCode 时绝不跨项目兜底，查不到就是查不到
+  const hits = q ? searchKnowledge(q, { limit: 40, project: projectCode }) : [];
 
   const groups: TraceGroup[] = [];
   for (const type of TRACE_GROUP_ORDER) {
@@ -888,9 +877,6 @@ export function traceQuestion(query: string, projectCode?: string): TraceResult 
     verdict = `没有找到与「${q}」直接相关的变更记录；找到 ${hits.length} 条相关业务档案，建议从接口规则或业务链路入手确认是否从未改动过。`;
   } else {
     verdict = `没有找到与「${q}」相关的变更或业务档案。可以换一个更具体的词（接口路径、接口名、功能名、报错现象、术语）再试。`;
-  }
-  if (crossProject && hits[0]) {
-    verdict = `（跨项目命中：${hits[0].projectName}）` + verdict;
   }
 
   return {

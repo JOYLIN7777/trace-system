@@ -60,6 +60,8 @@ function findIds(answer: string) {
  */
 export function suggestFollowUps(input: FollowUpInput): string[] {
   const { question, answer, steps, pageLabel } = input;
+  // 回答里已经列了示例问题（欢迎语 / 首次引导）时不再叠一层推荐追问
+  if (/请直接告诉我|你可以随时问我|你可以这样问/.test(answer)) return [];
   const names = new Set(steps.filter((s) => s.status === 'done').map((s) => s.name));
   const ids = findIds(answer);
   const out: string[] = [];

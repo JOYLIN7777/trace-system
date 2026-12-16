@@ -4,11 +4,15 @@ import {
   Sparkles, Send, Bot, User, AlertTriangle, Info, ShieldCheck, ArrowRight,
   MessageCircleQuestion, ScanSearch, Square, Loader2, CheckCircle2,
   XCircle, MapPin, Wrench, MessageSquarePlus, Copy, Check,
-  Globe, X, Database,
+  Globe, X, Database, ChevronDown,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import {
+  Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription,
+} from '@/components/ui/dialog';
+import { isAdmin } from '@/lib/auth';
 import { useUIStore } from '@/stores/ui';
 import {
   runInspection, KNOWLEDGE_TYPE_META, knowledgeStats,
@@ -267,6 +271,10 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
   });
   const [config, setConfig] = useState<AgentConfig>(() => loadAgentConfig());
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  /** 写操作二次确认：暂存待发送的问题，用户同意后才以 allowWrite=true 重发 */
+  const [confirmWrite, setConfirmWrite] = useState<string | null>(null);
+  /** 每条回答的工具调用详情是否展开（默认收起，避免刷屏） */
+  const [expandedSteps, setExpandedSteps] = useState<Record<string, boolean>>({});
   const abortRef = useRef<AbortController | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -422,9 +430,20 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
     setThinking(false);
   }
 
-  async function ask(text: string) {
+  async function ask(text: string, opts: { allowWrite?: boolean } = {}) {
     const q = text.trim();
     if (!q || thinking) return;
+    // 写操作二次确认：命中写入意图且本轮未获授权时，先弹确认框，不直接发送给模型
+    const wantsWrite = /补全档案|自动填入|整理档案|写入档案|更新档案|修改档案|帮(我)?补(全|充)|补字段|补评审人|保存到档案/.test(q);
+    if (wantsWrite && !opts.allowWrite) {
+      if (!isAdmin()) {
+        toast.error('只有管理员可以授权智能体写入项目档案', { description: '本次提问已保留在输入框，可删掉写入要求后继续询问' });
+        setInput(q);
+        return;
+      }
+      setConfirmWrite(q);
+      return;
+    }
     stickBottomRef.current = true;
     setMessages((m) => [...m, { id: `u-${Date.now()}`, role: 'user', text: q, createdAt: Date.now() }]);
     setInput('');
@@ -528,6 +547,7 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
           currentPath: pathname,
           navigate: (to: string) => navigate(to),
           autoNavigate: cfg.autoNavigate,
+          allowWrite: opts.allowWrite === true && isAdmin(),
         },
         signal: controller.signal,
         onEvent: (e) => {
@@ -740,41 +760,63 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
                         </div>
                       )}
 
-                      {/* 工具调用步骤条 */}
-                      {m.steps && m.steps.length > 0 && (
-                        <div className="mt-2 w-full space-y-1.5 rounded-xl border bg-card p-2.5">
-                          <div className="mb-0.5 flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-                            <Wrench className="h-3 w-3" /> 工具调用 · {m.steps.length} 步
-                          </div>
-                          {m.steps.map((s) => (
-                            <div key={s.id} className="flex items-start gap-2 text-[11px]">
-                              {s.status === 'running' ? (
-                                <Loader2 className="mt-0.5 h-3.5 w-3.5 shrink-0 animate-spin text-primary" />
-                              ) : s.status === 'done' ? (
-                                <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600" />
-                              ) : (
-                                <XCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-destructive" />
+                      {/* 工具调用：默认收起，展开才看逐步推理/取证过程 */}
+                      {m.steps && m.steps.length > 0 && (() => {
+                        const expanded = expandedSteps[m.id] ?? false;
+                        const running = m.steps.find((s) => s.status === 'running');
+                        const failed = m.steps.filter((s) => s.status === 'error').length;
+                        return (
+                          <div className="mt-2 w-full overflow-hidden rounded-xl border bg-card">
+                            <button
+                              onClick={() => setExpandedSteps((prev) => ({ ...prev, [m.id]: !expanded }))}
+                              className="flex w-full items-center gap-2 px-2.5 py-2 text-left text-[11px] text-muted-foreground transition-colors hover:bg-muted/40"
+                              title={expanded ? '收起工具调用详情' : '展开工具调用详情'}
+                            >
+                              <Wrench className="h-3.5 w-3.5 shrink-0 text-primary" />
+                              <span className="shrink-0 font-medium text-foreground">
+                                {expanded ? '收起' : '展开'}工具调用（{m.steps.length} 步 · 上限 12 轮）
+                              </span>
+                              {!expanded && (
+                                <span className="min-w-0 flex-1 truncate">
+                                  {running ? `正在${TOOL_LABELS[running.name] ?? running.name}…` : failed > 0 ? `${failed} 步失败` : '已基于档案与工具结果回答'}
+                                </span>
                               )}
-                              <div className="min-w-0 flex-1">
-                                <div className="flex items-center gap-1.5">
-                                  <span className="shrink-0 font-medium">{TOOL_LABELS[s.name] ?? s.name}</span>
-                                  {s.link && (
-                                    <button
-                                      onClick={() => goLink(s.link!)}
-                                      className="ml-auto inline-flex shrink-0 items-center gap-0.5 rounded border px-1.5 py-0.5 text-[10px] text-primary transition-colors hover:border-primary/40 hover:bg-primary/5"
-                                    >
-                                      <MapPin className="h-2.5 w-2.5" /> 打开
-                                    </button>
-                                  )}
-                                </div>
-                                <div className="mt-0.5 break-words leading-5 text-muted-foreground">
-                                  {s.summary ?? '执行中…'}
-                                </div>
+                              <ChevronDown className={`ml-auto h-3.5 w-3.5 shrink-0 transition-transform ${expanded ? 'rotate-180' : ''}`} />
+                            </button>
+                            {expanded && (
+                              <div className="space-y-1.5 border-t p-2.5">
+                                {m.steps.map((s) => (
+                                  <div key={s.id} className="flex items-start gap-2 text-[11px]">
+                                    {s.status === 'running' ? (
+                                      <Loader2 className="mt-0.5 h-3.5 w-3.5 shrink-0 animate-spin text-primary" />
+                                    ) : s.status === 'done' ? (
+                                      <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                                    ) : (
+                                      <XCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-destructive" />
+                                    )}
+                                    <div className="min-w-0 flex-1">
+                                      <div className="flex items-center gap-1.5">
+                                        <span className="shrink-0 font-medium">{TOOL_LABELS[s.name] ?? s.name}</span>
+                                        {s.link && (
+                                          <button
+                                            onClick={() => goLink(s.link!)}
+                                            className="ml-auto inline-flex shrink-0 items-center gap-0.5 rounded border px-1.5 py-0.5 text-[10px] text-primary transition-colors hover:border-primary/40 hover:bg-primary/5"
+                                          >
+                                            <MapPin className="h-2.5 w-2.5" /> 打开
+                                          </button>
+                                        )}
+                                      </div>
+                                      <div className="mt-0.5 break-words leading-5 text-muted-foreground">
+                                        {s.summary ?? '执行中…'}
+                                      </div>
+                                    </div>
+                                  </div>
+                                ))}
                               </div>
-                            </div>
-                          ))}
-                        </div>
-                      )}
+                            )}
+                          </div>
+                        );
+                      })()}
 
                       {waiting && (
                         <div className="inline-flex items-center gap-1.5 rounded-xl border bg-muted/30 px-3.5 py-2.5 text-xs text-muted-foreground">
@@ -793,21 +835,24 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
                         </ul>
                       )}
 
-                      {/* 落地页链接 */}
-                      {m.links && m.links.length > 0 && (
-                        <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                          {m.links.map((l) => (
-                            <button
-                              key={l.to + l.label}
-                              onClick={() => goLink(l)}
-                              className="inline-flex items-center gap-1 rounded-lg border border-primary/30 bg-primary/5 px-2.5 py-1.5 text-[11px] font-medium text-primary transition-colors hover:bg-primary/10"
-                            >
-                              <MapPin className="h-3 w-3" /> {l.label}
-                              <ArrowRight className="h-3 w-3" />
-                            </button>
-                          ))}
-                        </div>
-                      )}
+                      {/* 落地页链接：多轮工具可能返回同一链接，去重后最多显示 4 个 */}
+                      {m.links && m.links.length > 0 && (() => {
+                        const uniqueLinks = Array.from(new Map(m.links.map((l) => [`${l.to}|${l.label}`, l])).values()).slice(0, 4);
+                        return (
+                          <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                            {uniqueLinks.map((l) => (
+                              <button
+                                key={l.to + l.label}
+                                onClick={() => goLink(l)}
+                                className="inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] text-muted-foreground transition-colors hover:border-primary/40 hover:text-primary"
+                              >
+                                <MapPin className="h-2.5 w-2.5" /> {l.label}
+                                <ArrowRight className="h-2.5 w-2.5" />
+                              </button>
+                            ))}
+                          </div>
+                        );
+                      })()}
 
                       {m.citations && m.citations.length > 0 && (
                         <div className="mt-2 flex flex-wrap items-center gap-1.5">
@@ -827,24 +872,22 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
                         </div>
                       )}
 
-                      {/* 推荐追问：回答完成后出现，点击直接发送 */}
+                      {/* 推荐追问：无底色、轻边框，回答结束后点击直接发送 */}
                       {m.role === 'assistant' && m.followUps && m.followUps.length > 0 && !m.streaming && !m.error && (
-                        <div className="mt-2.5 w-full rounded-xl border border-primary/15 bg-primary/[0.03] p-2.5">
-                          <div className="mb-1.5 flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-                            <Sparkles className="h-3 w-3 text-primary" /> 推荐追问
-                          </div>
-                          <div className="flex flex-wrap gap-1.5">
-                            {m.followUps.map((s) => (
-                              <button
-                                key={s}
-                                onClick={() => ask(s)}
-                                disabled={thinking}
-                                className="inline-flex items-center gap-1 rounded-lg border bg-card px-2.5 py-1 text-[11px] text-primary transition-colors hover:border-primary/40 hover:bg-primary/5 disabled:opacity-50"
-                              >
-                                <ArrowRight className="h-2.5 w-2.5" /> {s}
-                              </button>
-                            ))}
-                          </div>
+                        <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                          <span className="inline-flex items-center gap-1 text-[10px] text-muted-foreground">
+                            <Sparkles className="h-2.5 w-2.5" /> 推荐追问
+                          </span>
+                          {m.followUps.map((s) => (
+                            <button
+                              key={s}
+                              onClick={() => ask(s)}
+                              disabled={thinking}
+                              className="inline-flex items-center gap-1 rounded-md border border-dashed px-2 py-0.5 text-[11px] text-muted-foreground transition-colors hover:border-primary/40 hover:text-primary disabled:opacity-50"
+                            >
+                              {s}
+                            </button>
+                          ))}
                         </div>
                       )}
 
@@ -1001,6 +1044,28 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
         )}
 
       </aside>
+
+      {/* 写入档案二次确认：模型不能自行修改项目资料 */}
+      <Dialog open={!!confirmWrite} onOpenChange={(v) => !v && setConfirmWrite(null)}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-base">
+              <ShieldCheck className="h-4 w-4 text-primary" /> 确认授权写入项目档案
+            </DialogTitle>
+            <DialogDescription className="text-xs leading-relaxed">
+              本次提问包含档案写入意图。同意后，本轮允许智能体调用写入工具，可能更新当前项目的项目描述、架构、依赖、启动步骤、术语、架构决策、业务链路与运维手册，结果会保存到服务端数据库并同步。
+              写入只作用于当前项目（{projectName ?? projectCode ?? '当前项目'}），内置示例项目仍然只读。
+            </DialogDescription>
+          </DialogHeader>
+          <div className="mt-3 rounded-md border bg-muted/40 p-2.5 text-[12px] leading-relaxed">
+            <span className="text-muted-foreground">待发送：</span>{confirmWrite}
+          </div>
+          <div className="mt-4 flex justify-end gap-2">
+            <Button variant="outline" size="sm" onClick={() => { setInput(confirmWrite ?? ''); setConfirmWrite(null); }}>取消（放回输入框）</Button>
+            <Button size="sm" onClick={() => { const q = confirmWrite ?? ''; setConfirmWrite(null); void ask(q, { allowWrite: true }); }}>确认允许本轮写入</Button>
+          </div>
+        </DialogContent>
+      </Dialog>
     </>
   );
 }
