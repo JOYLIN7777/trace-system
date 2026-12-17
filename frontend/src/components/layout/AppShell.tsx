@@ -4,6 +4,9 @@ import { Sidebar } from '@/components/layout/Sidebar';
 import { ProjectHeader } from '@/components/layout/ProjectHeader';
 import { AiAssistant } from '@/components/features/AiAssistant';
 import { parseProjectCodeFromPath } from '@/lib/project';
+import { getToken } from '@/lib/auth';
+import { pollServerUpdates } from '@/lib/sync';
+import { applyPolledArchives } from '@/lib/githubSync';
 import { useUIStore } from '@/stores/ui';
 import { cn } from '@/lib/utils';
 
@@ -43,6 +46,37 @@ export function AppShell() {
   useEffect(() => {
     mainRef.current?.scrollTo({ top: 0 });
   }, [location.pathname]);
+
+  // 低频检查服务端（后端 GitHub 定时轮询写入的新提交）：只拉变化键，本地有未落库修改时跳过
+  useEffect(() => {
+    let alive = true;
+    let running = false;
+    const check = async () => {
+      if (!alive || running || !getToken()) return;
+      running = true;
+      try {
+        const changes = await pollServerUpdates();
+        if (!alive) return;
+        for (const item of changes) {
+          if (item.key === 'trace-user-archives') {
+            await applyPolledArchives(item.previous, item.current);
+          }
+        }
+      } catch {
+        // 后端不可用时静默降级，不影响本地使用
+      } finally {
+        running = false;
+      }
+    };
+    void check();
+    const timer = window.setInterval(() => void check(), 60000);
+    window.addEventListener('focus', check);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+      window.removeEventListener('focus', check);
+    };
+  }, []);
 
   return (
     <div className="flex h-screen overflow-hidden bg-background">

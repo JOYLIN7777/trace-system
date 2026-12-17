@@ -46,6 +46,11 @@ export function isCriticalKey(key: string): boolean {
   return CRITICAL_KEYS.includes(key);
 }
 
+/** 是否有等待推送/重试中的本地写入（后端轮询拉新数据时避免覆盖用户未落库的修改） */
+export function hasPendingPush(key: string): boolean {
+  return pending.has(key) || timers.has(key);
+}
+
 function readMeta(): Record<string, number> {
   try {
     const raw = localStorage.getItem(META_KEY);
@@ -439,4 +444,91 @@ export async function hydrateFromServer(): Promise<void> {
   }
 
   installLocalStorageHook();
+}
+
+/** 服务端返回的轻量同步元信息 */
+export interface ServerMetaItem {
+  key: string;
+  updatedAt: number;
+}
+
+/**
+ * 拉取服务端当前所有同步键的 updatedAt（不取 payload），用于低频轮询。
+ */
+export async function fetchServerMeta(): Promise<ServerMetaItem[]> {
+  const rows = await fetchJson<Array<{ key?: string; updatedAt?: number }>>(`${API_BASE}/meta`, {}, 6000);
+  if (!Array.isArray(rows)) return [];
+  return rows
+    .filter((r) => typeof r.key === 'string' && typeof r.updatedAt === 'number')
+    .map((r) => ({ key: r.key as string, updatedAt: r.updatedAt as number }));
+}
+
+/**
+ * 强制把服务端某个键的最新内容拉回本地（rawSet 不会触发回推）。
+ * 用于手动 GitHub 同步后立即看到后端追加的新提交。
+ */
+export async function pullServerKey(key: string, force = false): Promise<boolean> {
+  if (!getToken()) return false;
+  const item = await fetchJson<ServerItem | null>(`${API_BASE}/${encodeURIComponent(key)}`, {}, 15000);
+  if (!item || typeof item.payload !== 'string') return false;
+  const meta = readMeta();
+  const local = localStorage.getItem(key);
+  const serverTs = item.updatedAt ?? 0;
+  if (!force && (!(serverTs > (meta[key] ?? 0)) || item.payload === local)) return false;
+  rawSet(key, item.payload);
+  meta[key] = serverTs;
+  writeMeta(meta);
+  pending.delete(key);
+  const timer = timers.get(key);
+  if (timer) {
+    window.clearTimeout(timer);
+    timers.delete(key);
+  }
+  retryCount.delete(key);
+  return true;
+}
+
+/** 某次轮询真正拉回本地的键及其原内容，供上层判断是否需要重建索引 */
+export interface ServerPullChange {
+  key: string;
+  previous: string | null;
+  current: string;
+}
+
+/**
+ * 低频检查服务端是否有新数据（后端 GitHub 定时轮询写入档案后使用）。
+ * 只拉取 updatedAt 变新的键；本地有未落库写入时跳过该键，避免覆盖用户修改。
+ */
+export async function pollServerUpdates(): Promise<ServerPullChange[]> {
+  if (typeof window === 'undefined' || !getToken()) return [];
+  let serverMeta: ServerMetaItem[];
+  try {
+    serverMeta = await fetchServerMeta();
+  } catch {
+    return [];
+  }
+  const meta = readMeta();
+  const changes: ServerPullChange[] = [];
+  for (const item of serverMeta) {
+    if (!isSyncKey(item.key) || hasPendingPush(item.key)) continue;
+    const localTs = meta[item.key] ?? 0;
+    if (item.updatedAt <= localTs) continue;
+    // 本地有数据但从未记录时间戳：交给启动时的 hydrateFromServer 处理，避免误覆盖
+    if (!localTs && localStorage.getItem(item.key) != null) continue;
+    let serverItem: ServerItem | null;
+    try {
+      serverItem = await fetchJson<ServerItem | null>(`${API_BASE}/${encodeURIComponent(item.key)}`, {}, 20000);
+    } catch {
+      continue;
+    }
+    if (!serverItem || typeof serverItem.payload !== 'string') continue;
+    const local = localStorage.getItem(item.key);
+    if (serverItem.payload !== local) {
+      rawSet(item.key, serverItem.payload);
+      changes.push({ key: item.key, previous: local, current: serverItem.payload });
+    }
+    meta[item.key] = serverItem.updatedAt ?? item.updatedAt;
+  }
+  if (changes.length > 0 || serverMeta.length > 0) writeMeta(meta);
+  return changes;
 }

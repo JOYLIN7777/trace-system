@@ -11,6 +11,7 @@ import org.springframework.util.StringUtils;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 /**
  * 前端本地数据（项目 / 档案 / 模型配置 / 助手对话等）的服务端同步服务。
@@ -46,6 +47,11 @@ public class UserDataService {
      */
     public UserDataItem get(String key) {
         return userDataStoreMapper.selectByKey(key);
+    }
+
+    /** 仅返回 key + 更新时间，供前端判断服务端是否有新数据（后端 GitHub 轮询写入后使用） */
+    public List<Map<String, Object>> listMeta() {
+        return userDataStoreMapper.selectMeta();
     }
 
     /**

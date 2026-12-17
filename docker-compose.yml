@@ -49,6 +49,11 @@ services:
       AUTH_DEFAULT_ADMIN_PASSWORD: ${AUTH_DEFAULT_ADMIN_PASSWORD:-admin123}
       # 智能体模型 API Key 加密密钥（AES-256-GCM 派生自该字符串；更换后需重新保存模型 Key）
       AGENT_SECRET: ${AGENT_SECRET:-trace-system-default-agent-secret-change-me-in-prod-2026}
+      # GitHub 增量同步：可选全局 Token（私有仓库/提升限流），轮询间隔默认 10 分钟
+      GITHUB_TOKEN: ${GITHUB_TOKEN:-}
+      GITHUB_API_BASE: ${GITHUB_API_BASE:-https://api.github.com}
+      GITHUB_POLL_DELAY_MS: ${GITHUB_POLL_DELAY_MS:-600000}
+      GITHUB_POLL_INITIAL_DELAY_MS: ${GITHUB_POLL_INITIAL_DELAY_MS:-60000}
     depends_on:
       trace-db:
         condition: service_healthy

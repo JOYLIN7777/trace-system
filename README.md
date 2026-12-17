@@ -604,6 +604,15 @@ cd backend && mvn -DskipTests compile   # 已通过
 - 新增 `smoke22.ts`（40 项，全过）：结构化线索抽取、结构化精确命中、三路混合检索与项目隔离、源码按文件切块与 chunkIndex 唯一、巡检新规则与分类、一键补齐写入与重复执行不覆盖、权限默认值与角色规范化、关键同步键、导读按项目打卡。
 - 后端接口验证 14 项全过：权限矩阵 16 项默认值正确、管理员可改且立即生效、普通用户读管理矩阵/保存被拒绝、未知工具名被拒绝、`GET /user-data/{key}` 单键回读；补齐后的项目/档案批量写入服务端并逐键回读一致；备用模型 `qwen-max` 连接测试通过。全程未操作浏览器。
 
+## 第二十三轮新增：GitHub 重新同步入口 + 后端定时轮询
+- 解决「GitHub 有新提交不会自动进系统」：原先导入只是一次性动作（前端 `importFromGitHub`），后端无 GitHub 代码、无 webhook、无轮询；本轮新增完整的增量同步链路，手动与定时共用同一套后端逻辑。
+- **重新同步入口**：项目列表里 GitHub 导入项目多一个刷新按钮，打开「GitHub 重新同步」弹框（`components/features/GithubSyncDialog.tsx`）：填写 `owner/repo`、分支、可选 Token（加密存库，只回显掩码）与轮询开关，点「立即重新同步」即可。管理员可保存/删除配置，普通用户可查看状态并触发同步；弹框展示本次新增提交与最近 10 次同步历史（区分手动/定时）。
+- **后端增量链路**（V8 迁移 `github_sync_config` + `github_sync_log`）：按提交 SHA 去重，遇到已入库的 SHA 立即停止翻页；每次最多翻 5 页 / 20 条新提交 / 10 条提交详情（可通过环境变量调整）。新提交转成前端 `ChangeRecord` 结构（编号 `CHG-<短SHA>`、变更类型按提交信息分类、有无 diff 与改动文件清单），追加到 `trace-user-archives` 并更新时间戳。Token 用已有 `SecretCipher`（AES-256-GCM）加密，支持服务端全局 `GITHUB_TOKEN` 兜底。
+- **定时轮询**：`@EnableScheduling` + `GithubPollTask`，默认启动后 60 秒首轮、此后每 10 分钟检查所有已启用配置；单项目失败只记录失败状态与日志，不影响其他项目。可通过 `GITHUB_POLL_DELAY_MS` / `GITHUB_POLL_INITIAL_DELAY_MS` / `GITHUB_API_BASE`（测试时指向 mock）调整；Docker Compose 已透传这些环境变量。
+- **各端口自动看到新档案**：新增轻量接口 `GET /api/v1/user-data/meta`（只返回 key + updatedAt）；前端 `AppShell` 每 60 秒及窗口重新获得焦点时调用 `pollServerUpdates()`，仅拉取 updatedAt 变新的键，本地有未落库写入时跳过以免覆盖用户修改。拉到新变更后广播 `trace-github-synced`，刷新列表/侧栏计数，并只对变更条数增加的项目增量重建向量索引。手动同步后立即强制拉回档案并重建对应项目向量。
+- 关键接口：`GET/PUT/DELETE /api/v1/github/configs[/{projectCode}]`、`GET /api/v1/github/logs?projectCode=&limit=`、`POST /api/v1/github/sync/{projectCode}`、`POST /api/v1/github/sync-all`（管理员）。
+- 验证：前端 `npm run build`、后端 `mvn -q -DskipTests compile` 通过；Docker 重建部署，Flyway 应用 V8，前端产物 `index-DNw0S4fa.js`。用本地 GitHub mock 做的端到端 14 项全过：配置保存与掩码、首次拉 2 条提交、diff 与分类、重复同步 0 新增、meta 接口、定时轮询自动追加第 3 条、日志区分手动/定时、配置回读。回归 `smoke22` 40/40、`smoke21` 18/18、`verify_backend22` 14/14。测试数据已清理，未操作浏览器。
+
 ## 已清理的旧文件
 
 当前架构为"项目列表 + 左侧页面树侧栏 + 9 个独立主题页（另加源码线索页）+ 右侧本页目录 + 右侧固定助手面板"。历次重构中删除的旧文件：

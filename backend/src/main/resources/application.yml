@@ -34,6 +34,15 @@ trace:
   # 智能体：API Key 加密存储密钥（修改后已存密文将无法解密，需要管理员重新填写 Key）
   agent:
     secret: ${AGENT_SECRET:trace-system-agent-secret-change-me-2026}
+  # GitHub 增量同步：手动「重新同步」与后端定时轮询共用
+  github:
+    api-base: ${GITHUB_API_BASE:https://api.github.com}
+    token: ${GITHUB_TOKEN:}
+    poll-initial-delay-ms: ${GITHUB_POLL_INITIAL_DELAY_MS:60000}
+    poll-delay-ms: ${GITHUB_POLL_DELAY_MS:600000}
+    max-pages: ${GITHUB_MAX_PAGES:5}
+    max-new-per-sync: ${GITHUB_MAX_NEW_PER_SYNC:20}
+    max-diff-per-sync: ${GITHUB_MAX_DIFF_PER_SYNC:10}
   # 登录鉴权：令牌签名密钥、有效期、首次初始化管理员密码
   auth:
     secret: ${AUTH_SECRET:trace-system-default-secret-change-me-in-prod-2026}

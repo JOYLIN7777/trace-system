@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.trace.system.mapper.GithubSyncMapper">
+
+    <!-- PostgreSQL 会把未加引号的别名折叠为小写，驼峰字段必须加双引号 -->
+    <sql id="configColumns">
+        id,
+        project_code AS "projectCode",
+        repo,
+        branch,
+        token_enc AS "tokenEnc",
+        enabled,
+        last_commit_sha AS "lastCommitSha",
+        last_sync_at AS "lastSyncAt",
+        last_sync_status AS "lastSyncStatus",
+        last_sync_message AS "lastSyncMessage",
+        update_time AS "updateTime"
+    </sql>
+
+    <select id="listAll" resultType="com.trace.system.entity.GithubSyncConfig">
+        SELECT <include refid="configColumns"/> FROM github_sync_config ORDER BY project_code
+    </select>
+
+    <select id="listEnabled" resultType="com.trace.system.entity.GithubSyncConfig">
+        SELECT <include refid="configColumns"/> FROM github_sync_config WHERE enabled = TRUE ORDER BY project_code
+    </select>
+
+    <select id="selectByProject" resultType="com.trace.system.entity.GithubSyncConfig">
+        SELECT <include refid="configColumns"/> FROM github_sync_config WHERE project_code = #{projectCode}
+    </select>
+
+    <insert id="upsert">
+        INSERT INTO github_sync_config
+            (project_code, repo, branch, token_enc, enabled, update_time)
+        VALUES
+            (#{projectCode}, #{repo}, #{branch}, #{tokenEnc}, #{enabled}, #{updateTime})
+        ON CONFLICT (project_code) DO UPDATE SET
+            repo = EXCLUDED.repo,
+            branch = EXCLUDED.branch,
+            enabled = EXCLUDED.enabled,
+            update_time = EXCLUDED.update_time,
+            token_enc = CASE WHEN EXCLUDED.token_enc IS NULL OR EXCLUDED.token_enc = ''
+                             THEN github_sync_config.token_enc ELSE EXCLUDED.token_enc END
+    </insert>
+
+    <update id="updateSyncResult">
+        UPDATE github_sync_config
+        SET last_sync_status = #{status},
+            last_sync_message = #{message},
+            last_commit_sha = COALESCE(#{lastCommitSha}, last_commit_sha),
+            last_sync_at = #{lastSyncAt},
+            update_time = #{lastSyncAt}
+        WHERE project_code = #{projectCode}
+    </update>
+
+    <delete id="deleteByProject">
+        DELETE FROM github_sync_config WHERE project_code = #{projectCode}
+    </delete>
+
+    <insert id="insertLog">
+        INSERT INTO github_sync_log (project_code, status, message, new_commits, trigger_type, create_time)
+        VALUES (#{projectCode}, #{status}, #{message}, #{newCommits}, #{triggerType}, #{createTime})
+    </insert>
+
+    <select id="listLogs" resultType="java.util.Map">
+        SELECT status,
+               new_commits AS "newCommits",
+               message,
+               trigger_type AS "triggerType",
+               create_time AS "createTime"
+        FROM github_sync_log
+        WHERE project_code = #{projectCode}
+        ORDER BY create_time DESC
+        LIMIT #{limit}
+    </select>
+</mapper>

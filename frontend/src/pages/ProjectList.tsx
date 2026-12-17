@@ -1,8 +1,8 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Network, GitCommitHorizontal, BookOpenText, Workflow,
-  Search, Plus, Trash2, FolderOpen, X, AlertTriangle, Github,
+  Search, Plus, Trash2, FolderOpen, X, AlertTriangle, Github, RefreshCw,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { WikiPage } from '@/components/wiki/WikiPage';
@@ -18,6 +18,8 @@ import { deleteAgentSessionsByProject } from '@/lib/agentChat';
 import { invalidateKnowledgeIndex } from '@/lib/knowledge';
 import { removeProjectRag } from '@/lib/rag';
 import { CreateProjectDialog } from '@/components/features/CreateProjectDialog';
+import { GithubSyncDialog } from '@/components/features/GithubSyncDialog';
+import { GITHUB_SYNCED_EVENT } from '@/lib/githubSync';
 import { formatDateTime, cn } from '@/lib/utils';
 import type { ArchiveStatus } from '@/types';
 
@@ -44,6 +46,14 @@ export default function ProjectList() {
   const [createOpen, setCreateOpen] = useState(false);
   const [createMode, setCreateMode] = useState<'github' | 'local' | 'create' | 'import'>('github');
   const [deleting, setDeleting] = useState<ProjectSummary | null>(null);
+  const [syncing, setSyncing] = useState<ProjectSummary | null>(null);
+
+  // 后端定时轮询追加新提交 / 手动同步完成后刷新列表的变更数量
+  useEffect(() => {
+    const refresh = () => setVersion((v) => v + 1);
+    window.addEventListener(GITHUB_SYNCED_EVENT, refresh);
+    return () => window.removeEventListener(GITHUB_SYNCED_EVENT, refresh);
+  }, []);
 
   const summaries = useMemo(() => listProjectSummaries(), [version]);
 
@@ -224,7 +234,7 @@ export default function ProjectList() {
                       onKeyDown={(e) => {
                         if (e.key === 'Enter') navigate(`/projects/${p.projectCode}`);
                       }}
-                      className="group grid cursor-pointer grid-cols-1 gap-3 px-4 py-3.5 transition-colors hover:bg-primary/[0.035] md:grid-cols-[minmax(0,1fr)_72px_84px_216px_150px_84px] md:items-center"
+                      className="group grid cursor-pointer grid-cols-1 gap-3 px-4 py-3.5 transition-colors hover:bg-primary/[0.035] md:grid-cols-[minmax(0,1fr)_72px_84px_216px_150px_116px] md:items-center"
                     >
                       {/* 项目主体 */}
                       <div className="flex min-w-0 items-start gap-3">
@@ -318,6 +328,18 @@ export default function ProjectList() {
                         >
                           进入
                         </button>
+                        {p.sourceType === 'github' && (
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setSyncing(s);
+                            }}
+                            title="重新同步 GitHub 新提交"
+                            className="flex h-7 w-7 items-center justify-center rounded-md border text-muted-foreground transition-colors hover:border-primary/40 hover:bg-primary/5 hover:text-primary"
+                          >
+                            <RefreshCw className="h-3.5 w-3.5" />
+                          </button>
+                        )}
                         <button
                           onClick={(e) => {
                             e.stopPropagation();
@@ -358,6 +380,15 @@ export default function ProjectList() {
           setVersion((v) => v + 1);
           navigate(`/projects/${code}`);
         }}
+      />
+
+      {/* GitHub 重新同步 */}
+      <GithubSyncDialog
+        open={!!syncing}
+        onOpenChange={(v) => !v && setSyncing(null)}
+        projectCode={syncing?.project.projectCode ?? ''}
+        projectName={syncing?.project.projectName ?? ''}
+        sourceUrl={syncing?.project.sourceUrl}
       />
 
       {/* 删除确认 */}

@@ -19,6 +19,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
+import java.util.Map;
 
 /**
  * 前端本地数据同步接口控制器。
@@ -47,6 +48,18 @@ public class UserDataController {
     @Operation(summary = "拉取全部已同步数据")
     public Result<List<UserDataItem>> listAll() {
         return Result.success(userDataService.listAll());
+    }
+
+    /**
+     * 仅返回各数据项的更新时间（轻量轮询用）：后端 GitHub 定时轮询追加新提交后，
+     * 前端据此判断是否需要拉取完整档案，避免每次拉全量 payload。
+     *
+     * @return key + updatedAt 列表
+     */
+    @GetMapping("/meta")
+    @Operation(summary = "同步元数据（仅 key 与更新时间）")
+    public Result<List<Map<String, Object>>> meta() {
+        return Result.success(userDataService.listMeta());
     }
 
     /**

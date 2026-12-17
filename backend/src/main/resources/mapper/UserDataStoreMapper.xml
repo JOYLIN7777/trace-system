@@ -23,6 +23,10 @@
         SELECT <include refid="itemColumns"/> FROM user_data_store WHERE store_key = #{key}
     </select>
 
+    <select id="selectMeta" resultType="java.util.Map">
+        SELECT store_key AS key, update_time AS "updatedAt" FROM user_data_store
+    </select>
+
     <insert id="upsert">
         <include refid="upsertValues"/> (#{key}, #{payload}, #{updatedAt}) <include refid="onConflict"/>
     </insert>
