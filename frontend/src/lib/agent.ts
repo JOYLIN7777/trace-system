@@ -13,6 +13,7 @@ import {
   PROVIDERS, loadAgentConfig, saveAgentConfig, isAgentConfigured, applyProviderPreset,
   selectAgentModel, refreshAgentModels, getCachedAgentModels, fetchAllAgentModels,
   createAgentModel, updateAgentModel, deleteAgentModel, setDefaultAgentModel, testAgentModel,
+  readLegacyAgentConfig, clearLegacyAgentConfig,
   type AgentProvider, type AgentConfig, type AgentModelInfo, type AgentModelReq, type AgentModelTestReq,
 } from '@/lib/agentApi';
 
@@ -20,6 +21,7 @@ export {
   PROVIDERS, loadAgentConfig, saveAgentConfig, isAgentConfigured, applyProviderPreset,
   selectAgentModel, refreshAgentModels, getCachedAgentModels, fetchAllAgentModels,
   createAgentModel, updateAgentModel, deleteAgentModel, setDefaultAgentModel, testAgentModel,
+  readLegacyAgentConfig, clearLegacyAgentConfig,
 };
 export type { AgentProvider, AgentConfig, AgentModelInfo, AgentModelReq, AgentModelTestReq };
 

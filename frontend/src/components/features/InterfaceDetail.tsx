@@ -1,6 +1,7 @@
+import { useState } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { Panel, PanelGroup, PanelResizeHandle } from 'react-resizable-panels';
-import { ArrowLeft, ArrowRightLeft, Database, User, FileText, FileCode2, GitCommitHorizontal, ChevronRight, Clock } from 'lucide-react';
+import { ArrowLeft, ArrowRightLeft, ChevronDown, ChevronUp, Database, User, FileText, FileCode2, GitCommitHorizontal, ChevronRight, Clock } from 'lucide-react';
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription,
 } from '@/components/ui/dialog';
@@ -73,6 +74,7 @@ export function InterfaceDetail({
   const navigate = useNavigate();
   const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
+  const [showAllChanges, setShowAllChanges] = useState(false);
   if (!record) return null;
   /** 从变更记录等页面跳转过来时带上的返回标签（location.state.backLabel） */
   const backLabel = (location.state as { backLabel?: string } | null)?.backLabel;
@@ -251,7 +253,7 @@ export function InterfaceDetail({
                 </div>
               ) : (
                 <div className="space-y-2">
-                  {linkedChanges.slice(0, 20).map((c) => (
+                  {linkedChanges.slice(0, showAllChanges ? linkedChanges.length : 20).map((c) => (
                     <button
                       key={c.id}
                       onClick={() => projectCode && navigate(`${base}/changes?open=${encodeURIComponent(c.changeNo)}`, { state: { backLabel: `返回接口 ${record.interfaceId}` } })}
@@ -270,8 +272,18 @@ export function InterfaceDetail({
                     </button>
                   ))}
                   {linkedChanges.length > 20 && (
-                    <div className="pt-1 text-center text-[11px] text-muted-foreground">
-                      共 {linkedChanges.length} 条关联变更，仅显示最近 20 条
+                    <div className="pt-1 text-center">
+                      <button
+                        type="button"
+                        onClick={() => setShowAllChanges((v) => !v)}
+                        className="inline-flex items-center gap-1 rounded-md border border-dashed px-2.5 py-1 text-[11px] font-medium text-primary transition-colors hover:bg-primary/5"
+                      >
+                        {showAllChanges ? (
+                          <><ChevronUp className="h-3 w-3" /> 收起，只看最近 20 条</>
+                        ) : (
+                          <><ChevronDown className="h-3 w-3" /> 展开全部 {linkedChanges.length} 条关联变更</>
+                        )}
+                      </button>
                     </div>
                   )}
                 </div>

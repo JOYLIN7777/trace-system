@@ -539,6 +539,24 @@ cd backend && mvn -DskipTests compile   # 已通过
 - 全量 12 个冒烟脚本（`smoke`、`smoke9`~`smoke19`）合计 **303 项全部通过**（同步修正 smoke10 的 SVN 历史上限断言与 smoke16 的 GitHub 并行分页断言为当前实现语义）；`npm run build`、`mvn -q -DskipTests package` 通过。
 - 部署验证（8088 前端 + 18088 后端）：重建前后端镜像并 `docker compose up -d --no-build`，Flyway 校验 6 个迁移并应用 V6；`/login`、`/`、`/projects/water-kb-rag/code?file=...&line=42` 200；`/api/v1/agent/tools` 管理员与普通用户均返回 16 项（`save_project_analysis` 仅 admin）；普通用户访问 `/api/v1/agent/usage/stats` 返回业务码 403；会话消息保存并读取 `attachments` 与 `sourceRefs`（file/line/route）；fork 全量复制 2 条消息、`upToMessageId` 截断复制 1 条，列表带 `parentSessionId`；本机 mock 上游实测 `/chat/stream`：管理员请求上游 `tools` 含 `save_project_analysis`、普通用户请求上游仅剩 `list_projects`，多模态 user content 为 2 段数组，SSE 原样透传「mock 回答」，`agent_usage_log` 记录 `project_code=water-kb-rag`、`success=true`、`total_tokens=15`，用量统计按项目/按模型聚合正确；测试模型、会话、临时用户与用量记录已清理。全程未操作浏览器。
 
+## 第二十一轮新增（修复）：旧模型配置入库、架构图/关联变更可展开
+
+### 旧版浏览器模型配置迁移到数据库
+- 问题：早期版本把模型配置（含 API Key）保存在浏览器 `localStorage` 的 `trace-agent-config`；后来改为服务端托管（`agent_model_config`）后，`loadAgentConfig()` / `sync.ts` 启动时会直接清理该旧键，导致「数据库里没有模型 + 浏览器旧配置被删」→ 设置页显示「还没有配置模型」、助手连不上模型。
+- 修复：`agentApi.ts` 新增 `readLegacyAgentConfig()` / `clearLegacyAgentConfig()`；`loadAgentConfig()` 改为**数据库已有模型缓存时才清理旧键**，数据库为空时保留旧配置。
+- 「智能体设置」在模型列表为空且检测到旧配置时，展示提示条（服务商 · 模型 · 打码 Key · Base URL）与「写入数据库」按钮：一键 `POST /api/v1/agent/models` 新建并设为默认，成功后清理浏览器里的明文 Key；`sync.ts` 启动时也不再无条件删除旧配置。
+- 已把本机找回的旧配置写入数据库：`通义千问 DashScope / qwen-plus`（id=7，provider=`dashscope`，baseUrl=`https://dashscope.aliyuncs.com/compatible-mode/v1`，enabled，默认模型，Key 加密存储 `sk-****vaDI`）；`POST /api/v1/agent/models/test` 返回「连接成功，模型回复：ok」，`/api/v1/agent/chat/stream` 真实流式回答返回「可用」。
+
+### 架构图与关联变更不再「另 N 个」截断
+- `ProjectArchitecture.tsx` 架构图三层（前端页面 12、后端模块 12、数据表 16）原先是不可点击的「另 N 个页面/模块/表」静态文案，现改为可点击的「展开其余 N 个页面/模块/表」与「收起」按钮（`showAllPages` / `showAllModules` / `showAllTables`）。
+- 架构图标签同时可点：前端页面标签点击定位并高亮下方「前端页面」清单中的对应卡片；数据表标签点击打开字段档案弹框（原仅悬停提示）；模块卡片仍直达接口档案。
+- `InterfaceDetail.tsx` 关联变更页签原「仅显示最近 20 条」改为「展开全部 N 条关联变更 / 收起，只看最近 20 条」。
+- 其余页面排查：`ProjectOverview` 的核心业务链路（前 2 条）与最近变更（前 3 条）均有「全部 N 条」入口；架构页的模块地图、前端页面、数据表表格本身为全量渲染，无需展开。
+
+### 验证
+- 新增 `smoke21.ts`（18 项）：旧配置在数据库为空时不被删除、已有模型缓存时被清理、`readLegacyAgentConfig` 字段解析/非法 JSON/占位 Key/未知服务商回退 `custom`、`clearLegacyAgentConfig`、架构图三处展开按钮与可点击标签、接口详情关联变更展开、设置页一键写入数据库。
+- `npm run build` 通过；重建 `trace-frontend` 镜像并重启（8088 根路径 200，新产物 `index-CQ9R2jwm.js` 200，`/projects/water-kb-rag/architecture` 200）；`/api/v1/agent/models` 返回 1 条默认模型；真实模型连通测试通过。全程未操作浏览器。
+
 ## 已清理的旧文件
 
 当前架构为"项目列表 + 左侧页面树侧栏 + 9 个独立主题页（另加源码线索页）+ 右侧本页目录 + 右侧固定助手面板"。历次重构中删除的旧文件：

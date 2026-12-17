@@ -13,6 +13,7 @@ import {
   PROVIDERS, applyProviderPreset, loadAgentConfig, saveAgentConfig,
   fetchAllAgentModels, createAgentModel, updateAgentModel, deleteAgentModel,
   setDefaultAgentModel, testAgentModel, refreshAgentModels,
+  readLegacyAgentConfig, clearLegacyAgentConfig,
   type AgentConfig, type AgentProvider, type AgentModelInfo, type AgentModelReq,
 } from '@/lib/agent';
 import {
@@ -69,6 +70,8 @@ export function AgentSettingsForm({
   const [saving, setSaving] = useState(false);
   const [testingId, setTestingId] = useState<number | 'form' | null>(null);
   const [confirmDelId, setConfirmDelId] = useState<number | null>(null);
+  /** 旧版浏览器端模型配置（数据库为空时提供一键写入数据库） */
+  const [migrating, setMigrating] = useState(false);
 
   // ---------- 前端偏好 ----------
   const [autoNavigate, setAutoNavigate] = useState(config.autoNavigate);
@@ -117,6 +120,42 @@ export function AgentSettingsForm({
   const reuseAgentKey = canReuseAgentKey(agentNow);
   const embeddingReady = Boolean(effectiveEmbedding) || reuseAgentKey;
   const embeddingSource = describeEmbeddingSource();
+  /** 浏览器里残留的旧版模型配置（仅数据库里还没有模型时提示迁移） */
+  const legacy = models.length === 0 ? readLegacyAgentConfig() : null;
+  const legacyMasked = legacy ? `${legacy.apiKey.slice(0, 4)}****${legacy.apiKey.slice(-4)}` : '';
+
+  /** 把旧版浏览器端配置写入服务端数据库，成功后清理浏览器里的明文 Key */
+  async function migrateLegacy() {
+    const cfg = readLegacyAgentConfig();
+    if (!cfg) {
+      setListMsg({ ok: false, text: '没有可迁移的旧配置（可能已被清理），请点「新增模型」重新填写' });
+      return;
+    }
+    setMigrating(true);
+    setListMsg(null);
+    setFormMsg(null);
+    try {
+      await createAgentModel({
+        name: `${PROVIDERS[cfg.provider]?.label ?? cfg.provider} / ${cfg.model}`,
+        provider: cfg.provider,
+        baseUrl: cfg.baseUrl,
+        model: cfg.model,
+        apiKey: cfg.apiKey,
+        enabled: true,
+        isDefault: true,
+      });
+      await refreshAgentModels();
+      const list = await fetchAllAgentModels().catch(() => []);
+      setModels(list);
+      clearLegacyAgentConfig();
+      setListMsg({ ok: true, text: `已把旧配置（${cfg.model}）写入数据库并设为默认模型，浏览器里的明文 Key 已清理` });
+      onSaved?.(loadAgentConfig());
+    } catch (e) {
+      setFormMsg({ ok: false, text: (e as Error).message || '写入数据库失败' });
+    } finally {
+      setMigrating(false);
+    }
+  }
 
   // ---------- 模型配置操作 ----------
 
@@ -366,8 +405,29 @@ export function AgentSettingsForm({
             <Loader2 className="h-3 w-3 animate-spin" /> 正在加载模型配置…
           </div>
         ) : models.length === 0 ? (
-          <div className="rounded-lg border border-dashed p-3 text-center text-[11px] text-muted-foreground">
-            还没有模型配置。点「新增模型」填写服务商、模型名称与 API Key 即可接入真实智能体。
+          <div className="space-y-2">
+            <div className="rounded-lg border border-dashed p-3 text-center text-[11px] text-muted-foreground">
+              还没有模型配置。点「新增模型」填写服务商、模型名称与 API Key 即可接入真实智能体。
+            </div>
+            {legacy && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-warning/40 bg-warning/5 px-3 py-2 text-[11px] leading-5">
+                <span className="min-w-0 flex-1">
+                  检测到浏览器里还保留着旧版模型配置：
+                  <span className="font-medium">{PROVIDERS[legacy.provider]?.label ?? legacy.provider} · {legacy.model}</span>
+                  <span className="text-muted-foreground">（Key {legacyMasked}，{legacy.baseUrl}）</span>
+                  。写入数据库后所有用户都能用，不用重新填 Key。
+                </span>
+                <Button
+                  size="sm"
+                  className="h-7 shrink-0 gap-1 text-[11px]"
+                  disabled={migrating || saving}
+                  onClick={() => void migrateLegacy()}
+                >
+                  {migrating ? <Loader2 className="h-3 w-3 animate-spin" /> : <Database className="h-3 w-3" />}
+                  写入数据库
+                </Button>
+              </div>
+            )}
           </div>
         ) : (
           <div className="space-y-1.5">

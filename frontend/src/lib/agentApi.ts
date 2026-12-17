@@ -204,17 +204,59 @@ export async function testAgentModel(req: AgentModelTestReq): Promise<{ ok: bool
   });
 }
 
+/** 旧版浏览器端保存的模型配置（含明文 Key，仅用于迁移到服务端数据库） */
+export interface LegacyAgentConfig {
+  provider: AgentProvider;
+  baseUrl: string;
+  model: string;
+  apiKey: string;
+  autoNavigate: boolean;
+}
+
+const KNOWN_PROVIDERS: AgentProvider[] = ['deepseek', 'dashscope', 'hunyuan', 'openai', 'custom'];
+
+/**
+ * 读取旧版浏览器端模型配置（trace-agent-config）。
+ * 只读不删：数据库里还没有模型时，由管理员在「智能体设置」里一键写入数据库后再清理。
+ */
+export function readLegacyAgentConfig(): LegacyAgentConfig | null {
+  try {
+    const raw = localStorage.getItem(LEGACY_CONFIG_KEY);
+    if (!raw) return null;
+    const obj = JSON.parse(raw) as Record<string, unknown>;
+    const apiKey = typeof obj.apiKey === 'string' ? obj.apiKey.trim() : '';
+    const baseUrl = typeof obj.baseUrl === 'string' ? obj.baseUrl.trim() : '';
+    const model = typeof obj.model === 'string' ? obj.model.trim() : '';
+    if (!apiKey || !baseUrl || !model || apiKey === '***') return null;
+    const p = typeof obj.provider === 'string' ? obj.provider.trim().toLowerCase() : '';
+    const provider = (KNOWN_PROVIDERS as string[]).includes(p) ? (p as AgentProvider) : 'custom';
+    return { provider, baseUrl, model, apiKey, autoNavigate: obj.autoNavigate !== false };
+  } catch {
+    return null;
+  }
+}
+
+/** 迁移写入数据库成功后清理浏览器里的旧版明文配置 */
+export function clearLegacyAgentConfig() {
+  try {
+    localStorage.removeItem(LEGACY_CONFIG_KEY);
+  } catch {
+    // ignore
+  }
+}
+
 /** 读取当前选用的模型配置（来自后端模型缓存；不含明文 Key） */
 export function loadAgentConfig(): AgentConfig {
+  const models = getCachedAgentModels();
   try {
-    // 清理旧版本地配置（含明文 API Key），避免继续留在浏览器或同步层
-    if (localStorage.getItem(LEGACY_CONFIG_KEY) != null) {
+    // 清理旧版本地配置（含明文 API Key），避免继续留在浏览器或同步层；
+    // 但数据库里还没有任何模型时先保留，交给「智能体设置」页一键写入数据库，避免旧配置被静默丢弃
+    if (models.length > 0 && localStorage.getItem(LEGACY_CONFIG_KEY) != null) {
       localStorage.removeItem(LEGACY_CONFIG_KEY);
     }
   } catch {
     // ignore
   }
-  const models = getCachedAgentModels();
   let selectedId = 0;
   let autoNavigate = true;
   try {

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { ArrowDown, ArrowRight, Database, Boxes, GitBranch, Globe, Code2, MonitorSmartphone, RefreshCw, Loader2, Server } from 'lucide-react';
+import { ArrowDown, ArrowRight, ChevronDown, ChevronUp, Database, Boxes, GitBranch, Globe, Code2, MonitorSmartphone, RefreshCw, Loader2, Server } from 'lucide-react';
 import { toast } from 'sonner';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -39,6 +39,23 @@ export default function ProjectArchitecture() {
   const [editingTable, setEditingTable] = useState<DataTableArchive | null>(null);
   const [tableDraft, setTableDraft] = useState({ name: '', desc: '', module: '', owner: '', fields: '' as string });
   const [tableBusy, setTableBusy] = useState(false);
+  // 架构图三层默认只展示前若干个，点「展开全部」后展示完整清单
+  const [showAllPages, setShowAllPages] = useState(false);
+  const [showAllModules, setShowAllModules] = useState(false);
+  const [showAllTables, setShowAllTables] = useState(false);
+  const PAGE_PREVIEW = 12;
+  const MODULE_PREVIEW = 12;
+  const TABLE_PREVIEW = 16;
+
+  /** 高亮并滚动到架构图下方的对应条目（页面卡片） */
+  function focusPage(idx: number) {
+    const id = `page-${idx}`;
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    setFocusId(id);
+    window.setTimeout(() => setFocusId((cur) => (cur === id ? null : cur)), 2800);
+  }
 
   useEffect(() => {
     if (!open || !scope) return;
@@ -288,20 +305,30 @@ export default function ProjectArchitecture() {
                 <p className="mt-2.5 text-[12px] text-muted-foreground">未解析到前端页面（可能为纯后端项目）</p>
               ) : (
                 <div className="mt-3 flex flex-wrap gap-1.5">
-                  {frontendPages.slice(0, 12).map((pg) => (
-                    <span
+                  {frontendPages.slice(0, showAllPages ? frontendPages.length : PAGE_PREVIEW).map((pg, idx) => (
+                    <button
                       key={pg.path}
-                      title={`${pg.path} · ${pg.sourceFile}`}
-                      className="inline-flex items-center gap-1 rounded-lg border bg-card px-2 py-1 text-[12px]"
+                      type="button"
+                      title={`${pg.path} · ${pg.sourceFile} · 点击定位到页面清单`}
+                      onClick={() => focusPage(idx)}
+                      className="inline-flex items-center gap-1 rounded-lg border bg-card px-2 py-1 text-[12px] transition-colors hover:border-primary/40 hover:bg-primary/5"
                     >
                       <span className="font-medium">{pg.name}</span>
                       <span className="font-mono text-[10px] text-muted-foreground">{pg.apis.length} API</span>
-                    </span>
+                    </button>
                   ))}
-                  {frontendPages.length > 12 && (
-                    <span className="inline-flex items-center rounded-lg border border-dashed px-2 py-1 text-[11px] text-muted-foreground">
-                      另 {frontendPages.length - 12} 个页面
-                    </span>
+                  {frontendPages.length > PAGE_PREVIEW && (
+                    <button
+                      type="button"
+                      onClick={() => setShowAllPages((v) => !v)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-dashed px-2 py-1 text-[11px] font-medium text-primary transition-colors hover:bg-primary/5"
+                    >
+                      {showAllPages ? (
+                        <><ChevronUp className="h-3 w-3" /> 收起</>
+                      ) : (
+                        <><ChevronDown className="h-3 w-3" /> 展开其余 {frontendPages.length - PAGE_PREVIEW} 个页面</>
+                      )}
+                    </button>
                   )}
                 </div>
               )}
@@ -331,7 +358,7 @@ export default function ProjectArchitecture() {
                 <p className="mt-2.5 text-[12px] text-muted-foreground">未解析到后端接口</p>
               ) : (
                 <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-                  {moduleGroups.slice(0, 12).map(([mod, count]) => (
+                  {moduleGroups.slice(0, showAllModules ? moduleGroups.length : MODULE_PREVIEW).map(([mod, count]) => (
                     <button
                       key={mod}
                       onClick={() => navigate(`${base}/interfaces?module=${encodeURIComponent(mod)}`)}
@@ -343,10 +370,18 @@ export default function ProjectArchitecture() {
                       </span>
                     </button>
                   ))}
-                  {moduleGroups.length > 12 && (
-                    <span className="flex items-center justify-center rounded-lg border border-dashed px-3 py-2 text-[11px] text-muted-foreground">
-                      另 {moduleGroups.length - 12} 个模块
-                    </span>
+                  {moduleGroups.length > MODULE_PREVIEW && (
+                    <button
+                      type="button"
+                      onClick={() => setShowAllModules((v) => !v)}
+                      className="flex items-center justify-center gap-1 rounded-lg border border-dashed px-3 py-2 text-[11px] font-medium text-primary transition-colors hover:bg-primary/5"
+                    >
+                      {showAllModules ? (
+                        <><ChevronUp className="h-3 w-3" /> 收起</>
+                      ) : (
+                        <><ChevronDown className="h-3 w-3" /> 展开其余 {moduleGroups.length - MODULE_PREVIEW} 个模块</>
+                      )}
+                    </button>
                   )}
                 </div>
               )}
@@ -375,20 +410,30 @@ export default function ProjectArchitecture() {
                 <p className="mt-2.5 text-[12px] text-muted-foreground">未登记数据表</p>
               ) : (
                 <div className="mt-3 flex flex-wrap gap-1.5">
-                  {tables.slice(0, 16).map((t) => (
-                    <span
+                  {tables.slice(0, showAllTables ? tables.length : TABLE_PREVIEW).map((t) => (
+                    <button
                       key={t.name}
-                      title={t.desc}
-                      className="inline-flex items-center gap-1 rounded-lg border bg-card px-2 py-1 font-mono text-[11.5px]"
+                      type="button"
+                      title={`${t.desc || t.name} · 点击查看字段档案`}
+                      onClick={() => openTable(t)}
+                      className="inline-flex items-center gap-1 rounded-lg border bg-card px-2 py-1 font-mono text-[11.5px] transition-colors hover:border-primary/40 hover:bg-primary/5"
                     >
                       <Database className="h-3 w-3 text-warning" />
                       {t.name}
-                    </span>
+                    </button>
                   ))}
-                  {tables.length > 16 && (
-                    <span className="inline-flex items-center rounded-lg border border-dashed px-2 py-1 text-[11px] text-muted-foreground">
-                      另 {tables.length - 16} 张表
-                    </span>
+                  {tables.length > TABLE_PREVIEW && (
+                    <button
+                      type="button"
+                      onClick={() => setShowAllTables((v) => !v)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-dashed px-2 py-1 text-[11px] font-medium text-primary transition-colors hover:bg-primary/5"
+                    >
+                      {showAllTables ? (
+                        <><ChevronUp className="h-3 w-3" /> 收起</>
+                      ) : (
+                        <><ChevronDown className="h-3 w-3" /> 展开其余 {tables.length - TABLE_PREVIEW} 张表</>
+                      )}
+                    </button>
                   )}
                 </div>
               )}
