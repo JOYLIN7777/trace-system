@@ -116,7 +116,7 @@ npm run dev
 # 1. 复制环境变量（默认使用国内镜像源；海外网络可删掉 .env 直接用 Docker Hub）
 cp .env.example .env
 
-# 2. 构建并启动（首次会拉取基础镜像 + 构建前后端，约数分钟）
+# 2. 构建并启动（首次会拉取基础镜像 + 构建前后端，约 1~2 分钟；之后改源码增量重建只需几十秒）
 docker compose up -d --build
 
 # 3. 查看状态与日志
@@ -134,7 +134,7 @@ docker compose logs -f trace-backend
 
 - 停止：`docker compose down`（保留数据）；清空数据：`docker compose down -v`
 - 修改镜像源：编辑 `.env` 里的 `NODE_IMAGE / NGINX_IMAGE / MAVEN_IMAGE / JRE_IMAGE / POSTGRES_IMAGE / NPM_REGISTRY`（`.env.example` 提供了 `docker.m.daocloud.io` 与 `docker.1ms.run` 两套国内镜像写法）
-- 前端 Docker 构建使用 `npm ci`，依赖锁在 `frontend/package-lock.json`；后端构建在容器内执行 `mvn package`
+- 前端 Docker 构建使用 `npm ci`，依赖锁在 `frontend/package-lock.json`；后端构建在容器内执行 `mvn -B -Dmaven.test.skip=true package`，Maven 走阿里云镜像（`backend/docker/settings.xml`），依赖目录 `/root/.m2/repository` 与前端 npm 缓存 `/root/.npm` 通过 BuildKit 缓存挂载跨构建复用（Docker Desktop 默认开启 BuildKit）
 
 ## 如何提交到 GitHub
 
@@ -495,6 +495,17 @@ cd backend && mvn -DskipTests compile   # 已通过
 - 全量12个冒烟脚本（smoke、smoke_agent、smoke9~smoke18）合计243项全部通过；`npm run build`、`mvn -q -DskipTests package`通过；Docker重建后端（含svn客户端）与前端镜像并部署。
 - 部署验证（8088前端 + 18088后端）：Flyway校验5个迁移并应用V5；`/login`、`/projects/water-kb-rag`、`/api/v1/rag/stats`（240分块，项目编码正常）200；创建模型返回`hasApiKey=true`与掩码`sk-****3456`、`/models/all`不含`apiKey`字段、数据库`api_key`为`enc:v1:`密文；会话新建/列表/消息保存与读取/删除均正常；`/api/v1/agent/chat/stream`返回`text/event-stream`并在上游不可达时下发`data: {"error":{"message":"模型服务连接失败：网络不可达","status":502}}`，`agent_usage_log`记入1条失败用量；测试数据已清理。
 - 修复：第十七轮迁移到mapper-xml的`AgentChatMapper / AgentModelConfigMapper / SystemUserMapper / KnowledgeChunkMapper`中驼峰别名未加双引号，PostgreSQL会把`AS userId`折叠为小写`userid`，导致`resultType=map`时Java端`row.get("userId")`取不到值（会话归属校验NPE、模型Key/默认标记读不到、登录密码哈希读不到）。已全部改为双引号保留大小写，并在`smoke18`加回归检查。
+
+## 第十九轮新增：镜像构建提速（Maven 阿里云镜像 + 依赖缓存挂载）
+
+> 问题：每次 `docker compose build` 都很久。实测后端构建停在 `mvn dependency:go-offline` 7 分 39 秒无推进——容器内直连 Maven Central 仅约 100KB/s（阿里云镜像实测 2.88MB/s），且此前后端镜像一直用本机 jar 临时 Dockerfile 构建，多阶段 Maven 层从未进过缓存，每次全量重下。
+
+- 新增 `backend/docker/settings.xml`：`<mirrorOf>central</mirrorOf>` 指向 `https://maven.aliyun.com/repository/public`，构建时 `COPY` 到 `/root/.m2/settings.xml`。
+- `backend/Dockerfile`：删除 `mvn dependency:go-offline || true`（最慢且吞错误），改为 `RUN --mount=type=cache,target=/root/.m2/repository mvn -B -Dmaven.test.skip=true package`，依赖跨构建复用，跳过测试编译少下一批测试依赖；最终阶段 apt 源（阿里云）+ `subversion` 保持不变。
+- `frontend/Dockerfile`：`npm ci` 增加 `--mount=type=cache,target=/root/.npm`，更换 `package-lock.json` 时复用已下载的 tarball。
+- `frontend/.dockerignore` 补充 `*.tsbuildinfo`、`.workbuddy_tmp*`，减少无关文件进入构建上下文。
+- 实测耗时（同一台机器）：后端清缓存首次 **66 秒**（Maven 步骤 64.2 秒，改前 7 分 39 秒仍未完成）；改一行 Java 后增量重建 **10 秒**（Maven 步骤 7.6 秒）；前端换缓存挂载首次 **30 秒**（`npm ci` 14.4 秒 + `npm run build` 14.6 秒），改一行源码后增量 **16 秒**；无改动全缓存 1 秒。
+- 验证：重建后端镜像并 `docker compose up -d --no-build` 重启，Flyway 校验 5 个迁移通过、启动 3.8 秒；`/login`、`/projects/water-kb-rag` 200；重跑 E2E（模型 Key 加密/掩码、会话与消息 CRUD、SSE 502 错误事件、`agent_usage_log` 记失败用量、清理后模型数 0）全部通过。
 
 ## 已清理的旧文件
 

@@ -4,10 +4,14 @@ ARG JRE_IMAGE=eclipse-temurin:17-jre
 
 FROM ${MAVEN_IMAGE} AS build
 WORKDIR /build
+# 容器内直连 Maven Central 只有约 100KB/s，改走阿里云镜像（见 docker/settings.xml）
+COPY docker/settings.xml /root/.m2/settings.xml
 COPY pom.xml .
-RUN mvn -B -q dependency:go-offline || true
 COPY src ./src
-RUN mvn -B -q -DskipTests package
+# 依赖缓存挂载：/root/.m2/repository 跨构建复用，改源码只需重新编译，不必重下依赖；
+# -Dmaven.test.skip=true 跳过测试编译，少下载一批测试依赖
+RUN --mount=type=cache,target=/root/.m2/repository \
+    mvn -B -Dmaven.test.skip=true package
 
 FROM ${JRE_IMAGE}
 # SVN 地址导入需要命令行 svn 客户端；国内网络把 apt 源替换为阿里云镜像，避免 archive.ubuntu.com 卡住

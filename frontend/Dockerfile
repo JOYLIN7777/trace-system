@@ -7,7 +7,9 @@ FROM ${NODE_IMAGE} AS build
 ARG NPM_REGISTRY
 WORKDIR /app
 COPY package*.json ./
-RUN npm config set registry ${NPM_REGISTRY} && npm ci --no-audit --no-fund
+# npm 缓存挂载：换 package-lock.json 时复用已下载的 tarball，不必重下整包
+RUN --mount=type=cache,target=/root/.npm \
+    npm config set registry ${NPM_REGISTRY} && npm ci --no-audit --no-fund
 COPY . .
 RUN npm run build
 
