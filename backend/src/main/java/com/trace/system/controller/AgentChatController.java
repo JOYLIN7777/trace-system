@@ -1,14 +1,19 @@
 package com.trace.system.controller;
 
 import com.trace.system.common.Result;
+import com.trace.system.common.ResultCode;
 import com.trace.system.dto.agent.AgentChatStreamReq;
+import com.trace.system.dto.agent.AgentForkReq;
 import com.trace.system.dto.agent.AgentMessageReq;
 import com.trace.system.dto.agent.AgentMessageResp;
 import com.trace.system.dto.agent.AgentSessionReq;
 import com.trace.system.dto.agent.AgentSessionResp;
+import com.trace.system.dto.agent.AgentUsageStatsResp;
+import com.trace.system.exception.BusinessException;
 import com.trace.system.security.AuthContext;
 import com.trace.system.service.AgentChatService;
 import com.trace.system.service.AgentModelService;
+import com.trace.system.service.ToolPermissionRegistry;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
@@ -30,9 +35,10 @@ import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBo
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.Map;
 
 /**
- * 智能体对话接口：会话/消息服务端持久化 + 上游模型 SSE 流式代理。
+ * 智能体对话接口：会话/消息服务端持久化（含分支）、上游模型 SSE 流式代理、用量统计与工具权限注册表。
  *
  * @author 追溯系统研发组
  * @since 1.0.0
@@ -40,7 +46,7 @@ import java.util.List;
 @RestController
 @RequestMapping("/api/v1/agent")
 @RequiredArgsConstructor
-@Tag(name = "智能体对话", description = "多会话管理、消息持久化、模型流式代理")
+@Tag(name = "智能体对话", description = "多会话管理、会话分支、消息持久化、模型流式代理、用量统计与工具权限")
 public class AgentChatController {
 
     private final AgentChatService agentChatService;
@@ -67,6 +73,19 @@ public class AgentChatController {
     @Operation(summary = "新建会话")
     public Result<AgentSessionResp> createSession(@RequestBody AgentSessionReq req) {
         return Result.success("会话已创建", agentChatService.createSession(currentUserId(), req));
+    }
+
+    /**
+     * 会话分支：从原会话（全部消息或某条消息之前）复制出一个新会话。
+     *
+     * @param id  原会话主键
+     * @param req 分支请求（可选：title、upToMessageId）
+     * @return 新会话
+     */
+    @PostMapping("/sessions/{id}/fork")
+    @Operation(summary = "会话分支（fork）")
+    public Result<AgentSessionResp> forkSession(@PathVariable("id") Long id, @RequestBody(required = false) AgentForkReq req) {
+        return Result.success("已创建分支会话", agentChatService.forkSession(currentUserId(), id, req));
     }
 
     /**
@@ -133,7 +152,7 @@ public class AgentChatController {
     }
 
     /**
-     * 模型对话流式代理：把上游 SSE 原样透传（带熔断、首包超时、用量落库）。
+     * 模型对话流式代理：把上游 SSE 原样透传（带熔断、首包超时、按角色过滤工具、用量落库）。
      *
      * @param req 对话请求
      * @return SSE 流
@@ -143,8 +162,9 @@ public class AgentChatController {
     public ResponseEntity<StreamingResponseBody> stream(@RequestBody AgentChatStreamReq req) {
         AuthContext.AuthUser user = AuthContext.get();
         Long userId = user == null ? null : user.id();
+        String role = user == null ? ToolPermissionRegistry.ROLE_USER : user.role();
         AgentModelService.ResolvedModel cfg = agentChatService.resolveChatModel(req.getModelId());
-        StreamingResponseBody body = out -> agentChatService.proxyStream(cfg, req, out, userId);
+        StreamingResponseBody body = out -> agentChatService.proxyStream(cfg, req, out, userId, role);
         return ResponseEntity.ok()
                 .contentType(MediaType.TEXT_EVENT_STREAM)
                 .cacheControl(CacheControl.noCache())
@@ -155,6 +175,37 @@ public class AgentChatController {
                 .header("X-Agent-Model", encodeHeader(cfg.model()))
                 .header("X-Agent-Provider", cfg.provider())
                 .body(body);
+    }
+
+    /**
+     * 用量统计（管理员）：按时间范围返回总量、按模型、按项目、按天与最近调用记录。
+     *
+     * @param days 统计最近多少天（默认 30；0 表示全部）
+     * @return 统计结果
+     */
+    @GetMapping("/usage/stats")
+    @Operation(summary = "智能体用量统计（管理员）")
+    public Result<AgentUsageStatsResp> usageStats(@RequestParam(value = "days", required = false, defaultValue = "30") int days) {
+        requireAdmin("仅管理员可查看智能体用量统计");
+        return Result.success(agentChatService.usageStats(days));
+    }
+
+    /**
+     * 工具权限注册表（登录用户）：返回每个工具的用途、是否写入类与允许使用的角色。
+     *
+     * @return 注册表列表
+     */
+    @GetMapping("/tools")
+    @Operation(summary = "工具权限注册表（登录用户）")
+    public Result<List<Map<String, Object>>> toolPermissions() {
+        return Result.success(ToolPermissionRegistry.describe());
+    }
+
+    private void requireAdmin(String message) {
+        AuthContext.AuthUser user = AuthContext.get();
+        if (user == null || !user.isAdmin()) {
+            throw new BusinessException(ResultCode.FORBIDDEN.getCode(), message);
+        }
     }
 
     private Long currentUserId() {

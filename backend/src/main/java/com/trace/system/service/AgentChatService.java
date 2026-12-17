@@ -3,10 +3,12 @@ package com.trace.system.service;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.trace.system.common.ResultCode;
 import com.trace.system.dto.agent.AgentChatStreamReq;
+import com.trace.system.dto.agent.AgentForkReq;
 import com.trace.system.dto.agent.AgentMessageReq;
 import com.trace.system.dto.agent.AgentMessageResp;
 import com.trace.system.dto.agent.AgentSessionReq;
 import com.trace.system.dto.agent.AgentSessionResp;
+import com.trace.system.dto.agent.AgentUsageStatsResp;
 import com.trace.system.exception.BusinessException;
 import com.trace.system.mapper.AgentChatMapper;
 import lombok.RequiredArgsConstructor;
@@ -23,7 +25,9 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.sql.Timestamp;
 import java.time.Duration;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -35,9 +39,9 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * 智能体对话服务：会话/消息服务端持久化（按用户 + 项目隔离）+ 上游模型流式代理。
+ * 智能体对话服务：会话/消息服务端持久化（按用户 + 项目隔离）+ 上游模型流式代理 + 用量统计。
  * <p>
- * 代理层统一负责：API Key 不出服务端、首包超时、熔断与模型回退、错误中文分类、token 用量落库。
+ * 代理层统一负责：API Key 不出服务端、首包超时、熔断与模型回退、按角色过滤工具、错误中文分类、token 用量落库。
  * 上游 SSE 原样透传给前端，前端沿用同一套流式解析与 function-calling 循环。
  * </p>
  *
@@ -101,9 +105,41 @@ public class AgentChatService {
         row.put("userId", userId);
         row.put("projectCode", projectCode);
         row.put("title", title);
+        row.put("parentSessionId", null);
+        row.put("forkFromMessageId", null);
         chatMapper.insertSession(row);
         Object id = row.get("id");
         return toSessionResp(chatMapper.selectSession(((Number) id).longValue()));
+    }
+
+    /**
+     * 会话分支：把原会话的消息（全部，或 id <= upToMessageId 的部分）复制到一个新会话。
+     * 新会话归属当前用户与原项目，并记录分支来源，便于在历史面板里识别。
+     *
+     * @param userId    用户主键
+     * @param sessionId 原会话主键
+     * @param req       分支请求（标题、分叉点消息主键）
+     * @return 新会话
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public AgentSessionResp forkSession(Long userId, Long sessionId, AgentForkReq req) {
+        Map<String, Object> origin = requireSession(userId, sessionId);
+        String baseTitle = String.valueOf(origin.getOrDefault("title", "新对话"));
+        String title = req != null && StringUtils.hasText(req.getTitle()) ? req.getTitle().trim() : baseTitle + "（分支）";
+        if (title.length() > 60) {
+            title = title.substring(0, 60);
+        }
+        Long upTo = req == null ? null : req.getUpToMessageId();
+        Map<String, Object> row = new LinkedHashMap<>();
+        row.put("userId", userId);
+        row.put("projectCode", String.valueOf(origin.getOrDefault("projectCode", "")));
+        row.put("title", title);
+        row.put("parentSessionId", sessionId);
+        row.put("forkFromMessageId", upTo);
+        chatMapper.insertSession(row);
+        Long newId = ((Number) row.get("id")).longValue();
+        chatMapper.copyMessagesForFork(sessionId, newId, upTo);
+        return toSessionResp(chatMapper.selectSession(newId));
     }
 
     /**
@@ -193,6 +229,8 @@ public class AgentChatService {
         row.put("steps", toJson(req.getSteps()));
         row.put("links", toJson(req.getLinks()));
         row.put("citations", toJson(req.getCitations()));
+        row.put("sourceRefs", toJson(req.getSourceRefs()));
+        row.put("attachments", toJson(req.getAttachments()));
         row.put("suggestions", toJson(req.getSuggestions()));
         row.put("usage", toJson(req.getUsage()));
         row.put("error", req.getError());
@@ -207,10 +245,103 @@ public class AgentChatService {
         resp.setSteps(req.getSteps());
         resp.setLinks(req.getLinks());
         resp.setCitations(req.getCitations());
+        resp.setSourceRefs(req.getSourceRefs());
+        resp.setAttachments(req.getAttachments());
         resp.setSuggestions(req.getSuggestions());
         resp.setUsage(req.getUsage());
         resp.setError(req.getError());
         resp.setCreatedAt(System.currentTimeMillis());
+        return resp;
+    }
+
+    // ==================== 用量统计 ====================
+
+    /**
+     * 用量统计（按时间范围聚合）：总量、按模型、按项目、按天、最近调用记录。
+     *
+     * @param days 统计最近多少天（0 或负数表示全部）
+     * @return 统计结果
+     */
+    public AgentUsageStatsResp usageStats(int days) {
+        int d = Math.max(0, Math.min(days, 3650));
+        Timestamp since = d > 0 ? Timestamp.valueOf(LocalDateTime.now().minusDays(d)) : null;
+        AgentUsageStatsResp resp = new AgentUsageStatsResp();
+        resp.setDays(d);
+
+        Map<String, Object> total = chatMapper.usageSummary(since);
+        if (total != null) {
+            AgentUsageStatsResp.Summary s = resp.getTotal();
+            s.setRequests(toLong(total.get("requests")));
+            s.setSuccessCount(toLong(total.get("successCount")));
+            s.setFailedCount(toLong(total.get("failedCount")));
+            s.setPromptTokens(toLong(total.get("promptTokens")));
+            s.setCompletionTokens(toLong(total.get("completionTokens")));
+            s.setTotalTokens(toLong(total.get("totalTokens")));
+            s.setAvgDurationMs(toLong(total.get("avgDurationMs")));
+        }
+
+        List<Map<String, Object>> modelRows = chatMapper.usageByModel(since);
+        if (modelRows != null) {
+            for (Map<String, Object> row : modelRows) {
+                AgentUsageStatsResp.ModelRow m = new AgentUsageStatsResp.ModelRow();
+                m.setModelId(row.get("modelId") == null ? null : toLong(row.get("modelId")));
+                m.setModel(toStr(row.get("model")));
+                m.setProvider(toStr(row.get("provider")));
+                m.setRequests(toLong(row.get("requests")));
+                m.setFailedCount(toLong(row.get("failedCount")));
+                m.setPromptTokens(toLong(row.get("promptTokens")));
+                m.setCompletionTokens(toLong(row.get("completionTokens")));
+                m.setTotalTokens(toLong(row.get("totalTokens")));
+                m.setAvgDurationMs(toLong(row.get("avgDurationMs")));
+                resp.getByModel().add(m);
+            }
+        }
+
+        List<Map<String, Object>> projectRows = chatMapper.usageByProject(since);
+        if (projectRows != null) {
+            for (Map<String, Object> row : projectRows) {
+                AgentUsageStatsResp.ProjectRow p = new AgentUsageStatsResp.ProjectRow();
+                p.setProjectCode(toStr(row.get("projectCode")));
+                p.setRequests(toLong(row.get("requests")));
+                p.setFailedCount(toLong(row.get("failedCount")));
+                p.setPromptTokens(toLong(row.get("promptTokens")));
+                p.setCompletionTokens(toLong(row.get("completionTokens")));
+                p.setTotalTokens(toLong(row.get("totalTokens")));
+                resp.getByProject().add(p);
+            }
+        }
+
+        List<Map<String, Object>> dailyRows = chatMapper.usageDaily(since);
+        if (dailyRows != null) {
+            for (Map<String, Object> row : dailyRows) {
+                AgentUsageStatsResp.DailyRow dr = new AgentUsageStatsResp.DailyRow();
+                dr.setDay(toStr(row.get("day")));
+                dr.setRequests(toLong(row.get("requests")));
+                dr.setFailedCount(toLong(row.get("failedCount")));
+                dr.setTotalTokens(toLong(row.get("totalTokens")));
+                resp.getDaily().add(dr);
+            }
+        }
+
+        List<Map<String, Object>> recentRows = chatMapper.usageRecent(since, 20);
+        if (recentRows != null) {
+            for (Map<String, Object> row : recentRows) {
+                AgentUsageStatsResp.RecentRow r = new AgentUsageStatsResp.RecentRow();
+                r.setId(row.get("id") == null ? null : toLong(row.get("id")));
+                r.setCreateTime(toStr(row.get("createTime")));
+                r.setUserName(toStr(row.get("userName")));
+                r.setProjectCode(toStr(row.get("projectCode")));
+                r.setModel(toStr(row.get("model")));
+                r.setProvider(toStr(row.get("provider")));
+                r.setPromptTokens(toLong(row.get("promptTokens")));
+                r.setCompletionTokens(toLong(row.get("completionTokens")));
+                r.setTotalTokens(toLong(row.get("totalTokens")));
+                r.setDurationMs(toLong(row.get("durationMs")));
+                r.setSuccess(row.get("success") == null ? null : Boolean.valueOf(String.valueOf(row.get("success"))));
+                r.setErrorMessage(row.get("errorMessage") == null ? null : String.valueOf(row.get("errorMessage")));
+                resp.getRecent().add(r);
+            }
+        }
         return resp;
     }
 
@@ -233,15 +364,17 @@ public class AgentChatService {
      * @param req    对话请求
      * @param out    响应输出流
      * @param userId 发起用户主键
+     * @param role   发起用户角色（用于按工具权限注册表过滤 tools，服务端兜底）
      */
     public void proxyStream(AgentModelService.ResolvedModel cfg, AgentChatStreamReq req,
-                            OutputStream out, Long userId) {
+                            OutputStream out, Long userId, String role) {
         long startAt = System.currentTimeMillis();
         String endpoint = AgentModelService.chatEndpoint(cfg.baseUrl());
+        String projectCode = normalizeProjectCode(req.getProjectCode());
         boolean includeUsage = true;
         for (int attempt = 0; attempt < 2; attempt++) {
             try {
-                String payload = buildUpstreamBody(cfg, req, includeUsage);
+                String payload = buildUpstreamBody(cfg, req, includeUsage, role);
                 HttpRequest request = HttpRequest.newBuilder(URI.create(endpoint))
                         .header("Content-Type", "application/json")
                         .header("Authorization", "Bearer " + cfg.apiKey())
@@ -257,14 +390,14 @@ public class AgentChatService {
                     future.cancel(true);
                     circuitBreaker.failure(cfg.id());
                     long dur = System.currentTimeMillis() - startAt;
-                    recordUsage(userId, cfg, 0, 0, 0, dur, false, "上游响应超时");
+                    recordUsage(userId, cfg, projectCode, 0, 0, 0, dur, false, "上游响应超时");
                     writeSseError(out, 504, "模型服务响应超时（" + FIRST_BYTE_TIMEOUT_SECONDS + " 秒内无响应），请稍后重试或切换模型");
                     return;
                 } catch (Exception e) {
                     Throwable root = e.getCause() == null ? e : e.getCause();
                     circuitBreaker.failure(cfg.id());
                     long dur = System.currentTimeMillis() - startAt;
-                    recordUsage(userId, cfg, 0, 0, 0, dur, false, "连接失败：" + root.getMessage());
+                    recordUsage(userId, cfg, projectCode, 0, 0, 0, dur, false, "连接失败：" + root.getMessage());
                     writeSseError(out, 502, "模型服务连接失败：" + (root.getMessage() == null ? "网络不可达" : root.getMessage()));
                     return;
                 }
@@ -278,7 +411,7 @@ public class AgentChatService {
                     }
                     circuitBreaker.failure(cfg.id());
                     long dur = System.currentTimeMillis() - startAt;
-                    recordUsage(userId, cfg, 0, 0, 0, dur, false, "上游返回 " + status);
+                    recordUsage(userId, cfg, projectCode, 0, 0, 0, dur, false, "上游返回 " + status);
                     int code = (status == 401 || status == 403 || status == 404 || status == 429) ? status : 502;
                     writeSseError(out, code, AgentModelService.describeHttpError(status, errBody));
                     return;
@@ -287,12 +420,12 @@ public class AgentChatService {
                 String tail = pipeAndCollect(resp.body(), out);
                 int[] tokens = parseUsage(tail);
                 long dur = System.currentTimeMillis() - startAt;
-                recordUsage(userId, cfg, tokens[0], tokens[1], tokens[2], dur, true, null);
+                recordUsage(userId, cfg, projectCode, tokens[0], tokens[1], tokens[2], dur, true, null);
                 return;
             } catch (Exception e) {
                 log.error("代理模型流式请求异常：{}", e.getMessage());
                 long dur = System.currentTimeMillis() - startAt;
-                recordUsage(userId, cfg, 0, 0, 0, dur, false, "代理异常：" + e.getMessage());
+                recordUsage(userId, cfg, projectCode, 0, 0, 0, dur, false, "代理异常：" + e.getMessage());
                 writeSseError(out, 500, "模型请求异常：" + (e.getMessage() == null ? "未知错误" : e.getMessage()));
                 return;
             }
@@ -300,15 +433,16 @@ public class AgentChatService {
     }
 
     /**
-     * 构造发往上游的请求体。
+     * 构造发往上游的请求体（tools 按角色权限注册表再过滤一次，未知或无权限的工具不会发给模型）。
      */
     private String buildUpstreamBody(AgentModelService.ResolvedModel cfg, AgentChatStreamReq req,
-                                     boolean includeUsage) throws Exception {
+                                     boolean includeUsage, String role) throws Exception {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("model", cfg.model());
         body.put("messages", req.getMessages() == null ? List.of() : req.getMessages());
-        if (req.getTools() != null && !req.getTools().isEmpty()) {
-            body.put("tools", req.getTools());
+        List<Map<String, Object>> allowedTools = ToolPermissionRegistry.filterTools(req.getTools(), role);
+        if (!allowedTools.isEmpty()) {
+            body.put("tools", allowedTools);
             body.put("tool_choice", StringUtils.hasText(req.getToolChoice()) ? req.getToolChoice() : "auto");
         }
         body.put("temperature", req.getTemperature() == null ? 0.2 : req.getTemperature());
@@ -397,8 +531,8 @@ public class AgentChatService {
     /**
      * 记录一次模型调用用量（失败不影响主流程）。
      */
-    private void recordUsage(Long userId, AgentModelService.ResolvedModel cfg, int promptTokens,
-                             int completionTokens, int totalTokens, long durationMs,
+    private void recordUsage(Long userId, AgentModelService.ResolvedModel cfg, String projectCode,
+                             int promptTokens, int completionTokens, int totalTokens, long durationMs,
                              boolean success, String errorMessage) {
         try {
             Map<String, Object> row = new LinkedHashMap<>();
@@ -406,6 +540,7 @@ public class AgentChatService {
             row.put("modelId", cfg.id());
             row.put("model", cfg.model());
             row.put("provider", cfg.provider());
+            row.put("projectCode", projectCode);
             row.put("promptTokens", promptTokens);
             row.put("completionTokens", completionTokens);
             row.put("totalTokens", totalTokens);
@@ -427,6 +562,29 @@ public class AgentChatService {
     }
 
     // ==================== 内部工具 ====================
+
+    private String normalizeProjectCode(String code) {
+        String c = code == null ? "" : code.trim();
+        return c.length() > 64 ? c.substring(0, 64) : c;
+    }
+
+    private static long toLong(Object v) {
+        if (v == null) {
+            return 0L;
+        }
+        if (v instanceof Number n) {
+            return n.longValue();
+        }
+        try {
+            return Long.parseLong(String.valueOf(v).trim());
+        } catch (NumberFormatException e) {
+            return 0L;
+        }
+    }
+
+    private static String toStr(Object v) {
+        return v == null ? "" : String.valueOf(v);
+    }
 
     private Map<String, Object> requireSession(Long userId, Long sessionId) {
         Map<String, Object> session = chatMapper.selectSession(sessionId);
@@ -480,6 +638,8 @@ public class AgentChatService {
         resp.setTitle(String.valueOf(row.getOrDefault("title", "新对话")));
         resp.setCreateTime(row.get("createTime") == null ? null : String.valueOf(row.get("createTime")));
         resp.setUpdateTime(row.get("updateTime") == null ? null : String.valueOf(row.get("updateTime")));
+        resp.setParentSessionId(row.get("parentSessionId") == null ? null : ((Number) row.get("parentSessionId")).longValue());
+        resp.setForkFromMessageId(row.get("forkFromMessageId") == null ? null : ((Number) row.get("forkFromMessageId")).longValue());
         return resp;
     }
 
@@ -493,6 +653,8 @@ public class AgentChatService {
         resp.setSteps((List<Map<String, Object>>) fromJson(row.get("steps") == null ? null : String.valueOf(row.get("steps")), true));
         resp.setLinks((List<Map<String, Object>>) fromJson(row.get("links") == null ? null : String.valueOf(row.get("links")), true));
         resp.setCitations((List<Map<String, Object>>) fromJson(row.get("citations") == null ? null : String.valueOf(row.get("citations")), true));
+        resp.setSourceRefs((List<Map<String, Object>>) fromJson(row.get("sourceRefs") == null ? null : String.valueOf(row.get("sourceRefs")), true));
+        resp.setAttachments((List<Map<String, Object>>) fromJson(row.get("attachments") == null ? null : String.valueOf(row.get("attachments")), true));
         resp.setSuggestions((List<String>) fromJson(row.get("suggestions") == null ? null : String.valueOf(row.get("suggestions")), true));
         resp.setUsage((Map<String, Object>) fromJson(row.get("usage") == null ? null : String.valueOf(row.get("usage")), false));
         resp.setError(row.get("error") == null ? null : String.valueOf(row.get("error")));

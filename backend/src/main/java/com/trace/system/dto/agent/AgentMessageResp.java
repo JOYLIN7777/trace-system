@@ -32,8 +32,14 @@ public class AgentMessageResp {
     /** 落地页链接 */
     private List<Map<String, Object>> links;
 
-    /** 引用出处 */
+    /** 引用出处（本地检索模式） */
     private List<Map<String, Object>> citations;
+
+    /** 回答引用的源码出处（引用归因） */
+    private List<Map<String, Object>> sourceRefs;
+
+    /** 提问附带的图片附件 */
+    private List<Map<String, Object>> attachments;
 
     /** 推荐追问 */
     private List<String> suggestions;

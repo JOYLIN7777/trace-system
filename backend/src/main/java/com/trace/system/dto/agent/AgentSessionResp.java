@@ -25,4 +25,10 @@ public class AgentSessionResp {
 
     /** 最后更新时间 */
     private String updateTime;
+
+    /** 分支来源会话主键（普通会话为空） */
+    private Long parentSessionId;
+
+    /** 分叉点消息主键（整会话复制为空） */
+    private Long forkFromMessageId;
 }

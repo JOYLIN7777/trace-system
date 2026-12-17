@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
-import { ChevronDown, LogOut, KeyRound, Users, ServerCog, UserCircle2, Bot } from 'lucide-react';
+import { ChevronDown, LogOut, KeyRound, Users, ServerCog, UserCircle2, Bot, BarChart3 } from 'lucide-react';
 import { getStoredUser, logout } from '@/lib/auth';
 import { MaintenanceDialog, type MaintenanceTab } from '@/components/features/MaintenanceDialog';
 import { cn } from '@/lib/utils';
@@ -133,6 +133,12 @@ export function UserMenu() {
                     className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-[13px] text-foreground transition-colors hover:bg-muted"
                   >
                     <Bot className="h-3.5 w-3.5 text-muted-foreground" /> 智能体设置
+                  </button>
+                  <button
+                    onClick={() => openMaint('usage')}
+                    className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-[13px] text-foreground transition-colors hover:bg-muted"
+                  >
+                    <BarChart3 className="h-3.5 w-3.5 text-muted-foreground" /> 用量统计
                   </button>
                   <button
                     onClick={() => openMaint('system')}

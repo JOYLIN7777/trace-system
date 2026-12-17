@@ -1,6 +1,6 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { Code2, Database, FileCode2, Search } from 'lucide-react';
+import { Code2, Database, FileCode2, Search, X } from 'lucide-react';
 import { Card } from '@/components/ui/card';
 import { WikiPage, WikiSection, WikiEmpty } from '@/components/wiki/WikiPage';
 import { getProjectScope } from '@/lib/project';
@@ -40,9 +40,47 @@ export default function ProjectCode() {
   }
 
   const activeTopic = searchParams.get('topic') ?? '';
-  const visibleGroups = activeTopic
+  /** 引用归因定位参数：?file=源码路径&line=行号（回答里的「文件:行号」链接会带过来） */
+  const fileParam = (searchParams.get('file') ?? '').trim();
+  const lineParam = Number(searchParams.get('line') ?? '') || undefined;
+  /** 命中的目标证据（按 文件 + 行号 匹配；只有文件时取该文件第一条） */
+  const target = useMemo(() => {
+    if (!fileParam) return null;
+    const norm = (s: string) => s.replace(/\\/g, '/');
+    const base = (s: string) => {
+      const n = norm(s);
+      const i = n.lastIndexOf('/');
+      return i >= 0 ? n.slice(i + 1) : n;
+    };
+    const f = norm(fileParam);
+    const candidates = evidence.filter((e) => {
+      const ef = norm(e.file);
+      return ef === f || ef.endsWith(`/${f}`) || f.endsWith(`/${ef}`) || base(ef) === base(f);
+    });
+    const hit = (lineParam ? candidates.find((e) => e.line === lineParam) : undefined) ?? candidates[0];
+    return hit ? { topic: hit.topic, file: hit.file, line: hit.line, key: `${hit.topic}|${hit.file}|${hit.line}` } : null;
+  }, [evidence, fileParam, lineParam]);
+
+  // 定位参数变化后滚动到目标行并高亮
+  const itemRefs = useRef<Record<string, HTMLLIElement | null>>({});
+  useEffect(() => {
+    if (!target) return;
+    const timer = window.setTimeout(() => {
+      itemRefs.current[target.key]?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 120);
+    return () => window.clearTimeout(timer);
+  }, [target]);
+
+  const visibleGroups = activeTopic && !(fileParam && target && target.topic !== activeTopic)
     ? topicGroups.filter((g) => g.topic === activeTopic)
     : topicGroups;
+
+  const clearLocate = () => {
+    const next = new URLSearchParams(searchParams);
+    next.delete('file');
+    next.delete('line');
+    setSearchParams(next, { replace: true });
+  };
 
   const setTopic = (topic: string) => {
     const next = new URLSearchParams(searchParams);
@@ -113,6 +151,35 @@ export default function ProjectCode() {
               ))}
             </div>
 
+            {/* 引用归因定位提示：从回答里的「文件:行号」链接跳转过来时显示 */}
+            {fileParam && (
+              <div
+                className={cn(
+                  'mb-4 flex flex-wrap items-center gap-2 rounded-lg border px-3 py-2 text-[12px]',
+                  target ? 'border-primary/30 bg-primary/5 text-foreground' : 'border-warning/40 bg-warning/5 text-foreground',
+                )}
+              >
+                <FileCode2 className="h-3.5 w-3.5 shrink-0 text-primary" />
+                {target ? (
+                  <span className="min-w-0 flex-1">
+                    已定位到源码线索：<span className="font-mono text-[11.5px]">{target.file}:{target.line}</span>
+                    <span className="ml-1 text-muted-foreground">（主题：{target.topic}）</span>
+                  </span>
+                ) : (
+                  <span className="min-w-0 flex-1">
+                    未在当前项目源码线索中定位到 <span className="font-mono text-[11.5px]">{fileParam}{lineParam ? `:${lineParam}` : ''}</span>
+                    ：该文件可能未命中关键词扫描，或项目需要重新导入以刷新源码线索。
+                  </span>
+                )}
+                <button
+                  onClick={clearLocate}
+                  className="inline-flex shrink-0 items-center gap-1 rounded-md border bg-card px-2 py-0.5 text-[11px] text-muted-foreground transition-colors hover:text-foreground"
+                >
+                  <X className="h-3 w-3" /> 清除定位
+                </button>
+              </div>
+            )}
+
             {visibleGroups.length === 0 ? (
               <WikiEmpty
                 title={`主题「${activeTopic}」下暂无线索`}
@@ -138,13 +205,23 @@ export default function ProjectCode() {
                       </div>
                     </div>
                     <ul className="divide-y">
-                      {g.items.map((it, idx) => (
-                        <li key={`${it.file}-${it.line}-${it.term}-${idx}`} className="px-4 py-3">
+                      {g.items.map((it, idx) => {
+                        const itemKey = `${it.topic}|${it.file}|${it.line}`;
+                        const isTarget = target?.key === itemKey;
+                        return (
+                        <li
+                          key={`${it.file}-${it.line}-${it.term}-${idx}`}
+                          ref={(el) => { if (isTarget) itemRefs.current[itemKey] = el; }}
+                          className={cn('px-4 py-3 transition-colors', isTarget && 'bg-primary/[0.06] ring-1 ring-inset ring-primary/40')}
+                        >
                           <div className="flex flex-wrap items-center gap-2">
                             <span className="inline-flex items-center gap-1 rounded-md bg-muted px-1.5 py-0.5 font-mono text-[11px] text-foreground/80">
                               <FileCode2 className="h-3 w-3" />
                               {it.file}:{it.line}
                             </span>
+                            {isTarget && (
+                              <span className="rounded-md bg-primary/15 px-1.5 py-0.5 text-[10px] font-medium text-primary">当前定位</span>
+                            )}
                             <span className="rounded-md bg-violet-500/10 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-violet-700">
                               {it.term}
                             </span>
@@ -153,7 +230,8 @@ export default function ProjectCode() {
                             <code>{it.snippet}</code>
                           </pre>
                         </li>
-                      ))}
+                        );
+                      })}
                     </ul>
                   </div>
                 ))}

@@ -9,8 +9,20 @@ export interface AgentChatSession {
   id: number;
   projectCode: string;
   title: string;
+  /** 分支会话：来源会话主键（普通会话为空） */
+  parentSessionId?: number | null;
+  /** 分支会话：从原会话哪条消息截断（空表示复制全部消息） */
+  forkFromMessageId?: number | null;
   createTime?: string;
   updateTime?: string;
+}
+
+/** 消息附件（图片提问：压缩后的 data URL 或外链） */
+export interface AgentMessageAttachment {
+  url: string;
+  name?: string;
+  size?: number;
+  type?: string;
 }
 
 export interface AgentChatMessageRecord {
@@ -21,6 +33,10 @@ export interface AgentChatMessageRecord {
   steps?: Array<Record<string, unknown>> | null;
   links?: Array<Record<string, unknown>> | null;
   citations?: Array<Record<string, unknown>> | null;
+  /** 回答引用的源码出处（SourceCitation[]） */
+  sourceRefs?: Array<Record<string, unknown>> | null;
+  /** 用户消息附带的图片（AgentMessageAttachment[]） */
+  attachments?: Array<Record<string, unknown>> | null;
   suggestions?: string[] | null;
   usage?: Record<string, unknown> | null;
   error?: string | null;
@@ -33,9 +49,18 @@ export interface AgentMessageSaveReq {
   steps?: unknown;
   links?: unknown;
   citations?: unknown;
+  sourceRefs?: unknown;
+  attachments?: unknown;
   suggestions?: string[];
   usage?: Record<string, unknown>;
   error?: string;
+}
+
+export interface AgentForkReq {
+  /** 新会话标题（不传则「原标题（分支）」） */
+  title?: string;
+  /** 只复制 id <= 该值的消息（不传则复制全部消息） */
+  upToMessageId?: number;
 }
 
 /** 当前用户在某项目下的会话列表（最近更新在前） */
@@ -58,6 +83,14 @@ export async function renameAgentSession(id: number, title: string): Promise<Age
   return agentFetch<AgentChatSession>(`/api/v1/agent/sessions/${id}`, {
     method: 'PUT',
     body: JSON.stringify({ title }),
+  });
+}
+
+/** 会话分支（fork）：从原会话复制消息创建新会话（可只复制到某条消息之前） */
+export async function forkAgentSession(id: number, opts: AgentForkReq = {}): Promise<AgentChatSession> {
+  return agentFetch<AgentChatSession>(`/api/v1/agent/sessions/${id}/fork`, {
+    method: 'POST',
+    body: JSON.stringify(opts),
   });
 }
 

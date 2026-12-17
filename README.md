@@ -126,7 +126,7 @@ docker compose logs -f trace-backend
 
 | 服务 | 容器 | 端口 | 说明 |
 |---|---|---|---|
-| `trace-db` | pgvector/pgvector:pg16 | 仅内网 5432 | 库 `trace_system`，账号 postgres/postgres，数据卷 `trace_pgdata`；Flyway V1 档案表 / V2 同步表 / V3 pgvector 向量表 / V4 用户表 / V5 智能体会话与模型表 |
+| `trace-db` | pgvector/pgvector:pg16 | 仅内网 5432 | 库 `trace_system`，账号 postgres/postgres，数据卷 `trace_pgdata`；Flyway V1 档案表 / V2 同步表 / V3 pgvector 向量表 / V4 用户表 / V5 智能体会话与模型表 / V6 会话分支、消息出处与附件、用量项目维度 |
 | `trace-backend` | eclipse-temurin:17-jre | 宿主机 `18088` → 容器 `8080` | Spring Boot（`prod` profile），启动时 Flyway 自动建表；`EMBEDDING_API_KEY / EMBEDDING_BASE_URL / EMBEDDING_MODEL / EMBEDDING_DIMENSIONS` 可选配置默认向量模型；`AGENT_SECRET` 为模型 API Key 加密密钥；镜像内含 `svn` 客户端用于 SVN 地址导入。宿主机 8080 常被本机其它 Java 服务占用，故默认映射 18088，可用 `.env` 的 `TRACE_BACKEND_PORT` 覆盖 |
 | `trace-frontend` | nginx:1.27-alpine | 8088 | 静态站点 + SPA 回退 + `/api/` 反代后端（关闭缓冲，支持 SSE 流式）+ 旧版 `/llm/*` 兼容代理 |
 
@@ -229,6 +229,7 @@ cd backend && mvn -DskipTests compile   # 已通过
 5. 顶栏搜索框输入问题回车 → 助手面板自动打开并发送该问题；未配置大模型时走本地检索 + 本地跳转意图识别。
 6. 详情（接口档案、变更记录）与设置改为居中弹框：点遮罩或按 Esc 即可关闭；弹框内容区、助手消息区、主内容区各自独立滚动（`overscroll-contain`），鼠标在哪个区域滚轮就只滚哪个区域。
 7. 查“项目是否涉及国密 / 加密 / 某中间件”类问题：智能体必须先同时调用 `search_knowledge`（档案）与 `search_code`（源码线索）再下结论，禁止只看概览就断言“没有”。
+8. 第二十轮起：回答里引用源码时用「文件路径:行号」标注，命中的出处渲染成可点击链接，点开跳到源码线索页对应行并高亮（回答下方同时有「源码出处」标签）；输入框左侧可附带图片提问（最多 4 张，自动压缩）；首屏示例问题可点「换一批」；历史会话面板与回答操作行支持「分支」（复制全部或到某条消息为止到新会话）；管理员可在「用户菜单 → 用量统计」按项目、按模型查看 token 消耗；工具按角色限制（写入工具仅管理员，且仍需二次确认）。
 
 ## 向量 RAG 与数据同步（本轮新增）
 
@@ -506,6 +507,37 @@ cd backend && mvn -DskipTests compile   # 已通过
 - `frontend/.dockerignore` 补充 `*.tsbuildinfo`、`.workbuddy_tmp*`，减少无关文件进入构建上下文。
 - 实测耗时（同一台机器）：后端清缓存首次 **66 秒**（Maven 步骤 64.2 秒，改前 7 分 39 秒仍未完成）；改一行 Java 后增量重建 **10 秒**（Maven 步骤 7.6 秒）；前端换缓存挂载首次 **30 秒**（`npm ci` 14.4 秒 + `npm run build` 14.6 秒），改一行源码后增量 **16 秒**；无改动全缓存 1 秒。
 - 验证：重建后端镜像并 `docker compose up -d --no-build` 重启，Flyway 校验 5 个迁移通过、启动 3.8 秒；`/login`、`/projects/water-kb-rag` 200；重跑 E2E（模型 Key 加密/掩码、会话与消息 CRUD、SSE 502 错误事件、`agent_usage_log` 记失败用量、清理后模型数 0）全部通过。
+
+## 第二十轮新增：工具权限注册表、引用归因、提示词外置、用量统计、会话分支/换一批/图片提问
+
+### 工具权限注册表（按角色限制工具）
+- 前端 `src/lib/toolPermissions.ts` 与后端 `ToolPermissionRegistry.java` 维护同名注册表（16 个工具：名称、中文名、是否写入、允许角色）；`save_project_analysis` 为唯一写入类工具，仅 `admin` 可用，其余 15 个只读工具对 `user`/`admin` 开放；未知工具默认拒绝。
+- 前端 `runAgent` 只把当前角色有权限的 `tools` 发给模型（`filterToolsByRole`），工具执行前再校验一次，无权工具直接拒绝并把「工具权限不足」结果回传模型；后端 `POST /api/v1/agent/chat/stream` 代理按登录角色再过滤一次 `tools` 兜底。
+- 新增 `GET /api/v1/agent/tools`（登录用户可读）返回注册表；「系统维护 → 智能体设置」新增只读「工具权限注册表」展示区；角色从 `trace-auth-user` / `AuthContext` 获取，规范化后只有 `admin` 视为管理员。
+
+### 引用归因（结论可点回源码行）
+- 新增 `src/lib/sourceRefs.ts`：`search_code` / `list_interfaces` / `get_interface_detail` / `get_project_overview` / `find_usage` / `explain_error` 等工具结果收集 `sources: SourceCitation[]`（file/line/snippet/term/route）；`runAgent` 汇总去重后随结果返回并写入消息 `sourceRefs`（JSONB）。
+- 回答渲染时用 `linkifySourceRefs` 把命中的「文件路径:行号」转成 Markdown 站内链接（代码块与已有链接不改写，行内代码命中出处也可点击）；回答下方展示「源码出处」标签（file:line）。
+- 链接指向 `/projects/:code/code?topic=&file=&line=`；`ProjectCode` 页支持 `?file=&line=` 定位：滚动到对应源码线索并高亮「当前定位」，找不到时给出未命中提示，可「清除定位」。
+
+### 提示词移到配置文件
+- 提示词正文全部迁移到 `src/config/agent-prompt.json`（`version`、`intro`、`toolsLine`、`roleLines.admin/user`、`methodTitle`、`rules[]`、`followUp`、`extraRules[]`），新增 `src/lib/agentPrompt.ts` 负责读取配置与替换占位符（`{{currentPath}}` / `{{projectLine}}` / `{{projectDetail}}` / `{{roleLine}}`）。
+- `agent.ts` 的 `buildSystemPrompt(ctx, role?)` 保留原签名，改为委托 `renderSystemPrompt` 渲染；原提示词文本逐字保留（含推荐追问标记块、是非题直答、禁止过程说明、项目强制隔离等），新增角色说明行与第 12 条引用归因规则（允许引用工具结果中的真实文件:行号，结合图片内容回答）。
+
+### 服务端用量统计页（按项目、按模型）
+- 新增 Flyway `V6__agent_round20.sql`：`agent_usage_log` 增加 `project_code` 及项目/模型索引；`/chat/stream` 请求体新增 `projectCode`（前端自动带当前项目编码），每次代理请求落库时记录所属项目。
+- 新增管理员接口 `GET /api/v1/agent/usage/stats?days=30`（`days=0` 为全部）：返回总量（请求数/成功/失败/输入输出与总 tokens/平均耗时）、`byModel`、`byProject`、`daily`、`recent`（最近 20 条，含失败原因）；普通用户访问返回业务码 403。
+- 前端新增 `AgentUsagePanel`（时间范围 7/30/90/全部、总量卡片、按模型表、按项目表、按天趋势条、最近调用记录、刷新），挂在「系统维护 → 用量统计」页签（仅管理员），用户菜单新增「用量统计」入口。
+
+### 会话分支、首屏推荐问题换一批、图片提问
+- 会话分支：V6 给 `agent_chat_session` 增加 `parent_session_id`、`fork_from_message_id`；新增 `POST /api/v1/agent/sessions/{id}/fork`（可选 `title`、`upToMessageId`，复制消息并可截断到某条消息为止，默认标题「原标题（分支）」）；前端历史会话面板每项新增「分支」按钮，助手回答操作行新增「从此分支」，分支会话在列表带「分支」标记。
+- 首屏推荐问题换一批：新增 `src/lib/quickQuestions.ts`，结合当前页面与项目真实档案（接口名、变更编号、业务链路、模块、源码主题、项目列表真实项目名）生成问题池，首屏展示 4 条，点「换一批」轮换下一批。
+- 图片提问：输入框左侧新增图片按钮（`accept="image/*"`，最多 4 张，超过 10MB 跳过），前端压缩为长边 ≤1280 的 JPEG（尽量 ≤600KB，gif/svg 原样保留）；待发送区展示缩略图可移除；用户消息展示图片缩略图；发送模型时 user content 转为 OpenAI 多模态数组（`text` + `image_url`）；附件随消息以 `attachments`（JSONB）落库并在历史会话中还原。
+
+### 验证
+- 新增 `smoke19.ts`（75 项）：提示词配置外置与占位符/角色行/第 12 条规则、agent.ts 不再硬编码提示词、工具权限注册表与角色过滤/执行前拒绝/后端兜底、引用归因（链接生成、行内代码/代码块/不误链、工具 sources 收集）、推荐问题池与换一批、fork 接口/消息 sourceRefs 与 attachments/用量统计与工具注册表接口、V6 迁移与后端实现、mapper 驼峰别名双引号、前端界面源码检查。
+- 全量 12 个冒烟脚本（`smoke`、`smoke9`~`smoke19`）合计 **303 项全部通过**（同步修正 smoke10 的 SVN 历史上限断言与 smoke16 的 GitHub 并行分页断言为当前实现语义）；`npm run build`、`mvn -q -DskipTests package` 通过。
+- 部署验证（8088 前端 + 18088 后端）：重建前后端镜像并 `docker compose up -d --no-build`，Flyway 校验 6 个迁移并应用 V6；`/login`、`/`、`/projects/water-kb-rag/code?file=...&line=42` 200；`/api/v1/agent/tools` 管理员与普通用户均返回 16 项（`save_project_analysis` 仅 admin）；普通用户访问 `/api/v1/agent/usage/stats` 返回业务码 403；会话消息保存并读取 `attachments` 与 `sourceRefs`（file/line/route）；fork 全量复制 2 条消息、`upToMessageId` 截断复制 1 条，列表带 `parentSessionId`；本机 mock 上游实测 `/chat/stream`：管理员请求上游 `tools` 含 `save_project_analysis`、普通用户请求上游仅剩 `list_projects`，多模态 user content 为 2 段数组，SSE 原样透传「mock 回答」，`agent_usage_log` 记录 `project_code=water-kb-rag`、`success=true`、`total_tokens=15`，用量统计按项目/按模型聚合正确；测试模型、会话、临时用户与用量记录已清理。全程未操作浏览器。
 
 ## 已清理的旧文件
 

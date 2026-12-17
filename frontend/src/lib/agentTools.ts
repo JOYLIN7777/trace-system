@@ -12,6 +12,7 @@ import {
 } from '@/lib/project';
 import { saveUserArchive, updateProject } from '@/lib/projectStore';
 import { isAdmin } from '@/lib/auth';
+import { buildSourceRoute, dedupeSourceRefs, type SourceCitation } from '@/lib/sourceRefs';
 import type { AdrItem, BusinessFlow, OpsRunbook } from '@/types';
 
 /** 工具执行上下文：由页面注入（路由跳转 + 当前所在项目/路径） */
@@ -32,7 +33,48 @@ export interface ToolExecutionResult {
   summary: string;
   /** 可点击的落地页（用于在回答里给出引用按钮） */
   link?: { label: string; to: string };
+  /** 本次工具结果命中的源码出处（用于引用归因：回答里的文件:行号可点回源码行） */
+  sources?: SourceCitation[];
   ok: boolean;
+}
+
+/** 把 sourceFile 拆成 文件 + 行号（兼容 "src/X.java:42" 写法） */
+function splitFileLine(raw: string): { file: string; line?: number } {
+  const m = raw.trim().match(/^(.+?):(\d+)$/);
+  return m ? { file: m[1], line: Number(m[2]) } : { file: raw.trim() };
+}
+
+/** 构造一条源码出处（自动生成源码线索页定位链接） */
+function toSourceRef(
+  projectCode: string,
+  rawFile: string | undefined,
+  opts: { line?: number; snippet?: string; term?: string; topic?: string } = {},
+): SourceCitation | null {
+  const raw = (rawFile ?? '').trim();
+  if (!raw) return null;
+  const parsed = splitFileLine(raw);
+  const file = parsed.file;
+  const line = opts.line ?? parsed.line;
+  return {
+    file,
+    line,
+    snippet: opts.snippet,
+    term: opts.term,
+    projectCode,
+    route: buildSourceRoute(projectCode, { file, line, topic: opts.topic }),
+  };
+}
+
+/** 批量构造并去重源码出处 */
+function collectSources(
+  projectCode: string,
+  files: Array<{ file?: string; line?: number; snippet?: string; term?: string; topic?: string }>,
+  limit = 16,
+): SourceCitation[] {
+  const list = files
+    .map((f) => toSourceRef(projectCode, f.file, f))
+    .filter((x): x is SourceCitation => x !== null);
+  return dedupeSourceRefs(list, limit);
 }
 
 export const AGENT_PAGES: Array<{ key: string; label: string; suffix: string }> = [
@@ -588,6 +630,11 @@ export async function executeTool(name: string, rawArgs: Record<string, unknown>
       }));
       const files = Array.from(new Set(hits.map((h) => h.file)));
       const topics = Array.from(new Set(hits.map((h) => h.topic)));
+      const sources = collectSources(
+        code,
+        hits.map((h) => ({ file: h.file, line: h.line, snippet: h.snippet, term: h.term, topic: h.topic })),
+        24,
+      );
       if ((proj?.codeEvidence ?? []).length === 0) {
         return {
           ok: true,
@@ -604,6 +651,7 @@ export async function executeTool(name: string, rawArgs: Record<string, unknown>
         ok: true,
         summary: `源码检索「${query || topicFilter}」命中 ${hits.length} 处（${files.length} 个文件，仅限 ${code}）`,
         link: { label: `查看源码线索${topics[0] ? `：${topics[0]}` : ''}`, to: `/projects/${code}/code${topics[0] ? `?topic=${encodeURIComponent(topics[0])}` : ''}` },
+        sources,
         content: JSON.stringify({
           projectCode: code,
           projectName: proj?.projectName,
@@ -642,10 +690,12 @@ export async function executeTool(name: string, rawArgs: Record<string, unknown>
         sourceFile: a.sourceFile,
         openUrl: `/projects/${code}/interfaces?open=${encodeURIComponent(a.interfaceId)}`,
       }));
+      const sources = collectSources(code, list.map((a) => ({ file: a.sourceFile })), 20);
       return {
         ok: true,
         summary: `列出项目 ${code} 的接口（匹配 ${all.length} 个，返回 ${list.length} 个）`,
         link: { label: '打开接口档案', to: `/projects/${code}/interfaces` },
+        sources,
         content: JSON.stringify({ projectCode: code, total: all.length, returned: list.length, interfaces: list }),
       };
     }
@@ -664,10 +714,12 @@ export async function executeTool(name: string, rawArgs: Record<string, unknown>
       const a = found.item;
       const code = found.projectCode;
       const to = `/projects/${code}/interfaces?open=${encodeURIComponent(a.interfaceId)}`;
+      const sources = collectSources(code, [{ file: a.sourceFile }], 4);
       return {
         ok: true,
         summary: `读取接口 ${a.interfaceId} ${a.name}`,
         link: { label: `查看接口 ${a.interfaceId}`, to },
+        sources,
         content: JSON.stringify({
           projectCode: code,
           interfaceId: a.interfaceId,
@@ -770,10 +822,12 @@ export async function executeTool(name: string, rawArgs: Record<string, unknown>
       const s = getProjectScope(code);
       if (!s) return { ok: false, summary: `未找到项目 ${code}`, content: JSON.stringify({ error: `未找到项目 ${code}`, available: getAllProjects().map((p) => p.projectCode) }) };
       const p = s.project;
+      const sources = collectSources(p.projectCode, (p.frontendPages ?? []).map((pg) => ({ file: pg.sourceFile })), 12);
       return {
         ok: true,
         summary: `读取项目档案：${p.projectName}`,
         link: { label: `打开项目概览：${p.projectName}`, to: `/projects/${p.projectCode}` },
+        sources,
         content: JSON.stringify({
           projectCode: p.projectCode,
           projectName: p.projectName,
@@ -1120,9 +1174,11 @@ export async function executeTool(name: string, rawArgs: Record<string, unknown>
         changeNo: c.changeNo, summary: c.summary, author: c.author, date: c.createdAt, breaking: c.breaking,
       }));
       const impact = usedByPages.length + usedByFlows.length;
+      const sources = collectSources(code, usedByPages.map((p) => ({ file: p.sourceFile })), 12);
       return {
         ok: true,
         summary: `${key} 被 ${usedByPages.length} 个页面、${usedByFlows.length} 条链路引用，${changedBy.length} 次变更涉及`,
+        sources,
         content: JSON.stringify({
           projectCode: code,
           interface: { interfaceId: key, name: iface.name, method: iface.method, path: iface.path },
@@ -1151,6 +1207,7 @@ export async function executeTool(name: string, rawArgs: Record<string, unknown>
       }).slice(0, 8).map((a) => ({
         interfaceId: a.interfaceId, name: a.name, method: a.method, path: a.path,
         ruleExcerpt: a.detailRules.slice(0, 300),
+        sourceFile: a.sourceFile,
         openUrl: `/projects/${code}/interfaces?open=${encodeURIComponent(a.interfaceId)}`,
       }));
       // 2) 运维手册里的故障处置
@@ -1158,9 +1215,11 @@ export async function executeTool(name: string, rawArgs: Record<string, unknown>
         title: r.title, category: r.category, contentExcerpt: r.content.slice(0, 300),
       }));
       const ok = hits.length > 0 || runbooks.length > 0;
+      const sources = collectSources(code, hits.map((h) => ({ file: h.sourceFile })), 8);
       return {
         ok: true,
         summary: ok ? `找到 ${hits.length} 个接口、${runbooks.length} 篇手册涉及「${input}」` : `未找到「${input}」的相关说明`,
+        sources,
         content: JSON.stringify({
           projectCode: code, code: input,
           interfaces: hits, runbooks,

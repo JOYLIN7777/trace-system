@@ -5,6 +5,7 @@ import {
   MessageCircleQuestion, ScanSearch, Square, Loader2, CheckCircle2,
   XCircle, MapPin, Wrench, MessageSquarePlus, Copy, Check,
   Globe, X, Database, ChevronDown, History, Trash2, Pencil, Plus,
+  GitBranch, ImagePlus, Shuffle, FileCode2,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { Badge } from '@/components/ui/badge';
@@ -26,9 +27,12 @@ import {
 } from '@/lib/agent';
 import {
   listAgentSessions, createAgentSession, renameAgentSession, deleteAgentSession,
-  listAgentMessages, saveAgentMessage, type AgentChatSession, type AgentChatMessageRecord,
+  listAgentMessages, saveAgentMessage, forkAgentSession,
+  type AgentChatSession, type AgentChatMessageRecord, type AgentMessageAttachment,
 } from '@/lib/agentChat';
 import { AGENT_PAGES } from '@/lib/agentTools';
+import { linkifySourceRefs, buildSourceRoute, sourceRefLabel, type SourceCitation } from '@/lib/sourceRefs';
+import { buildQuickQuestionPool, pickQuickQuestions } from '@/lib/quickQuestions';
 import { suggestFollowUps, isFollowUpQuestion, stripFollowUpBlock, parseFollowUps } from '@/lib/followUps';
 import { needsContext, lastUserTopic } from '@/lib/contextResolver';
 import { DEFAULT_PROJECT_CODE, getAllProjects, getProject } from '@/lib/project';
@@ -62,6 +66,63 @@ interface UiMessage {
     durationMs?: number;
     model?: string;
   };
+  /** 服务端消息主键（用于「从此分支」定位到具体消息） */
+  serverId?: number;
+  /** 回答引用的源码出处（回答里的「文件:行号」可点击跳回源码线索页） */
+  sourceRefs?: SourceCitation[];
+  /** 用户提问附带的图片 */
+  attachments?: AgentMessageAttachment[];
+}
+
+/** 图片提问：最多附带张数、压缩后长边与单张字节上限 */
+const MAX_IMAGES = 4;
+const IMAGE_MAX_EDGE = 1280;
+const IMAGE_MAX_BYTES = 600 * 1024;
+
+/** 把图片文件压缩为 data URL（长边 <= 1280，JPEG，尽量 <= 600KB；gif/svg 原样保留） */
+async function compressImageToDataUrl(file: File): Promise<AgentMessageAttachment> {
+  if (!file.type.startsWith('image/')) throw new Error('仅支持图片文件');
+  const dataUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(new Error('读取图片失败'));
+    reader.readAsDataURL(file);
+  });
+  if (typeof document === 'undefined' || file.type === 'image/gif' || file.type === 'image/svg+xml') {
+    return { url: dataUrl, name: file.name, size: file.size, type: file.type };
+  }
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('图片解析失败'));
+      el.src = dataUrl;
+    });
+    const scale = Math.min(1, IMAGE_MAX_EDGE / Math.max(img.width || 1, img.height || 1));
+    let w = Math.max(1, Math.round((img.width || 1) * scale));
+    let h = Math.max(1, Math.round((img.height || 1) * scale));
+    const canvas = document.createElement('canvas');
+    let quality = 0.85;
+    let out = dataUrl;
+    for (let attempt = 0; attempt < 4; attempt++) {
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) break;
+      ctx.clearRect(0, 0, w, h);
+      ctx.drawImage(img, 0, 0, w, h);
+      out = canvas.toDataURL('image/jpeg', quality);
+      if (out.length * 0.75 <= IMAGE_MAX_BYTES) break;
+      quality = Math.max(0.5, quality - 0.12);
+      if (attempt === 2) {
+        w = Math.max(1, Math.round(w * 0.75));
+        h = Math.max(1, Math.round(h * 0.75));
+      }
+    }
+    return { url: out, name: file.name, size: Math.round(out.length * 0.75), type: 'image/jpeg' };
+  } catch {
+    return { url: dataUrl, name: file.name, size: file.size, type: file.type };
+  }
 }
 
 const CHAT_KEY = 'trace-ai-chat-v1';
@@ -133,11 +194,14 @@ function recordsToUiMessages(recs: AgentChatMessageRecord[], projectCode: string
   if (!recs.length) return [makeWelcome(projectCode)];
   return recs.map((r) => ({
     id: `srv-${r.id}`,
+    serverId: r.id,
     role: r.role === 'assistant' ? 'assistant' : 'user',
     text: r.content || '',
     steps: Array.isArray(r.steps) ? (r.steps as unknown as ToolStep[]) : undefined,
     links: Array.isArray(r.links) ? (r.links as unknown as Array<{ label: string; to: string }>) : undefined,
     citations: Array.isArray(r.citations) ? (r.citations as unknown as AnswerCitation[]) : undefined,
+    sourceRefs: Array.isArray(r.sourceRefs) ? (r.sourceRefs as unknown as SourceCitation[]) : undefined,
+    attachments: Array.isArray(r.attachments) ? (r.attachments as unknown as AgentMessageAttachment[]) : undefined,
     followUps: Array.isArray(r.suggestions) ? r.suggestions : undefined,
     usage: (r.usage as UiMessage['usage']) ?? undefined,
     error: r.error || undefined,
@@ -246,32 +310,7 @@ export function splitAssistantText(text: string): { thinking: string; answer: st
   return { thinking: thinking.join('\n').trim(), answer: lines.slice(i).join('\n').trimStart() };
 }
 
-/** 根据当前所在页面给出更贴切的示例问题（不绑定具体项目，通用） */
-function quickQuestionsFor(pageLabel: string, projectName: string | null): string[] {
-  const p = projectName ? `「${projectName}」` : '这个项目';
-  switch (pageLabel) {
-    case '接口档案':
-      return ['当前页面的接口谁改过？', '这些接口关联哪些业务链路？', '打开最近一次变更'];
-    case '变更记录':
-      return ['这条变更为什么改？', '它影响了哪些接口？', '打开运维手册'];
-    case '业务链路':
-      return ['这条链路经过哪些接口？', '最近一次变更是什么？', '打开接口档案'];
-    case '运维手册':
-      return ['回滚怎么做？', '生产发布流程是什么？', '巡检一下档案缺口'];
-    case '系统架构':
-      return [`${p}分几层？`, '有哪些核心模块？', '打开业务链路'];
-    case '术语表':
-      return ['这个术语在哪些接口出现？', '打开 8 步导读'];
-    case '本地启动':
-      return ['本地怎么跑起来？', '依赖和账号有哪些？'];
-    case '8步导读':
-      return ['这个项目怎么上手？', '先看哪几块？'];
-    case '源码线索':
-      return ['项目是否涉及国密或加密？', '鉴权是怎么做的？', '用到了哪些中间件？'];
-    default:
-      return [`${p}是做什么的？`, '核心业务链路怎么跑？', '最近改了什么？', '有哪些接口？', '巡检一下档案缺口'];
-  }
-}
+/** 首屏推荐问题池由 @/lib/quickQuestions 统一生成（结合页面与项目真实档案，支持「换一批」轮换） */
 
 /** 本地模式（未配置大模型）的页面跳转规则：关键词 → 页面 key */
 const LOCAL_PAGE_RULES: Array<{ re: RegExp; page: string }> = [
@@ -328,7 +367,12 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
   }, [pathname, aiOpen, setAiOpen]);
   const projectName = projectCode ? getProject(projectCode)?.projectName ?? projectCode : null;
   const pageLabel = pageLabelOf(pathname, projectCode);
-  const quickQuestions = useMemo(() => quickQuestionsFor(pageLabel, projectName), [pageLabel, projectName]);
+  const quickPool = useMemo(
+    () => buildQuickQuestionPool({ projectCode, pageLabel, projectName }),
+    [projectCode, pageLabel, projectName],
+  );
+  const [quickBatch, setQuickBatch] = useState(0);
+  const quickQuestions = useMemo(() => pickQuickQuestions(quickPool, quickBatch, 4), [quickPool, quickBatch]);
   const chatKey = chatKeyFor(projectCode);
 
   const [tab, setTab] = useState<'ask' | 'inspect'>(() => loadTab(projectCode));
@@ -345,6 +389,12 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
   const [renameText, setRenameText] = useState('');
   const [loadingHistory, setLoadingHistory] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  /** 图片提问：待发送的图片附件（压缩后的 data URL） */
+  const [pendingImages, setPendingImages] = useState<AgentMessageAttachment[]>([]);
+  const [uploadingImages, setUploadingImages] = useState(false);
+  /** 会话分支：正在创建分支的源会话 id */
+  const [forkingId, setForkingId] = useState<number | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   /** 写操作二次确认：暂存待发送的问题，用户同意后才以 allowWrite=true 重发 */
   const [confirmWrite, setConfirmWrite] = useState<string | null>(null);
   /** 每条回答的工具调用详情是否展开（默认收起，避免刷屏） */
@@ -384,6 +434,9 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
     setHistoryOpen(false);
     setModelMenuOpen(false);
     setRenamingId(null);
+    setPendingImages([]);
+    setQuickBatch(0);
+    setForkingId(null);
     stickBottomRef.current = true;
     setTab(loadTab(projectCode));
     setMessages([makeWelcome(projectCode)]);
@@ -540,7 +593,58 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
     setHistoryOpen(false);
     setMessages([makeWelcome(projectCode)]);
     setInput('');
+    setPendingImages([]);
     setThinking(false);
+  }
+
+  /** 选择图片：压缩后加入待发送附件（最多 MAX_IMAGES 张） */
+  async function handlePickImages(e: React.ChangeEvent<HTMLInputElement>) {
+    const files = Array.from(e.target.files ?? []);
+    e.target.value = '';
+    if (files.length === 0) return;
+    const room = MAX_IMAGES - pendingImages.length;
+    if (room <= 0) {
+      toast.warning(`最多附带 ${MAX_IMAGES} 张图片`);
+      return;
+    }
+    setUploadingImages(true);
+    try {
+      const out: AgentMessageAttachment[] = [];
+      for (const f of files.slice(0, room)) {
+        if (f.size > 10 * 1024 * 1024) {
+          toast.warning(`图片 ${f.name} 超过 10MB，已跳过`);
+          continue;
+        }
+        try {
+          out.push(await compressImageToDataUrl(f));
+        } catch (err) {
+          toast.error((err as Error).message || `处理图片 ${f.name} 失败`);
+        }
+      }
+      if (files.length > room) toast.warning(`最多附带 ${MAX_IMAGES} 张图片，超出部分已忽略`);
+      if (out.length > 0) setPendingImages((prev) => [...prev, ...out].slice(0, MAX_IMAGES));
+    } finally {
+      setUploadingImages(false);
+    }
+  }
+
+  /** 会话分支：复制原会话（全部或到某条消息为止）到新会话并打开 */
+  async function forkSession(sourceId: number, upToMessageId?: number) {
+    if (forkingId != null) return;
+    setForkingId(sourceId);
+    try {
+      const created = await forkAgentSession(sourceId, upToMessageId ? { upToMessageId } : {});
+      setSessions((prev) => [created, ...prev.filter((x) => x.id !== created.id)]);
+      setHistoryOpen(false);
+      await openSession(created.id);
+      toast.success('已创建分支会话', {
+        description: upToMessageId ? '已复制到该条消息为止，可在新分支继续追问' : '已复制原会话全部消息，可继续追问',
+      });
+    } catch (e) {
+      toast.error((e as Error).message || '创建分支会话失败');
+    } finally {
+      setForkingId(null);
+    }
   }
 
   /** 把会话移到列表最前（有新消息后刷新排序） */
@@ -618,8 +722,9 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
     toast.success(`已切换模型：${next.modelName ?? next.model}`);
   }
 
-  async function ask(text: string, opts: { allowWrite?: boolean } = {}) {
-    const q = text.trim();
+  async function ask(text: string, opts: { allowWrite?: boolean; usePendingImages?: boolean } = {}) {
+    const imgs = opts.usePendingImages ? pendingImages : [];
+    const q = text.trim() || (imgs.length > 0 ? '请结合图片回答' : '');
     if (!q || thinking) return;
     if (q.length > 2000) {
       toast.warning('问题长度不能超过 2000 字');
@@ -627,10 +732,11 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
     }
     // 1.5 秒内重复提交同一问题忽略（防止双击重复发送、重复计费）
     const now = Date.now();
-    if (lastSendRef.current && lastSendRef.current.q === q && lastSendRef.current.sid === sessionId && now - lastSendRef.current.at < 1500) {
+    const dedupeKey = `${q}#${imgs.length}`;
+    if (lastSendRef.current && lastSendRef.current.q === dedupeKey && lastSendRef.current.sid === sessionId && now - lastSendRef.current.at < 1500) {
       return;
     }
-    lastSendRef.current = { q, sid: sessionId, at: now };
+    lastSendRef.current = { q: dedupeKey, sid: sessionId, at: now };
     // 写操作二次确认：命中写入意图且本轮未获授权时，先弹确认框，不直接发送给模型
     const wantsWrite = /补全档案|自动填入|整理档案|写入档案|更新档案|修改档案|帮(我)?补(全|充)|补字段|补评审人|保存到档案/.test(q);
     if (wantsWrite && !opts.allowWrite) {
@@ -643,19 +749,29 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
       return;
     }
     stickBottomRef.current = true;
-    setMessages((m) => [...m, { id: `u-${Date.now()}`, role: 'user', text: q, createdAt: Date.now() }]);
+    const userMsgId = `u-${Date.now()}`;
+    setMessages((m) => [
+      ...m,
+      { id: userMsgId, role: 'user', text: q, attachments: imgs.length ? imgs : undefined, createdAt: Date.now() },
+    ]);
     setInput('');
+    if (opts.usePendingImages) setPendingImages([]);
     if (textareaRef.current) textareaRef.current.style.height = 'auto';
     setThinking(true);
 
     const cfg = loadAgentConfig();
     setConfig(cfg);
 
-    // 确保有服务端会话，并保存用户提问
+    // 确保有服务端会话，并保存用户提问（含图片附件）
     const sid = await ensureSession(q);
     if (sid != null) {
       try {
-        await saveAgentMessage(sid, { role: 'user', content: q });
+        const savedUser = await saveAgentMessage(sid, {
+          role: 'user',
+          content: q,
+          attachments: imgs.length ? imgs : undefined,
+        });
+        if (savedUser?.id) updateMessage(userMsgId, { serverId: savedUser.id });
       } catch {
         // 保存失败不阻塞问答
       }
@@ -771,6 +887,8 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
         history: ctx.history,
         contextSummary: ctx.summary,
         userText,
+        userAttachments: imgs.length ? imgs.map((a) => a.url) : undefined,
+        projectCode: projectCode ?? '',
         context: {
           currentProjectCode: projectCode,
           currentPath: pathname,
@@ -824,6 +942,7 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
         text: cleanText,
         steps: result.steps.map((s) => ({ ...s })),
         links: result.links,
+        sourceRefs: result.sources,
         streaming: false,
         followUps: finalFollowUps,
         usage: result.usage,
@@ -834,9 +953,13 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
           content: cleanText,
           steps: result.steps,
           links: result.links,
+          sourceRefs: result.sources,
           suggestions: finalFollowUps,
           usage: result.usage as unknown as Record<string, unknown>,
-        }).then(() => bumpSession(sid)).catch(() => { /* ignore */ });
+        }).then((saved) => {
+          if (saved?.id) updateMessage(assistantId, { serverId: saved.id });
+          bumpSession(sid);
+        }).catch(() => { /* ignore */ });
       }
       const navigated = result.steps.some((s) => s.name === 'open_page' && s.status === 'done' && s.link);
       if (navigated && cfg.autoNavigate) {
@@ -1098,7 +1221,15 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
                           />
                         ) : (
                           <div className="min-w-0 flex-1">
-                            <div className="truncate">{s.title || '未命名会话'}</div>
+                            <div className="flex items-center gap-1">
+                              {s.parentSessionId ? (
+                                <GitBranch className="h-2.5 w-2.5 shrink-0 text-primary/70" />
+                              ) : null}
+                              <span className="truncate">{s.title || '未命名会话'}</span>
+                              {s.parentSessionId ? (
+                                <span className="shrink-0 rounded bg-primary/10 px-1 text-[9px] text-primary">分支</span>
+                              ) : null}
+                            </div>
                             {s.updateTime && <div className="truncate text-[10px] text-muted-foreground">{s.updateTime}</div>}
                           </div>
                         )}
@@ -1114,6 +1245,17 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
                               className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-muted-foreground opacity-0 transition-opacity hover:bg-card hover:text-foreground group-hover:opacity-100"
                             >
                               <Pencil className="h-3 w-3" />
+                            </button>
+                            <button
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void forkSession(s.id);
+                              }}
+                              disabled={forkingId === s.id}
+                              title="分支此会话（复制全部消息到新会话）"
+                              className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-muted-foreground opacity-0 transition-opacity hover:bg-card hover:text-primary group-hover:opacity-100 disabled:opacity-60"
+                            >
+                              {forkingId === s.id ? <Loader2 className="h-3 w-3 animate-spin" /> : <GitBranch className="h-3 w-3" />}
                             </button>
                             <button
                               onClick={(e) => void removeSession(s.id, e)}
@@ -1144,6 +1286,10 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
                 const parts = m.role === 'assistant'
                   ? splitAssistantText(stripFollowUpBlock(m.text))
                   : { thinking: '', answer: m.text };
+                // 引用归因：把回答里命中的「文件:行号」渲染成可点击的源码链接
+                const linkedAnswer = m.role === 'assistant' && m.sourceRefs && m.sourceRefs.length > 0
+                  ? linkifySourceRefs(parts.answer, m.sourceRefs, projectCode)
+                  : parts.answer;
                 return (
                   <div key={m.id} className={cn('flex gap-2.5', m.role === 'user' && 'flex-row-reverse')}>
                     <div
@@ -1223,7 +1369,7 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
                         );
                       })()}
 
-                      {m.text && (
+                      {(m.text || (m.attachments && m.attachments.length > 0)) && (
                         <div
                           className={cn(
                             'group inline-block max-w-full rounded-xl px-3.5 py-2.5 text-left',
@@ -1233,19 +1379,36 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
                           )}
                         >
                           {m.role === 'user' ? (
-                            <span className="inline-flex items-center gap-2">
-                              <span className="whitespace-pre-wrap">{m.text}</span>
-                              <button
-                                onClick={(e) => { e.stopPropagation(); void copyMessage(m); }}
-                                title={copiedId === m.id ? '已复制' : '复制问题'}
-                                className="opacity-0 transition-opacity group-hover:opacity-70 hover:!opacity-100"
-                              >
-                                {copiedId === m.id ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
-                              </button>
+                            <span className="flex flex-col gap-2">
+                              {m.attachments && m.attachments.length > 0 && (
+                                <span className="flex flex-wrap gap-1.5">
+                                  {m.attachments.map((att, i) => (
+                                    <img
+                                      key={`${att.name ?? 'img'}-${i}`}
+                                      src={att.url}
+                                      alt={att.name ?? `图片 ${i + 1}`}
+                                      title={att.name ?? `图片 ${i + 1}`}
+                                      className="h-20 w-20 rounded-lg border border-primary-foreground/25 object-cover"
+                                    />
+                                  ))}
+                                </span>
+                              )}
+                              {m.text && (
+                                <span className="inline-flex items-center gap-2">
+                                  <span className="whitespace-pre-wrap">{m.text}</span>
+                                  <button
+                                    onClick={(e) => { e.stopPropagation(); void copyMessage(m); }}
+                                    title={copiedId === m.id ? '已复制' : '复制问题'}
+                                    className="opacity-0 transition-opacity group-hover:opacity-70 hover:!opacity-100"
+                                  >
+                                    {copiedId === m.id ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                                  </button>
+                                </span>
+                              )}
                             </span>
                           ) : (
                             <>
-                              {parts.answer && <MarkdownLite text={parts.answer} />}
+                              {parts.answer && <MarkdownLite text={linkedAnswer} />}
                               {m.streaming && <span className="ml-0.5 inline-block h-3 w-1 animate-pulse bg-primary/70 align-middle" />}
                             </>
                           )}
@@ -1307,6 +1470,30 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
                         </div>
                       )}
 
+                      {/* 源码出处（引用归因）：点开直达源码线索页对应文件与行号并高亮 */}
+                      {m.role === 'assistant' && m.sourceRefs && m.sourceRefs.length > 0 && !m.streaming && (
+                        <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                          <span className="inline-flex items-center gap-1 text-[10px] text-muted-foreground">
+                            <FileCode2 className="h-2.5 w-2.5" /> 源码出处
+                          </span>
+                          {m.sourceRefs.map((ref, i) => {
+                            const to = ref.route ?? buildSourceRoute(ref.projectCode ?? projectCode, { file: ref.file, line: ref.line });
+                            const label = sourceRefLabel(ref);
+                            return (
+                              <button
+                                key={`${ref.file}:${ref.line ?? ''}:${i}`}
+                                onClick={() => goLink({ label, to })}
+                                title={ref.snippet ? `${label}\n${ref.snippet}` : `打开源码线索：${label}`}
+                                className="inline-flex max-w-full items-center gap-1 rounded-md border bg-card px-2 py-0.5 font-mono text-[10.5px] text-primary transition-colors hover:border-primary/40 hover:bg-primary/5"
+                              >
+                                <FileCode2 className="h-3 w-3 shrink-0" />
+                                <span className="max-w-[220px] truncate">{label}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+
                       {/* 推荐追问：无底色、轻边框，回答结束后点击直接发送 */}
                       {m.role === 'assistant' && m.followUps && m.followUps.length > 0 && !m.streaming && !m.error && (
                         <div className="mt-2 flex flex-wrap items-center gap-1.5">
@@ -1347,6 +1534,17 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
                             {copiedId === m.id ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
                             {copiedId === m.id ? '已复制' : '复制'}
                           </button>
+                          {sessionId != null && (
+                            <button
+                              onClick={() => void forkSession(sessionId, m.serverId)}
+                              disabled={forkingId === sessionId}
+                              title={m.serverId ? '从此消息分支：把到这条消息为止的对话复制到新会话' : '分支当前会话'}
+                              className="inline-flex items-center gap-1 transition-colors hover:text-foreground disabled:opacity-50"
+                            >
+                              {forkingId === sessionId ? <Loader2 className="h-3 w-3 animate-spin" /> : <GitBranch className="h-3 w-3" />}
+                              从此分支
+                            </button>
+                          )}
                           {m.mode === 'local' && <span>{m.note ?? '本地检索模式'}</span>}
                           {m.mode === 'agent' && <span>智能体回答 · 基于档案与工具结果</span>}
                           {m.usage && (m.usage.totalTokens || m.usage.durationMs) ? (
@@ -1371,6 +1569,15 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
                 <div className="pl-[38px]">
                   <div className="mb-2 flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
                     <Sparkles className="h-3 w-3 text-primary" /> 你可以这样问
+                    <button
+                      type="button"
+                      onClick={() => setQuickBatch((b) => b + 1)}
+                      disabled={quickPool.length <= 4 || thinking}
+                      title={quickPool.length <= 4 ? '当前项目可生成的示例问题不足 4 条' : '换一批示例问题'}
+                      className="ml-auto inline-flex items-center gap-1 rounded-md border bg-card px-2 py-0.5 text-[10.5px] font-normal text-muted-foreground transition-colors hover:border-primary/40 hover:text-primary disabled:opacity-40"
+                    >
+                      <Shuffle className="h-3 w-3" /> 换一批
+                    </button>
                   </div>
                   <div className="grid gap-1.5">
                     {quickQuestions.map((q) => (
@@ -1403,40 +1610,94 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
 
             {/* 输入区 */}
             <form
-              className="flex shrink-0 items-end gap-2 border-t px-4 py-3"
+              className="flex shrink-0 flex-col gap-2 border-t px-4 py-3"
               onSubmit={(e) => {
                 e.preventDefault();
-                ask(input);
+                if (!thinking && !uploadingImages) void ask(input, { usePendingImages: true });
               }}
             >
-              <textarea
-                ref={textareaRef}
-                value={input}
-                rows={1}
-                onChange={(e) => {
-                  setInput(e.target.value);
-                  e.target.style.height = 'auto';
-                  e.target.style.height = `${Math.min(e.target.scrollHeight, 120)}px`;
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-                    e.preventDefault();
-                    ask(input);
-                  }
-                }}
-                placeholder="问业务、接口或变更…"
-                title="Enter 发送，Shift+Enter 换行"
-                className="max-h-[120px] min-h-[40px] flex-1 resize-none rounded-lg border border-input bg-card px-3 py-2 text-[13px] leading-6 shadow-soft placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1"
-              />
-              {thinking && configured ? (
-                <Button type="button" size="icon" variant="outline" className="h-10 w-10 shrink-0" onClick={stop} title="停止">
-                  <Square className="h-3.5 w-3.5" />
-                </Button>
-              ) : (
-                <Button type="submit" size="icon" className="h-10 w-10 shrink-0" disabled={!input.trim() || thinking} title="发送">
-                  <Send className="h-4 w-4" />
-                </Button>
+              {/* 待发送图片预览 */}
+              {(pendingImages.length > 0 || uploadingImages) && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {pendingImages.map((att, i) => (
+                    <div key={`${att.name ?? 'img'}-${i}`} className="relative">
+                      <img
+                        src={att.url}
+                        alt={att.name ?? `图片 ${i + 1}`}
+                        title={att.name ?? `图片 ${i + 1}`}
+                        className="h-14 w-14 rounded-lg border object-cover"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setPendingImages((prev) => prev.filter((_, idx) => idx !== i))}
+                        title="移除图片"
+                        className="absolute -right-1.5 -top-1.5 flex h-4 w-4 items-center justify-center rounded-full border bg-card text-muted-foreground shadow-sm transition-colors hover:text-destructive"
+                      >
+                        <X className="h-2.5 w-2.5" />
+                      </button>
+                    </div>
+                  ))}
+                  {uploadingImages && (
+                    <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
+                      <Loader2 className="h-3 w-3 animate-spin" /> 正在处理图片…
+                    </span>
+                  )}
+                  <span className="ml-auto text-[10px] text-muted-foreground">已附带 {pendingImages.length}/{MAX_IMAGES} 张</span>
+                </div>
               )}
+              <div className="flex items-end gap-2">
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="image/*"
+                  multiple
+                  className="hidden"
+                  onChange={(e) => void handlePickImages(e)}
+                />
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  disabled={thinking || uploadingImages || pendingImages.length >= MAX_IMAGES}
+                  title={`添加图片（最多 ${MAX_IMAGES} 张，支持截图/照片）`}
+                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-input bg-card text-muted-foreground transition-colors hover:border-primary/40 hover:text-primary disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  <ImagePlus className="h-4 w-4" />
+                </button>
+                <textarea
+                  ref={textareaRef}
+                  value={input}
+                  rows={1}
+                  onChange={(e) => {
+                    setInput(e.target.value);
+                    e.target.style.height = 'auto';
+                    e.target.style.height = `${Math.min(e.target.scrollHeight, 120)}px`;
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                      e.preventDefault();
+                      if (!thinking && !uploadingImages) void ask(input, { usePendingImages: true });
+                    }
+                  }}
+                  placeholder="问业务、接口或变更…（可附带图片）"
+                  title="Enter 发送，Shift+Enter 换行"
+                  className="max-h-[120px] min-h-[40px] flex-1 resize-none rounded-lg border border-input bg-card px-3 py-2 text-[13px] leading-6 shadow-soft placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1"
+                />
+                {thinking && configured ? (
+                  <Button type="button" size="icon" variant="outline" className="h-10 w-10 shrink-0" onClick={stop} title="停止">
+                    <Square className="h-3.5 w-3.5" />
+                  </Button>
+                ) : (
+                  <Button
+                    type="submit"
+                    size="icon"
+                    className="h-10 w-10 shrink-0"
+                    disabled={(!input.trim() && pendingImages.length === 0) || thinking || uploadingImages}
+                    title="发送"
+                  >
+                    <Send className="h-4 w-4" />
+                  </Button>
+                )}
+              </div>
             </form>
           </>
         ) : (
@@ -1507,7 +1768,7 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
           </div>
           <div className="mt-4 flex justify-end gap-2">
             <Button variant="outline" size="sm" onClick={() => { setInput(confirmWrite ?? ''); setConfirmWrite(null); }}>取消（放回输入框）</Button>
-            <Button size="sm" onClick={() => { const q = confirmWrite ?? ''; setConfirmWrite(null); void ask(q, { allowWrite: true }); }}>确认允许本轮写入</Button>
+            <Button size="sm" onClick={() => { const q = confirmWrite ?? ''; setConfirmWrite(null); void ask(q, { allowWrite: true, usePendingImages: true }); }}>确认允许本轮写入</Button>
           </div>
         </DialogContent>
       </Dialog>

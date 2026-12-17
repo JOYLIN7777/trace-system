@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
-  Bot, CheckCircle2, Database, ExternalLink, Loader2, Pencil, Plus, Star, Trash2, XCircle, Zap,
+  Bot, CheckCircle2, Database, ExternalLink, Loader2, Pencil, Plus, Star, Trash2, XCircle, Zap, ShieldCheck,
 } from 'lucide-react';
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription,
@@ -20,6 +20,7 @@ import {
   describeEmbeddingSource, ragStats, ragTest, syncProjectRag, syncAllRag,
   type RagUserConfig, type RagStats,
 } from '@/lib/rag';
+import { TOOL_PERMISSIONS } from '@/lib/toolPermissions';
 import { cn } from '@/lib/utils';
 
 /** 管理员新增/编辑模型配置的表单草稿（编辑时 apiKey 留空表示不修改原 Key） */
@@ -720,6 +721,54 @@ export function AgentSettingsForm({
             <span className="break-words">{ragMsg.text}</span>
           </div>
         )}
+      </div>
+
+      {/* 工具权限注册表（按角色限制可用工具） */}
+      <div className="rounded-lg border bg-muted/20 p-3">
+        <div className="flex items-center gap-2 text-[13px] font-semibold">
+          <ShieldCheck className="h-3.5 w-3.5 text-primary" /> 工具权限注册表
+        </div>
+        <p className="mt-1 text-[11px] leading-5 text-muted-foreground">
+          按登录角色限制智能体可调用的工具：普通用户仅可使用只读查询类工具；写入项目档案（save_project_analysis）仅管理员可用，且仍需用户在提问时二次确认授权。
+          前端按角色过滤工具定义并在执行前校验，后端代理会按同名注册表再过滤一次兜底。
+        </p>
+        <div className="mt-2 overflow-hidden rounded-md border bg-card">
+          <table className="w-full text-left">
+            <thead className="border-b bg-muted/40 text-[10.5px] text-muted-foreground">
+              <tr>
+                <th className="px-2.5 py-1.5 font-medium">工具</th>
+                <th className="px-2.5 py-1.5 font-medium">类型</th>
+                <th className="px-2.5 py-1.5 font-medium">管理员</th>
+                <th className="px-2.5 py-1.5 font-medium">普通用户</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y text-[11px]">
+              {TOOL_PERMISSIONS.map((p) => (
+                <tr key={p.name}>
+                  <td className="px-2.5 py-1.5">
+                    <span className="font-medium">{p.label}</span>
+                    <span className="ml-1.5 font-mono text-[10px] text-muted-foreground">{p.name}</span>
+                  </td>
+                  <td className="px-2.5 py-1.5">
+                    <Badge variant={p.write ? 'destructive' : 'secondary'} className="px-1.5 py-0 text-[10px]">
+                      {p.write ? '写入' : '只读'}
+                    </Badge>
+                  </td>
+                  <td className="px-2.5 py-1.5">
+                    {p.roles.includes('admin')
+                      ? <CheckCircle2 className="h-3 w-3 text-emerald-600" />
+                      : <XCircle className="h-3 w-3 text-muted-foreground" />}
+                  </td>
+                  <td className="px-2.5 py-1.5">
+                    {p.roles.includes('user')
+                      ? <CheckCircle2 className="h-3 w-3 text-emerald-600" />
+                      : <XCircle className="h-3 w-3 text-muted-foreground" />}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       </div>
 
       {/* 自动跳转开关（浏览器端偏好） */}

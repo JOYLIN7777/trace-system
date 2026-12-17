@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import {
   KeyRound, Users, ServerCog, Loader2, Plus, Trash2, RefreshCw, ShieldCheck,
-  Database, RotateCcw, Save, UserCog, CheckCircle2, AlertTriangle, Bot,
+  Database, RotateCcw, Save, UserCog, CheckCircle2, AlertTriangle, Bot, BarChart3,
 } from 'lucide-react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
@@ -16,11 +16,12 @@ import { getSyncState, hydrateFromServer } from '@/lib/sync';
 import { ragStats, syncAllRag, describeEmbeddingSource, type RagStats } from '@/lib/rag';
 import { loadAgentConfig } from '@/lib/agent';
 import { AgentSettingsForm } from '@/components/features/AgentSettingsDialog';
+import { AgentUsagePanel } from '@/components/features/AgentUsagePanel';
 import { cn } from '@/lib/utils';
 
-export type MaintenanceTab = 'account' | 'users' | 'agent' | 'system';
+export type MaintenanceTab = 'account' | 'users' | 'agent' | 'usage' | 'system';
 
-/** 系统维护与账号设置：修改密码、用户管理（管理员）、智能体设置（管理员）、系统状态（管理员） */
+/** 系统维护与账号设置：修改密码、用户管理（管理员）、智能体设置（管理员）、用量统计（管理员）、系统状态（管理员） */
 export function MaintenanceDialog({
   open,
   onOpenChange,
@@ -233,6 +234,7 @@ export function MaintenanceDialog({
     { key: 'account', label: '账号安全', icon: KeyRound },
     { key: 'users', label: '用户管理', icon: Users, hidden: !isAdmin },
     { key: 'agent', label: '智能体设置', icon: Bot, hidden: !isAdmin },
+    { key: 'usage', label: '用量统计', icon: BarChart3, hidden: !isAdmin },
     { key: 'system', label: '系统状态', icon: ServerCog, hidden: !isAdmin },
   ];
 
@@ -506,6 +508,9 @@ export function MaintenanceDialog({
               />
             </div>
           )}
+
+          {/* 用量统计（仅管理员） */}
+          {tab === 'usage' && isAdmin && <AgentUsagePanel />}
 
           {/* 系统状态 */}
           {tab === 'system' && isAdmin && (

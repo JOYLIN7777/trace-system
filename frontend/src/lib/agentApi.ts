@@ -276,3 +276,92 @@ export function applyProviderPreset(provider: AgentProvider): { baseUrl: string;
     model: p.model,
   };
 }
+
+// ---------- 服务端用量统计（管理员）与工具权限注册表 ----------
+
+/** 用量统计：总量汇总 */
+export interface AgentUsageSummary {
+  requests: number;
+  successCount: number;
+  failedCount: number;
+  promptTokens: number;
+  completionTokens: number;
+  totalTokens: number;
+  avgDurationMs: number;
+}
+
+/** 用量统计：按模型聚合行 */
+export interface AgentUsageModelRow {
+  modelId?: number | null;
+  model: string;
+  provider: string;
+  requests: number;
+  failedCount: number;
+  promptTokens: number;
+  completionTokens: number;
+  totalTokens: number;
+  avgDurationMs: number;
+}
+
+/** 用量统计：按项目聚合行 */
+export interface AgentUsageProjectRow {
+  projectCode: string;
+  requests: number;
+  failedCount: number;
+  promptTokens: number;
+  completionTokens: number;
+  totalTokens: number;
+}
+
+/** 用量统计：按天聚合行 */
+export interface AgentUsageDailyRow {
+  day: string;
+  requests: number;
+  failedCount: number;
+  totalTokens: number;
+}
+
+/** 用量统计：最近调用记录行 */
+export interface AgentUsageRecentRow {
+  id: number;
+  createTime?: string;
+  userName?: string;
+  projectCode?: string;
+  model?: string;
+  provider?: string;
+  promptTokens: number;
+  completionTokens: number;
+  totalTokens: number;
+  durationMs: number;
+  success?: boolean;
+  errorMessage?: string;
+}
+
+/** 用量统计响应 */
+export interface AgentUsageStats {
+  days: number;
+  total: AgentUsageSummary;
+  byModel: AgentUsageModelRow[];
+  byProject: AgentUsageProjectRow[];
+  daily: AgentUsageDailyRow[];
+  recent: AgentUsageRecentRow[];
+}
+
+/** 拉取智能体用量统计（管理员；days=0 表示全部） */
+export async function fetchAgentUsageStats(days = 30): Promise<AgentUsageStats> {
+  return agentFetch<AgentUsageStats>(`/api/v1/agent/usage/stats?days=${encodeURIComponent(String(days))}`);
+}
+
+/** 工具权限注册表项（后端 /api/v1/agent/tools 返回） */
+export interface AgentToolPermissionInfo {
+  name: string;
+  label: string;
+  write: boolean;
+  roles: string[];
+}
+
+/** 拉取服务端工具权限注册表（登录用户可读） */
+export async function fetchToolPermissions(): Promise<AgentToolPermissionInfo[]> {
+  const list = await agentFetch<AgentToolPermissionInfo[]>('/api/v1/agent/tools');
+  return Array.isArray(list) ? list : [];
+}

@@ -17,6 +17,9 @@ public class AgentChatStreamReq {
     /** 模型配置主键（不传则用默认模型） */
     private Long modelId;
 
+    /** 当前所在项目编码（用于按项目统计 token 用量，项目列表页为空） */
+    private String projectCode;
+
     /** OpenAI 格式消息列表 */
     private List<Map<String, Object>> messages;
 
