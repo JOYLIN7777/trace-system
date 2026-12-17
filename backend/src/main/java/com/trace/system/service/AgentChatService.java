@@ -71,6 +71,7 @@ public class AgentChatService {
     private final AgentChatMapper chatMapper;
     private final AgentModelService modelService;
     private final AgentCircuitBreaker circuitBreaker;
+    private final ToolPermissionService toolPermissionService;
     private final ObjectMapper objectMapper;
 
     // ==================== 会话 ====================
@@ -440,7 +441,7 @@ public class AgentChatService {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("model", cfg.model());
         body.put("messages", req.getMessages() == null ? List.of() : req.getMessages());
-        List<Map<String, Object>> allowedTools = ToolPermissionRegistry.filterTools(req.getTools(), role);
+        List<Map<String, Object>> allowedTools = toolPermissionService.filterTools(req.getTools(), role);
         if (!allowedTools.isEmpty()) {
             body.put("tools", allowedTools);
             body.put("tool_choice", StringUtils.hasText(req.getToolChoice()) ? req.getToolChoice() : "auto");

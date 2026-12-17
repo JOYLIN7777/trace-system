@@ -12,6 +12,7 @@
  */
 import { getAllProjects, getProjectScope, DEFAULT_PROJECT_CODE, type ProjectScope } from '@/lib/project';
 import type { ChangeRecord, InterfaceArchive, OpsRunbook, BusinessFlow } from '@/types';
+import { realBusinessFlows, type FixKind } from '@/lib/inspectionFix';
 
 export type KnowledgeType =
   | 'interface'
@@ -24,6 +25,7 @@ export type KnowledgeType =
   | 'flow'
   | 'page'
   | 'code'
+  | 'table'
   | 'project';
 
 export interface KnowledgeItem {
@@ -60,6 +62,7 @@ export const KNOWLEDGE_TYPE_META: Record<KnowledgeType, { label: string; badge: 
   flow: { label: '业务链路', badge: 'bg-sky-500/10 text-sky-600' },
   page: { label: '前端页面', badge: 'bg-teal-500/10 text-teal-700' },
   code: { label: '源码线索', badge: 'bg-indigo-500/10 text-indigo-600' },
+  table: { label: '数据表', badge: 'bg-amber-500/10 text-amber-700' },
   project: { label: '项目', badge: 'bg-primary/10 text-primary' },
 };
 
@@ -173,6 +176,32 @@ function buildBundle(): IndexBundle {
         body: `${m.desc}。负责人：${m.owner || '未指定'}`,
         keywords: `模块 ${m.name} ${m.owner}`,
         route: `/projects/${code}/architecture`,
+      });
+    });
+
+    // 3.5) 数据表档案（让"某张表是做什么的"可以直接命中表档案并深链到架构页）
+    scope.tables.forEach((t) => {
+      const fieldsText = (t.fields ?? [])
+        .map((f) => `${f.name}${f.type ? `(${f.type})` : ''}${f.desc ? ` ${f.desc}` : ''}`)
+        .join('、');
+      const relatedApis = scope.interfaces.filter((a) => a.relatedTables.includes(t.name)).map((a) => a.interfaceId);
+      push({
+        key: `table:${code}:${t.name}`,
+        type: 'table',
+        code: `TABLE-${t.name}`,
+        title: t.name,
+        subtitle: `数据表 · ${t.module || '未分组'}${t.desc ? ` · ${t.desc}` : ''}`,
+        body: [
+          `表名：${t.name}`,
+          t.desc ? `说明：${t.desc}` : '',
+          `所属模块：${t.module || '未分组'}`,
+          `负责人：${t.owner || '未指定'}`,
+          typeof t.columns === 'number' && t.columns > 0 ? `字段数：${t.columns}` : '',
+          fieldsText ? `字段：${fieldsText}` : '',
+          relatedApis.length > 0 ? `关联接口：${relatedApis.slice(0, 10).join('、')}` : '',
+        ].filter(Boolean).join('\n'),
+        keywords: `数据表 表 ${t.name} ${t.module} ${(t.fields ?? []).slice(0, 12).map((f) => f.name).join(' ')} ${relatedApis.join(' ')}`,
+        route: `/projects/${code}/architecture?open=TABLE-${encodeURIComponent(t.name)}`,
       });
     });
 
@@ -704,9 +733,13 @@ export interface InspectionFinding {
   title: string;
   detail: string;
   route?: string;
+  /** 缺口分类（用于巡检页分组统计） */
+  category: string;
+  /** 可由「一键补齐」按档案数据自动生成的缺口类型 */
+  fix?: FixKind;
 }
 
-/** 基于档案数据的确定性巡检：找出缺变更、缺评审、缺字段字典等档案缺口（支持按项目巡检） */
+/** 基于档案数据的确定性巡检：找出接口/变更/字段/业务链路/项目档案/源码线索等缺口（支持按项目巡检） */
 export function runInspection(projectCode?: string): InspectionFinding[] {
   const findings: InspectionFinding[] = [];
   const projects = getAllProjects().filter((p) => !projectCode || p.projectCode === projectCode);
@@ -716,12 +749,14 @@ export function runInspection(projectCode?: string): InspectionFinding[] {
     const scope = getProjectScope(code);
     if (!scope) continue;
     const base = `/projects/${code}`;
-    const { interfaces, changes, runbooks, flows } = scope;
+    const { interfaces, changes, runbooks, flows, tables } = scope;
 
+    // ============ 接口与变更 ============
     if (interfaces.length === 0) {
       findings.push({
         id: `ins-no-api-${code}`,
         level: 'warn',
+        category: '接口与变更',
         title: `「${p.projectName}」还没有解析出接口档案`,
         detail: '可以重新导入（本地文件夹 / GitHub 地址），或在助手面板让智能体分析项目并补全档案。',
         route: `${base}/interfaces`,
@@ -732,13 +767,19 @@ export function runInspection(projectCode?: string): InspectionFinding[] {
     const apisWithoutChange = interfaces.filter(
       (a) => !changes.some((c) => c.affectedApis.includes(a.interfaceId)),
     );
+    const noChangeLinkAtAll = changes.length > 0 && changes.every((c) => !(c.affectedApis?.length > 0));
     if (apisWithoutChange.length > 0) {
       findings.push({
         id: `ins-api-no-change-${code}`,
         level: 'info',
-        title: `「${p.projectName}」${apisWithoutChange.length}个接口没有关联任何变更记录`,
-        detail: `${apisWithoutChange.slice(0, 10).map((a) => `${a.interfaceId} ${a.name}`).join('、')}${apisWithoutChange.length > 10 ? ` 等 ${apisWithoutChange.length} 个` : ''}。可能是确实未改动过，也可能是变更登记时漏填了受影响接口。`,
-        route: `${base}/interfaces`,
+        category: '接口与变更',
+        title: noChangeLinkAtAll
+          ? `「${p.projectName}」${changes.length}条变更都没有登记受影响接口`
+          : `「${p.projectName}」${apisWithoutChange.length}个接口没有关联任何变更记录`,
+        detail: noChangeLinkAtAll
+          ? `已有 ${changes.length} 条变更记录，但都没有登记 affectedApis（受影响接口），因此全部 ${apisWithoutChange.length} 个接口都查不到关联变更。可在变更记录里补填受影响接口，或让智能体按变更摘要与提交文件补全关联。`
+          : `${apisWithoutChange.slice(0, 10).map((a) => `${a.interfaceId} ${a.name}`).join('、')}${apisWithoutChange.length > 10 ? ` 等 ${apisWithoutChange.length} 个` : ''}。可能是确实未改动过，也可能是变更登记时漏填了受影响接口。`,
+        route: `${base}/changes`,
       });
     }
 
@@ -748,6 +789,7 @@ export function runInspection(projectCode?: string): InspectionFinding[] {
       findings.push({
         id: `ins-reviewer-${code}`,
         level: 'warn',
+        category: '接口与变更',
         title: `「${p.projectName}」${changesWithoutReviewer.length}条变更缺少评审人`,
         detail: `${changesWithoutReviewer.slice(0, 8).map((c) => c.changeNo).join('、')}${changesWithoutReviewer.length > 8 ? ` 等 ${changesWithoutReviewer.length} 条` : ''}。按生产机制，变更发布前必须有评审人把关。`,
         route: `${base}/changes`,
@@ -760,41 +802,165 @@ export function runInspection(projectCode?: string): InspectionFinding[] {
       findings.push({
         id: `ins-notes-${code}`,
         level: 'info',
+        category: '接口与变更',
         title: `「${p.projectName}」${changesWithoutNotes.length}条变更未登记注意事项与已知坑`,
         detail: changesWithoutNotes.slice(0, 10).map((c) => c.changeNo).join('、') + (changesWithoutNotes.length > 10 ? ' 等' : ''),
         route: `${base}/changes`,
       });
     }
 
-    // 4) 字段字典覆盖不足
+    // ============ 字段字典 ============
     const apisWithoutFields = interfaces.filter((a) => (a.fields?.length ?? 0) === 0);
     if (apisWithoutFields.length > 0) {
       findings.push({
         id: `ins-fields-${code}`,
         level: 'info',
+        category: '字段字典',
         title: `「${p.projectName}」${apisWithoutFields.length}/${interfaces.length}个接口还没有字段字典`,
         detail: `以下接口还没有字段字典：${apisWithoutFields.slice(0, 10).map((a) => a.interfaceId).join('、')}${apisWithoutFields.length > 10 ? ' 等' : ''}。`,
         route: `${base}/interfaces`,
       });
     }
 
-    // 5) 缺业务链路 / 运维手册
-    if (flows.length === 0 && interfaces.length > 0) {
+    // ============ 业务与运维 ============
+    const bizFlows = realBusinessFlows(flows);
+    if (bizFlows.length === 0) {
+      const hasChain = flows.length > 0;
       findings.push({
         id: `ins-flows-${code}`,
         level: 'info',
-        title: `「${p.projectName}」还没有业务链路`,
-        detail: '可以重新导入（自动按前端页面/模块生成链路），或让助手分析补全。',
+        category: '业务与运维',
+        title: hasChain
+          ? `「${p.projectName}」只有架构链路，缺少按业务动作串联的业务链路`
+          : `「${p.projectName}」还没有业务链路`,
+        detail: hasChain
+          ? '当前展示的是架构调用链路（前端 → 服务 → 存储），无法回答"一条业务怎么跑通"。可按后端模块把接口串成链路草稿，再人工确认业务顺序。'
+          : '可按后端模块把接口串成链路草稿（需人工确认业务顺序），或让助手分析补全。',
         route: `${base}/flows`,
+        fix: interfaces.length > 0 ? 'flows' : undefined,
       });
     }
     if (runbooks.length === 0) {
       findings.push({
         id: `ins-runbooks-${code}`,
         level: 'info',
+        category: '业务与运维',
         title: `「${p.projectName}」还没有运维手册`,
-        detail: '导入时已按启动步骤自动生成基础手册，也可让助手分析补全发布/监控/回滚手册。',
+        detail: '可按启动步骤、依赖与访问入口生成部署/故障/发布三篇基础手册草稿，也可让助手分析补全。',
         route: `${base}/ops`,
+        fix: 'runbooks',
+      });
+    }
+
+    // ============ 项目档案 ============
+    if (!(p.description ?? '').trim()) {
+      findings.push({
+        id: `ins-desc-${code}`,
+        level: 'warn',
+        category: '项目档案',
+        title: `「${p.projectName}」缺少项目描述`,
+        detail: '项目描述会展示在项目列表与概览页，也会进入知识检索与智能体上下文。',
+        route: base,
+        fix: 'description',
+      });
+    }
+    if (!(p.architecture ?? '').trim()) {
+      findings.push({
+        id: `ins-arch-${code}`,
+        level: 'info',
+        category: '项目档案',
+        title: `「${p.projectName}」缺少架构说明`,
+        detail: '架构说明用于说明系统分层与关键设计，可按技术栈、模块与数据表自动生成草稿。',
+        route: `${base}/architecture`,
+        fix: 'architecture',
+      });
+    }
+    if ((p.chains ?? []).length === 0) {
+      findings.push({
+        id: `ins-chains-${code}`,
+        level: 'info',
+        category: '项目档案',
+        title: `「${p.projectName}」还没有解析出架构调用链路`,
+        detail: '架构页的「核心链路」来自导入时解析的前端 → 网关 → 服务 → 存储结构，缺失时架构图只有分层没有链路。',
+        route: `${base}/architecture`,
+      });
+    }
+    if ((p.glossary ?? []).length === 0) {
+      findings.push({
+        id: `ins-glossary-${code}`,
+        level: 'info',
+        category: '项目档案',
+        title: `「${p.projectName}」还没有术语表`,
+        detail: '术语表帮助新人快速对齐领域名词；可从模块、数据表与业务链路中提取术语草稿。',
+        route: `${base}/glossary`,
+        fix: 'glossary',
+      });
+    }
+    if ((p.adrs ?? []).length === 0) {
+      findings.push({
+        id: `ins-adr-${code}`,
+        level: 'info',
+        category: '项目档案',
+        title: `「${p.projectName}」还没有架构决策记录`,
+        detail: '关键选型（为什么用这个框架/中间件/存储）没有沉淀，后续接手容易重复踩坑；可由智能体结合源码与依赖分析后补全。',
+        route: `${base}/architecture`,
+      });
+    }
+    if ((p.frontendPages ?? []).length === 0) {
+      findings.push({
+        id: `ins-pages-${code}`,
+        level: 'info',
+        category: '项目档案',
+        title: `「${p.projectName}」还没有前端页面档案`,
+        detail: '前端页面档案记录页面路由与调用的后端接口，缺失时无法从页面直达接口；可重新导入或让智能体补全。',
+        route: `${base}/architecture`,
+      });
+    }
+    if (tables.length === 0) {
+      findings.push({
+        id: `ins-tables-${code}`,
+        level: 'info',
+        category: '项目档案',
+        title: `「${p.projectName}」还没有数据表档案`,
+        detail: '数据表档案用于接口 ↔ 数据表的追溯；可重新导入、在架构页从数据库同步表清单，或让智能体补全。',
+        route: `${base}/architecture`,
+      });
+    }
+
+    // ============ 源码线索 ============
+    if ((p.codeEvidence ?? []).length === 0) {
+      findings.push({
+        id: `ins-code-${code}`,
+        level: 'info',
+        category: '源码线索',
+        title: `「${p.projectName}」还没有源码线索`,
+        detail: '源码线索记录加密/鉴权/数据源/中间件等在代码里的真实命中位置，缺失时"项目是否用到某技术"类问题无法给出代码级依据。',
+        route: `${base}/code`,
+      });
+    }
+
+    // ============ 上手与自测 ============
+    if ((p.setupSteps ?? []).filter((s) => s.trim()).length === 0) {
+      findings.push({
+        id: `ins-setup-${code}`,
+        level: 'info',
+        category: '上手与自测',
+        title: `「${p.projectName}」还没有本地启动步骤`,
+        detail: '启动步骤是新人跑通项目的第一步；可按技术栈、数据库配置与访问入口生成草稿。',
+        route: `${base}/setup`,
+        fix: 'setupSteps',
+      });
+    }
+    if ((p.selfChecks ?? []).length === 0) {
+      const canGen = interfaces.length > 0 || changes.length > 0 || (p.modules ?? []).length > 0 || runbooks.length > 0;
+      findings.push({
+        id: `ins-selfcheck-${code}`,
+        level: 'info',
+        category: '上手与自测',
+        title: `「${p.projectName}」还没有自测题`,
+        detail: '自测题用于验收是否真的看懂：围绕核心接口、最近变更、模块划分、业务链路与运维手册生成，并附依据编号可点回档案。',
+        route: `${base}/guide#selfcheck`,
+        fix: canGen ? 'selfChecks' : undefined,
       });
     }
   }

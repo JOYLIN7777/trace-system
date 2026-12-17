@@ -32,7 +32,8 @@ export default function ProjectGuide() {
 
   const { guideSteps, selfChecks } = scope;
   const base = `/projects/${code}`;
-  const doneCount = guideSteps.filter((s) => guideDone[s.id]).length;
+  const projectDone = guideDone[code] ?? {};
+  const doneCount = guideSteps.filter((s) => projectDone[s.id]).length;
   const progress = guideSteps.length ? Math.round((doneCount / guideSteps.length) * 100) : 0;
   const totalMinutes = guideSteps.reduce((sum, s) => sum + s.minutes, 0);
 
@@ -56,7 +57,7 @@ export default function ProjectGuide() {
         <>
           <span>共 {guideSteps.length} 步</span>
           <span>约 {totalMinutes} 分钟</span>
-          <span>已完成 {doneCount}/{guideSteps.length}（{progress}%）</span>
+          <span>本项目已完成 {doneCount}/{guideSteps.length}（{progress}%）</span>
           <span>{selfChecks.length} 道自测题</span>
         </>
       }
@@ -74,7 +75,7 @@ export default function ProjectGuide() {
           <span className="shrink-0 text-xs font-medium tabular-nums text-primary">{doneCount}/{guideSteps.length}</span>
           {doneCount > 0 && (
             <button
-              onClick={() => resetGuide()}
+              onClick={() => resetGuide(code)}
               className="inline-flex shrink-0 items-center gap-1 text-[11px] text-muted-foreground transition-colors hover:text-primary"
             >
               <RotateCcw className="h-3 w-3" /> 重置进度
@@ -87,7 +88,7 @@ export default function ProjectGuide() {
       <WikiSection id="steps" title="导读步骤" hint="按顺序阅读，读完一步勾一步">
         <ol className="space-y-0">
           {guideSteps.map((step, idx) => {
-            const done = !!guideDone[step.id];
+            const done = !!projectDone[step.id];
             const isLast = idx === guideSteps.length - 1;
             return (
               <li key={step.id} className={cn('relative flex gap-4', !isLast && 'pb-4')}>
@@ -117,7 +118,7 @@ export default function ProjectGuide() {
                       <p className="mt-1.5 text-[13px] leading-6 text-muted-foreground">{step.goal}</p>
                     </div>
                     <button
-                      onClick={() => toggleGuideDone(step.id)}
+                      onClick={() => toggleGuideDone(code, step.id)}
                       className={cn(
                         'inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] font-medium transition-colors',
                         done
@@ -162,12 +163,12 @@ export default function ProjectGuide() {
       <WikiSection
         id="selfcheck"
         title="自测验收"
-        hint={selfChecks.length > 0 ? `${selfChecks.length} 道题 · 不看资料答得上来就说明可以独立接手` : '该项目暂无自测题'}
+        hint={selfChecks.length > 0 ? `${selfChecks.length} 道题 · 不看资料答得上来就说明可以独立接手` : '该项目暂无自测题，可在「档案巡检」由管理员一键补齐'}
       >
         {selfChecks.length === 0 ? (
           <WikiEmpty
             title="该项目还没有自测题"
-            hint="可以打开知识助手，让它围绕核心接口、变更与运维手册出几道自测题。"
+            hint="管理员可在「档案巡检 → 一键补齐」按核心接口、变更、模块与运维手册自动生成自测题（附答案与依据编号）。"
           />
         ) : (
           <ol className="space-y-4">

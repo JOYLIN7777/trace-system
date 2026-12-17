@@ -16,6 +16,7 @@ import ProjectArchitecture from '@/pages/ProjectArchitecture';
 import ProjectCode from '@/pages/ProjectCode';
 import ProjectSetup from '@/pages/ProjectSetup';
 import ProjectOps from '@/pages/ProjectOps';
+import ProjectInspect from '@/pages/ProjectInspect';
 import { getToken } from '@/lib/auth';
 
 // 统一查询客户端：失败重试1次，不自动在窗口聚焦时刷新
@@ -62,6 +63,7 @@ function LoginGate() {
  * /projects/:code/code           源码线索（导入时扫描的代码证据：加密/国密/鉴权/中间件等）
  * /projects/:code/setup          本地启动（启动步骤 / 外部依赖 / 访问入口）
  * /projects/:code/ops            运维手册（?open=手册ID）
+ * /projects/:code/inspect        档案巡检（体检缺口 / 一键补齐，管理员）
  */
 export default function App() {
   return (
@@ -87,6 +89,7 @@ export default function App() {
             <Route path="projects/:code/code" element={<ProjectCode />} />
             <Route path="projects/:code/setup" element={<ProjectSetup />} />
             <Route path="projects/:code/ops" element={<ProjectOps />} />
+            <Route path="projects/:code/inspect" element={<ProjectInspect />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Route>
         </Routes>

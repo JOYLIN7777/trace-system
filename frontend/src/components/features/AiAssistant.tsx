@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import {
-  Sparkles, Send, Bot, User, AlertTriangle, Info, ShieldCheck, ArrowRight,
-  MessageCircleQuestion, ScanSearch, Square, Loader2, CheckCircle2,
+  Sparkles, Send, Bot, User, ShieldCheck, ArrowRight,
+  Square, Loader2, CheckCircle2,
   XCircle, MapPin, Wrench, MessageSquarePlus, Copy, Check,
   Globe, X, Database, ChevronDown, History, Trash2, Pencil, Plus,
-  GitBranch, ImagePlus, Shuffle, FileCode2,
+  ImagePlus, Shuffle, Link2,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { Badge } from '@/components/ui/badge';
@@ -15,10 +15,7 @@ import {
 } from '@/components/ui/dialog';
 import { isAdmin } from '@/lib/auth';
 import { useUIStore } from '@/stores/ui';
-import {
-  runInspection, KNOWLEDGE_TYPE_META, knowledgeStats,
-  type AnswerCitation,
-} from '@/lib/knowledge';
+import { KNOWLEDGE_TYPE_META, knowledgeStats, type AnswerCitation } from '@/lib/knowledge';
 import { answerQuestionRag, describeEmbeddingSource } from '@/lib/rag';
 import {
   loadAgentConfig, isAgentConfigured, runAgent, PROVIDERS, TOOL_LABELS,
@@ -27,10 +24,11 @@ import {
 } from '@/lib/agent';
 import {
   listAgentSessions, createAgentSession, renameAgentSession, deleteAgentSession,
-  listAgentMessages, saveAgentMessage, forkAgentSession,
+  listAgentMessages, saveAgentMessage,
   type AgentChatSession, type AgentChatMessageRecord, type AgentMessageAttachment,
 } from '@/lib/agentChat';
 import { AGENT_PAGES } from '@/lib/agentTools';
+import { refreshToolPermissions } from '@/lib/toolPermissions';
 import { linkifySourceRefs, buildSourceRoute, sourceRefLabel, type SourceCitation } from '@/lib/sourceRefs';
 import { buildQuickQuestionPool, pickQuickQuestions } from '@/lib/quickQuestions';
 import { suggestFollowUps, isFollowUpQuestion, stripFollowUpBlock, parseFollowUps } from '@/lib/followUps';
@@ -126,7 +124,6 @@ async function compressImageToDataUrl(file: File): Promise<AgentMessageAttachmen
 }
 
 const CHAT_KEY = 'trace-ai-chat-v1';
-const AI_TAB_KEY = 'trace-ai-tab';
 /** 助手面板宽度（可拖动左边框调节，持久化） */
 const AI_WIDTH_KEY = 'trace-ai-width';
 const AI_MIN_WIDTH = 320;
@@ -172,23 +169,6 @@ function chatKeyFor(code: string | null): string {
   return `${CHAT_KEY}:${code ?? 'global'}`;
 }
 
-/** 页签状态按项目保存（消息本身已改为服务端会话持久化） */
-function loadTab(code: string | null): 'ask' | 'inspect' {
-  try {
-    return localStorage.getItem(`${AI_TAB_KEY}:${code ?? 'global'}`) === 'inspect' ? 'inspect' : 'ask';
-  } catch {
-    return 'ask';
-  }
-}
-
-function saveTab(code: string | null, tab: 'ask' | 'inspect') {
-  try {
-    localStorage.setItem(`${AI_TAB_KEY}:${code ?? 'global'}`, tab);
-  } catch {
-    // ignore
-  }
-}
-
 /** 服务端消息记录 → 界面消息 */
 function recordsToUiMessages(recs: AgentChatMessageRecord[], projectCode: string | null): UiMessage[] {
   if (!recs.length) return [makeWelcome(projectCode)];
@@ -208,6 +188,35 @@ function recordsToUiMessages(recs: AgentChatMessageRecord[], projectCode: string
     mode: 'agent',
     createdAt: r.createdAt,
   }));
+}
+
+/** 汇总一条回答的全部出处（知识条目引用 + 源码行引用），按跳转地址+标签去重 */
+function collectMessageRefs(
+  m: UiMessage,
+  projectCode: string | null,
+): Array<{ key: string; kind: string; label: string; to: string; title: string }> {
+  const out: Array<{ key: string; kind: string; label: string; to: string; title: string }> = [];
+  for (const c of m.citations ?? []) {
+    out.push({
+      key: c.key,
+      kind: KNOWLEDGE_TYPE_META[c.type]?.label ?? '档案',
+      label: c.label,
+      to: c.route,
+      title: `打开：${c.label}`,
+    });
+  }
+  for (const ref of m.sourceRefs ?? []) {
+    const label = sourceRefLabel(ref);
+    const to = ref.route ?? buildSourceRoute(ref.projectCode ?? projectCode, { file: ref.file, line: ref.line });
+    out.push({
+      key: `src-${ref.file}:${ref.line ?? ''}`,
+      kind: '源码',
+      label,
+      to,
+      title: ref.snippet ? `${label}\n${ref.snippet}` : `打开源码线索：${label}`,
+    });
+  }
+  return Array.from(new Map(out.map((r) => [`${r.to}|${r.label}`, r])).values());
 }
 
 /** 按当前项目生成欢迎语（切换项目 / 新对话 / 首次打开时使用） */
@@ -375,7 +384,6 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
   const quickQuestions = useMemo(() => pickQuickQuestions(quickPool, quickBatch, 4), [quickPool, quickBatch]);
   const chatKey = chatKeyFor(projectCode);
 
-  const [tab, setTab] = useState<'ask' | 'inspect'>(() => loadTab(projectCode));
   const [input, setInput] = useState('');
   const [thinking, setThinking] = useState(false);
   const [messages, setMessages] = useState<UiMessage[]>(() => [makeWelcome(projectCode)]);
@@ -392,8 +400,8 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
   /** 图片提问：待发送的图片附件（压缩后的 data URL） */
   const [pendingImages, setPendingImages] = useState<AgentMessageAttachment[]>([]);
   const [uploadingImages, setUploadingImages] = useState(false);
-  /** 会话分支：正在创建分支的源会话 id */
-  const [forkingId, setForkingId] = useState<number | null>(null);
+  /** 回答区「参考出处」是否展开（默认收起，保持界面清爽） */
+  const [expandedRefs, setExpandedRefs] = useState<Record<string, boolean>>({});
   const fileInputRef = useRef<HTMLInputElement>(null);
   /** 写操作二次确认：暂存待发送的问题，用户同意后才以 allowWrite=true 重发 */
   const [confirmWrite, setConfirmWrite] = useState<string | null>(null);
@@ -418,12 +426,6 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
   const embeddingInfo = describeEmbeddingSource();
   const enabledModels = useMemo(() => models.filter((m) => m.enabled), [models]);
 
-  // 档案巡检发现；对话推进后重新计算（智能体可能写入了档案）
-  const findings = useMemo(
-    () => runInspection(projectCode ?? undefined),
-    [projectCode, tab, messages.length, aiOpen],
-  );
-
   // 切换项目 / 首次进入：加载该项目的会话列表与最近一个会话的消息（服务端为唯一数据源）
   useEffect(() => {
     let cancelled = false;
@@ -436,9 +438,7 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
     setRenamingId(null);
     setPendingImages([]);
     setQuickBatch(0);
-    setForkingId(null);
     stickBottomRef.current = true;
-    setTab(loadTab(projectCode));
     setMessages([makeWelcome(projectCode)]);
     // 清理旧版本地聊天记录（已迁移到服务端会话表）
     try {
@@ -466,6 +466,7 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
   useEffect(() => {
     if (!aiOpen) return;
     let cancelled = false;
+    void refreshToolPermissions();
     void refreshAgentModels().then((list) => {
       if (cancelled) return;
       setModels(list);
@@ -481,14 +482,14 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
 
   // 新消息：仅在用户处于贴底状态时滚动到底部（用户上翻查看历史时不强行拉回）
   useEffect(() => {
-    if (!aiOpen || tab !== 'ask' || !stickBottomRef.current) return;
+    if (!aiOpen || historyOpen || !stickBottomRef.current) return;
     const el = listRef.current;
     if (el) el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
-  }, [messages, thinking, aiOpen, tab]);
+  }, [messages, thinking, aiOpen, historyOpen]);
 
-  // 打开助手 / 切换项目 / 切回问答页签：恢复上次滚动位置；没有记录或上次在底部则显示最新消息（底部）
+  // 打开助手 / 切换项目：恢复上次滚动位置；没有记录或上次在底部则显示最新消息（底部）
   useEffect(() => {
-    if (!aiOpen || tab !== 'ask') return;
+    if (!aiOpen || historyOpen) return;
     let raf2 = 0;
     const raf1 = requestAnimationFrame(() => {
       raf2 = requestAnimationFrame(() => {
@@ -508,7 +509,7 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
       cancelAnimationFrame(raf1);
       if (raf2) cancelAnimationFrame(raf2);
     };
-  }, [aiOpen, chatKey, tab]);
+  }, [aiOpen, chatKey]);
 
   /** 用户滚动消息区：记录是否贴底 + 防抖保存滚动位置（收起状态下不记录，避免把 0 覆盖进去） */
   function handleListScroll() {
@@ -553,11 +554,6 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
     window.addEventListener('mousemove', onMove);
     window.addEventListener('mouseup', onUp);
   }
-
-  // 页签状态按项目保存（消息本身走服务端会话持久化）
-  useEffect(() => {
-    saveTab(projectCode, tab);
-  }, [tab, projectCode]);
 
   // 顶栏搜索 / 页面按钮排队的提问：助手打开后自动发送
   useEffect(() => {
@@ -625,25 +621,6 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
       if (out.length > 0) setPendingImages((prev) => [...prev, ...out].slice(0, MAX_IMAGES));
     } finally {
       setUploadingImages(false);
-    }
-  }
-
-  /** 会话分支：复制原会话（全部或到某条消息为止）到新会话并打开 */
-  async function forkSession(sourceId: number, upToMessageId?: number) {
-    if (forkingId != null) return;
-    setForkingId(sourceId);
-    try {
-      const created = await forkAgentSession(sourceId, upToMessageId ? { upToMessageId } : {});
-      setSessions((prev) => [created, ...prev.filter((x) => x.id !== created.id)]);
-      setHistoryOpen(false);
-      await openSession(created.id);
-      toast.success('已创建分支会话', {
-        description: upToMessageId ? '已复制到该条消息为止，可在新分支继续追问' : '已复制原会话全部消息，可继续追问',
-      });
-    } catch (e) {
-      toast.error((e as Error).message || '创建分支会话失败');
-    } finally {
-      setForkingId(null);
     }
   }
 
@@ -780,8 +757,9 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
     // ---------- 未配置大模型：本地检索 + 本地页面跳转 ----------
     if (!isAgentConfigured(cfg)) {
       if (/巡检|缺口|待完善/.test(q)) {
-        setTab('inspect');
         setThinking(false);
+        navigate(projectCode ? `/projects/${projectCode}/inspect` : '/');
+        toast.success('已打开「档案巡检」页面');
         return;
       }
       const nav = tryLocalNavigate(q, projectCode);
@@ -1141,34 +1119,9 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
             )}
           </div>
 
-          {/* 页签 */}
-          <div className="mt-2 flex gap-1 rounded-md bg-muted p-1">
-            <button
-              onClick={() => setTab('ask')}
-              className={cn(
-                'flex flex-1 items-center justify-center gap-1.5 rounded-sm py-1.5 text-xs font-medium transition-colors',
-                tab === 'ask' ? 'bg-card text-foreground shadow-soft' : 'text-muted-foreground hover:text-foreground',
-              )}
-            >
-              <MessageCircleQuestion className="h-3.5 w-3.5" /> 知识问答
-            </button>
-            <button
-              onClick={() => setTab('inspect')}
-              className={cn(
-                'flex flex-1 items-center justify-center gap-1.5 rounded-sm py-1.5 text-xs font-medium transition-colors',
-                tab === 'inspect' ? 'bg-card text-foreground shadow-soft' : 'text-muted-foreground hover:text-foreground',
-              )}
-            >
-              <ScanSearch className="h-3.5 w-3.5" /> 档案巡检
-              {findings.length > 0 && (
-                <span className="rounded-full bg-warning/15 px-1.5 text-[10px] text-warning">{findings.length}</span>
-              )}
-            </button>
-          </div>
         </header>
 
-        {tab === 'ask' ? (
-          <>
+        <>
             {/* 历史会话面板：服务端会话列表，支持切换 / 重命名 / 删除 / 新建 */}
             {historyOpen && (
               <div className="flex max-h-[55%] min-h-0 shrink-0 flex-col border-b bg-muted/20">
@@ -1222,13 +1175,7 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
                         ) : (
                           <div className="min-w-0 flex-1">
                             <div className="flex items-center gap-1">
-                              {s.parentSessionId ? (
-                                <GitBranch className="h-2.5 w-2.5 shrink-0 text-primary/70" />
-                              ) : null}
                               <span className="truncate">{s.title || '未命名会话'}</span>
-                              {s.parentSessionId ? (
-                                <span className="shrink-0 rounded bg-primary/10 px-1 text-[9px] text-primary">分支</span>
-                              ) : null}
                             </div>
                             {s.updateTime && <div className="truncate text-[10px] text-muted-foreground">{s.updateTime}</div>}
                           </div>
@@ -1245,17 +1192,6 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
                               className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-muted-foreground opacity-0 transition-opacity hover:bg-card hover:text-foreground group-hover:opacity-100"
                             >
                               <Pencil className="h-3 w-3" />
-                            </button>
-                            <button
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                void forkSession(s.id);
-                              }}
-                              disabled={forkingId === s.id}
-                              title="分支此会话（复制全部消息到新会话）"
-                              className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-muted-foreground opacity-0 transition-opacity hover:bg-card hover:text-primary group-hover:opacity-100 disabled:opacity-60"
-                            >
-                              {forkingId === s.id ? <Loader2 className="h-3 w-3 animate-spin" /> : <GitBranch className="h-3 w-3" />}
                             </button>
                             <button
                               onClick={(e) => void removeSession(s.id, e)}
@@ -1290,6 +1226,7 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
                 const linkedAnswer = m.role === 'assistant' && m.sourceRefs && m.sourceRefs.length > 0
                   ? linkifySourceRefs(parts.answer, m.sourceRefs, projectCode)
                   : parts.answer;
+                const refs = m.role === 'assistant' ? collectMessageRefs(m, projectCode) : [];
                 return (
                   <div key={m.id} className={cn('flex gap-2.5', m.role === 'user' && 'flex-row-reverse')}>
                     <div
@@ -1452,62 +1389,48 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
                         );
                       })()}
 
-                      {m.citations && m.citations.length > 0 && (
-                        <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                          <span className="text-[11px] text-muted-foreground">出处：</span>
-                          {m.citations.map((c) => (
-                            <button
-                              key={c.key}
-                              onClick={() => goLink({ label: c.label, to: c.route })}
-                              className="inline-flex items-center gap-1 rounded-md border bg-card px-2 py-1 text-[11px] text-primary transition-colors hover:border-primary/40 hover:bg-primary/5"
-                              title={`打开：${c.label}`}
-                            >
-                              <span className="text-[10px] text-muted-foreground">{KNOWLEDGE_TYPE_META[c.type].label}</span>
-                              <span className="max-w-[160px] truncate">{c.label}</span>
-                              <ArrowRight className="h-3 w-3" />
-                            </button>
-                          ))}
+                      {/* 参考出处（知识条目引用 + 源码行引用合并，默认收起，点开再展开） */}
+                      {m.role === 'assistant' && refs.length > 0 && !m.streaming && (
+                        <div className="mt-2">
+                          <button
+                            type="button"
+                            onClick={() => setExpandedRefs((p) => ({ ...p, [m.id]: !p[m.id] }))}
+                            className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                          >
+                            <Link2 className="h-3 w-3" /> 参考出处 {refs.length}
+                            <ChevronDown className={cn('h-3 w-3 transition-transform', expandedRefs[m.id] && 'rotate-180')} />
+                          </button>
+                          {expandedRefs[m.id] && (
+                            <div className="mt-1.5 flex flex-wrap gap-1.5">
+                              {refs.map((r) => (
+                                <button
+                                  key={r.key}
+                                  type="button"
+                                  onClick={() => goLink({ label: r.label, to: r.to })}
+                                  title={r.title}
+                                  className="inline-flex max-w-full items-center gap-1 rounded-md border bg-card px-2 py-0.5 text-[11px] text-primary transition-colors hover:border-primary/40 hover:bg-primary/5"
+                                >
+                                  <span className="shrink-0 text-[10px] text-muted-foreground">{r.kind}</span>
+                                  <span className="max-w-[180px] truncate font-mono text-[10.5px]">{r.label}</span>
+                                </button>
+                              ))}
+                            </div>
+                          )}
                         </div>
                       )}
 
-                      {/* 源码出处（引用归因）：点开直达源码线索页对应文件与行号并高亮 */}
-                      {m.role === 'assistant' && m.sourceRefs && m.sourceRefs.length > 0 && !m.streaming && (
-                        <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                          <span className="inline-flex items-center gap-1 text-[10px] text-muted-foreground">
-                            <FileCode2 className="h-2.5 w-2.5" /> 源码出处
-                          </span>
-                          {m.sourceRefs.map((ref, i) => {
-                            const to = ref.route ?? buildSourceRoute(ref.projectCode ?? projectCode, { file: ref.file, line: ref.line });
-                            const label = sourceRefLabel(ref);
-                            return (
-                              <button
-                                key={`${ref.file}:${ref.line ?? ''}:${i}`}
-                                onClick={() => goLink({ label, to })}
-                                title={ref.snippet ? `${label}\n${ref.snippet}` : `打开源码线索：${label}`}
-                                className="inline-flex max-w-full items-center gap-1 rounded-md border bg-card px-2 py-0.5 font-mono text-[10.5px] text-primary transition-colors hover:border-primary/40 hover:bg-primary/5"
-                              >
-                                <FileCode2 className="h-3 w-3 shrink-0" />
-                                <span className="max-w-[220px] truncate">{label}</span>
-                              </button>
-                            );
-                          })}
-                        </div>
-                      )}
-
-                      {/* 推荐追问：无底色、轻边框，回答结束后点击直接发送 */}
+                      {/* 推荐追问：最多 2 条、轻量文字按钮，回答结束后点击直接发送 */}
                       {m.role === 'assistant' && m.followUps && m.followUps.length > 0 && !m.streaming && !m.error && (
-                        <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                          <span className="inline-flex items-center gap-1 text-[10px] text-muted-foreground">
-                            <Sparkles className="h-2.5 w-2.5" /> 推荐追问
-                          </span>
-                          {m.followUps.map((s) => (
+                        <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1">
+                          {m.followUps.slice(0, 2).map((s) => (
                             <button
                               key={s}
+                              type="button"
                               onClick={() => ask(s)}
                               disabled={thinking}
-                              className="inline-flex items-center gap-1 rounded-md border border-primary/25 bg-primary/[0.03] px-2 py-0.5 text-[11px] font-medium text-primary transition-colors hover:border-primary/50 hover:bg-primary/10 disabled:opacity-50"
+                              className="inline-flex items-center gap-1 text-[11px] font-medium text-primary/85 transition-colors hover:text-primary disabled:opacity-50"
                             >
-                              {s}
+                              <ArrowRight className="h-2.5 w-2.5" /> {s}
                             </button>
                           ))}
                         </div>
@@ -1534,19 +1457,6 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
                             {copiedId === m.id ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
                             {copiedId === m.id ? '已复制' : '复制'}
                           </button>
-                          {sessionId != null && (
-                            <button
-                              onClick={() => void forkSession(sessionId, m.serverId)}
-                              disabled={forkingId === sessionId}
-                              title={m.serverId ? '从此消息分支：把到这条消息为止的对话复制到新会话' : '分支当前会话'}
-                              className="inline-flex items-center gap-1 transition-colors hover:text-foreground disabled:opacity-50"
-                            >
-                              {forkingId === sessionId ? <Loader2 className="h-3 w-3 animate-spin" /> : <GitBranch className="h-3 w-3" />}
-                              从此分支
-                            </button>
-                          )}
-                          {m.mode === 'local' && <span>{m.note ?? '本地检索模式'}</span>}
-                          {m.mode === 'agent' && <span>智能体回答 · 基于档案与工具结果</span>}
                           {m.usage && (m.usage.totalTokens || m.usage.durationMs) ? (
                             <span
                               className="ml-auto inline-flex items-center gap-1"
@@ -1608,7 +1518,8 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
               )}
             </div>
 
-            {/* 输入区 */}
+            {/* 输入区（历史会话打开时隐藏） */}
+            {!historyOpen && (
             <form
               className="flex shrink-0 flex-col gap-2 border-t px-4 py-3"
               onSubmit={(e) => {
@@ -1699,55 +1610,8 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
                 )}
               </div>
             </form>
-          </>
-        ) : (
-          /* 巡检页签 */
-          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4">
-            <div className="mb-4 flex items-start gap-2.5 rounded-lg border border-primary/20 bg-primary/5 p-3">
-              <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
-              <div className="text-xs leading-relaxed text-muted-foreground">
-                <span className="font-medium text-foreground">
-                  档案巡检{projectName ? ` · ${projectName}` : ''} · 发现 {findings.length} 项待完善
-                </span><br />
-                基于档案数据做确定性规则校验（不依赖大模型）：接口无变更记录、变更缺评审人、字段字典覆盖不足等。点"去处理"直达对应档案（助手面板保持打开）。
-              </div>
-            </div>
-            {findings.length === 0 ? (
-              <div className="rounded-lg border border-dashed p-4 text-center text-xs text-muted-foreground">
-                当前项目档案没有发现明显缺口。
-              </div>
-            ) : (
-              <div className="space-y-2.5">
-                {findings.map((f) => (
-                  <div key={f.id} className="rounded-lg border bg-card p-3.5">
-                    <div className="flex items-start gap-2.5">
-                      {f.level === 'warn' ? (
-                        <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning" />
-                      ) : (
-                        <Info className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
-                      )}
-                      <div className="min-w-0 flex-1">
-                        <div className="text-xs font-medium leading-relaxed">{f.title}</div>
-                        <p className="mt-1 text-[11px] leading-relaxed text-muted-foreground">{f.detail}</p>
-                        {f.route && (
-                          <button
-                            onClick={() => goLink({ label: f.title, to: f.route! })}
-                            className="mt-2 inline-flex items-center gap-1 text-[11px] font-medium text-primary hover:underline"
-                          >
-                            去处理 <ArrowRight className="h-3 w-3" />
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-                ))}
-              </div>
             )}
-            <div className="mt-4 rounded-lg border border-dashed p-3 text-[11px] leading-relaxed text-muted-foreground">
-              接入智能体后：直接问"巡检一下档案缺口"，模型会调用巡检工具汇总问题并给出处理建议，再按你的确认逐个带你跳转处理。
-            </div>
-          </div>
-        )}
+          </>
 
       </aside>
 

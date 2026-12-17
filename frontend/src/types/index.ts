@@ -203,6 +203,8 @@ export interface ProjectArchive {
   codeEvidence?: CodeEvidence[];
   /** 数据表档案（优先连接代码数据库读取，连接失败回退 Entity / SQL 识别） */
   dataTables?: DataTableArchive[];
+  /** 自测题（可由档案巡检「一键补齐」按真实档案生成，8步导读页展示） */
+  selfChecks?: SelfCheckItem[];
   /** 项目数据库配置（导入时从配置文件解析，架构页可据此从数据库同步表清单） */
   dbConfig?: ProjectDbConfig;
   /** 项目来源：手动填写 / 本地文件夹导入 / GitHub 地址导入 */

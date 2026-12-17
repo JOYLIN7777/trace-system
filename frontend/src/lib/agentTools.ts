@@ -136,7 +136,7 @@ export const AGENT_TOOLS = [
     function: {
       name: 'search_knowledge',
       description:
-        '在项目知识库中检索（接口/变更/业务链路/前端页面/术语/模块/ADR/运维/字段），关键词 + 向量语义混合检索，支持按接口路径（如 /engineerScheduleRecord/list）、接口名、功能名、编号以及自然语言描述检索。' +
+        '在项目知识库中检索（接口/变更/业务链路/前端页面/术语/模块/ADR/运维/字段/源码线索/数据表），三路混合检索：结构化精确命中（接口编号/路径、变更编号、文件名、代码标识符）+ 关键词 + 向量语义，支持按接口路径（如 /engineerScheduleRecord/list）、接口名、功能名、编号、文件名以及自然语言描述检索。' +
         '返回命中列表：类型、所属项目、编号、标题、摘要、可直接打开的页面地址。回答任何与项目业务相关的问题前，先用它查证据。严格限定当前项目，不会自动跨项目；用户明确点名其它项目时才可指定 projectCode。',
       parameters: {
         type: 'object',
@@ -145,7 +145,7 @@ export const AGENT_TOOLS = [
           projectCode: { type: 'string', description: '限定项目编码，不传则严格限定当前项目，禁止自动跨项目' },
           type: {
             type: 'string',
-            enum: ['all', 'interface', 'change', 'term', 'module', 'adr', 'runbook', 'field', 'flow', 'page', 'code', 'project'],
+            enum: ['all', 'interface', 'change', 'term', 'module', 'adr', 'runbook', 'field', 'flow', 'page', 'code', 'table', 'project'],
             description: '限定知识类型，默认 all',
           },
           limit: { type: 'integer', description: '返回条数，默认 10' },
@@ -266,7 +266,7 @@ export const AGENT_TOOLS = [
     type: 'function',
     function: {
       name: 'inspect_archive',
-      description: '档案巡检：找出档案缺口（无接口、接口无变更记录、变更缺评审人/注意事项、缺字段字典、缺业务链路/运维手册等），返回问题清单与处理入口。',
+      description: '档案巡检：找出档案缺口（无接口、接口无变更记录、变更缺评审人/注意事项、缺字段字典、缺业务链路/运维手册、缺项目描述/架构说明/术语表/启动步骤/架构决策/前端页面/数据表/源码线索/自测题等），返回问题清单、分类、可一键补齐标记与处理入口。',
       parameters: {
         type: 'object',
         properties: { projectCode: { type: 'string', description: '项目编码，不传则巡检当前项目（当前不在项目内则巡检全部项目）' } },
@@ -566,7 +566,10 @@ export async function executeTool(name: string, rawArgs: Record<string, unknown>
         snippet: h.snippet,
         route: h.route,
       }));
-      const semanticTag = res.semantic ? '（关键词+向量语义）' : '';
+      const tags: string[] = [];
+      if (res.structured) tags.push('结构化精确命中');
+      if (res.semantic) tags.push('向量语义');
+      const semanticTag = tags.length > 0 ? `（三路检索：关键词+${tags.join('+')}）` : '（关键词检索）';
       return {
         ok: true,
         summary: `检索「${query}」命中 ${items.length} 条${semanticTag}（仅限 ${project}）`,

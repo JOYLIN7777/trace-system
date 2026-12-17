@@ -14,6 +14,7 @@ import {
 import { loadAgentConfig, type AgentProvider } from '@/lib/agent';
 import { getAllProjects } from '@/lib/projectStore';
 import { authHeaders } from '@/lib/auth';
+import type { CodeEvidence } from '@/types';
 
 // ---------- 配置 ----------
 
@@ -242,12 +243,72 @@ export async function ragDeleteProject(projectCode: string): Promise<void> {
 // ---------- 分块与同步 ----------
 
 /** 参与向量化的知识类型（字段类已包含在接口正文里，不单独分块，避免索引过大） */
-const RAG_TYPES: KnowledgeType[] = ['project', 'interface', 'change', 'flow', 'term', 'adr', 'runbook', 'page', 'module', 'code'];
+const RAG_TYPES: KnowledgeType[] = ['project', 'interface', 'change', 'flow', 'term', 'adr', 'runbook', 'page', 'module', 'code', 'table'];
 
-/** 把知识单元转成向量分块（单块正文截断到 4000 字） */
+/** 把若干行文本装进不超过 maxLen 字的多个块（首行是块头，每块都带块头） */
+function packLines(header: string, lines: string[], maxLen = 3800): string[] {
+  const out: string[] = [];
+  let cur = header;
+  for (const line of lines) {
+    if (cur.length + line.length + 1 > maxLen && cur !== header) {
+      out.push(cur);
+      cur = header;
+    }
+    cur += '\n' + line;
+  }
+  out.push(cur);
+  return out;
+}
+
+/**
+ * 源码线索切块：按「主题 + 文件」聚合，每个文件一个块（超长按行续块，chunkIndex 递增）。
+ * sourceId 仍指向该主题的源码线索知识条目（code:项目:主题），保证语义命中能映射回知识条目与代码页深链。
+ */
+function buildCodeChunks(projectCode?: string): RagChunk[] {
+  const out: RagChunk[] = [];
+  const projects = getAllProjects().filter((p) => !projectCode || p.projectCode === projectCode);
+  for (const p of projects) {
+    const code = p.projectCode;
+    const byTopic = new Map<string, Map<string, CodeEvidence[]>>();
+    for (const ev of p.codeEvidence ?? []) {
+      const topic = ev.topic || '其他';
+      const file = ev.file || '未知文件';
+      const fm = byTopic.get(topic) ?? new Map<string, CodeEvidence[]>();
+      const arr = fm.get(file) ?? [];
+      arr.push(ev);
+      fm.set(file, arr);
+      byTopic.set(topic, fm);
+    }
+    for (const [topic, fm] of byTopic.entries()) {
+      let chunkIndex = 0;
+      const route = `/projects/${code}/code?topic=${encodeURIComponent(topic)}`;
+      for (const [file, list] of fm.entries()) {
+        const sorted = [...list].sort((a, b) => a.line - b.line);
+        const header = `项目：${p.projectName}（${code}）· 源码线索 · 主题：${topic} · 文件：${file} · 命中 ${sorted.length} 处`;
+        const lines = sorted.map((e) => `L${e.line} [${e.term}] ${e.snippet}`);
+        for (const content of packLines(header, lines)) {
+          out.push({
+            sourceType: 'code',
+            sourceId: `code:${code}:${topic}`,
+            title: `${topic} · ${file}`,
+            content: content.slice(0, 4000),
+            route,
+            chunkIndex: chunkIndex++,
+          });
+        }
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * 把知识单元转成向量分块（单块正文截断到 4000 字）：
+ * 普通知识单元一条一块；源码线索改为按「主题 + 文件」切块，便于语义检索定位到具体文件与行号。
+ */
 export function buildRagChunks(projectCode?: string): RagChunk[] {
-  return getKnowledgeItems(projectCode)
-    .filter((i) => RAG_TYPES.includes(i.type))
+  const chunks: RagChunk[] = getKnowledgeItems(projectCode)
+    .filter((i) => RAG_TYPES.includes(i.type) && i.type !== 'code')
     .map((i) => ({
       sourceType: i.type,
       sourceId: i.key,
@@ -256,6 +317,8 @@ export function buildRagChunks(projectCode?: string): RagChunk[] {
       route: i.route,
       chunkIndex: 0,
     }));
+  chunks.push(...buildCodeChunks(projectCode));
+  return chunks;
 }
 
 export interface RagProjectStatus {
@@ -399,13 +462,107 @@ export interface HybridSearchResult {
   hits: SearchHit[];
   /** 本次结果是否融合了向量语义召回 */
   semantic: boolean;
+  /** 本次结果是否包含结构化精确命中（编号/路径/文件/标识符） */
+  structured?: boolean;
   /** 向量检索失败原因（降级为关键词检索时给出，不阻塞主流程） */
   error?: string;
 }
 
+export interface StructuredHit {
+  item: KnowledgeItem;
+  /** 命中原因（如：编号 CHG-20261214-002、路径 /a/b、文件 Xxx.java） */
+  reason: string;
+  boost: number;
+}
+
+const STOP_IDENT = new Set([
+  'the', 'and', 'for', 'with', 'from', 'that', 'this', 'http', 'https', 'json', 'null', 'true', 'false',
+  'const', 'return', 'class', 'public', 'private', 'void', 'string', 'number', 'boolean', 'function',
+]);
+
+/** 从查询里抽取结构化线索：接口路径 / 业务编号 / 文件名 / 代码标识符 */
+export function extractStructuredClues(query: string): { paths: string[]; codes: string[]; files: string[]; idents: string[] } {
+  const paths = Array.from(new Set((query.match(/(?:^|[\s"'(（，,：:])(\/[A-Za-z0-9_\-{}/.]+)/g) ?? [])
+    .map((m) => m.replace(/^[\s"'(（，,：:]+/, ''))
+    .filter((x) => x.length >= 2 && x !== '/' && !/^\/(?:projects|api\/v1)(?:\/|$)/.test(x))));
+  const codes = Array.from(new Set((query.match(/\b(?:API|CHG|ADR|CODE)-[A-Za-z0-9_-]+\b/gi) ?? []).map((x) => x.toUpperCase())));
+  const files = Array.from(new Set(query.match(/[A-Za-z0-9_./-]+\.(?:java|kt|ts|tsx|js|jsx|vue|xml|yml|yaml|sql|py|go|json|properties)\b/gi) ?? []));
+  const idents = Array.from(new Set((query.match(/[A-Za-z_][A-Za-z0-9_]{3,}/g) ?? [])
+    .filter((w) => !STOP_IDENT.has(w.toLowerCase()) && !codes.includes(w.toUpperCase()) && !files.includes(w))));
+  return { paths, codes, files, idents };
+}
+
 /**
- * 混合检索：关键词检索（路径/编号/中文分词）+ 向量语义检索，按分数融合排序。
- * 关键词命中的条目保留原有分数并叠加语义相似度加分；仅语义命中的条目以相似度换算分数进入结果。
+ * 结构化精确命中（第一路检索，不依赖分词与向量）：
+ * 查询里出现接口编号（API-xxx）/ 变更编号（CHG-xxx）/ 接口路径（/a/b）/ 文件名（Xxx.java）/ 代码标识符时，
+ * 直接按档案字段精确匹配并给出高权重，解决"编号、路径、方法名查不到或排不到前面"的问题。
+ */
+export function structuredSearch(
+  query: string,
+  opts: { type?: KnowledgeType | 'all'; limit?: number; project?: string } = {},
+): StructuredHit[] {
+  const { type = 'all', limit = 10, project } = opts;
+  const clues = extractStructuredClues(query);
+  if (clues.paths.length === 0 && clues.codes.length === 0 && clues.files.length === 0 && clues.idents.length === 0) return [];
+  const items = getKnowledgeItems(project);
+  const out: StructuredHit[] = [];
+  for (const item of items) {
+    if (type !== 'all' && item.type !== type) continue;
+    if (project && item.projectCode !== project) continue;
+    let boost = 0;
+    const reasons: string[] = [];
+    const codeUpper = (item.code || '').toUpperCase();
+    const kwLower = item.keywords.toLowerCase();
+    const titleLower = item.title.toLowerCase();
+    const bodyLower = item.body.toLowerCase();
+    for (const c of clues.codes) {
+      if (codeUpper === c) {
+        boost += 100;
+        reasons.push(`编号 ${c}`);
+      } else if (codeUpper.startsWith(c) || item.keywords.toUpperCase().includes(c)) {
+        boost += 60;
+        reasons.push(`编号 ${c}`);
+      }
+    }
+    for (const p of clues.paths) {
+      const apiPath = (item.apiPath || '').toLowerCase();
+      const pl = p.toLowerCase();
+      if (apiPath && (apiPath === pl || apiPath.endsWith(pl) || pl.endsWith(apiPath))) {
+        boost += 70;
+        reasons.push(`路径 ${p}`);
+      } else if (item.type === 'page' && bodyLower.includes(pl)) {
+        boost += 30;
+        reasons.push(`页面调用 ${p}`);
+      }
+    }
+    for (const f of clues.files) {
+      const fl = f.toLowerCase();
+      const base = fl.split('/').pop() || fl;
+      if (bodyLower.includes(fl) || kwLower.includes(fl) || (base.length >= 5 && bodyLower.includes(base))) {
+        boost += item.type === 'code' ? 60 : 45;
+        reasons.push(`文件 ${f}`);
+      }
+    }
+    for (const id of clues.idents) {
+      const il = id.toLowerCase();
+      if (kwLower.includes(il) || titleLower.includes(il)) {
+        boost += 28;
+        reasons.push(`标识符 ${id}`);
+      } else if (bodyLower.includes(il)) {
+        boost += 10;
+      }
+    }
+    if (boost > 0) out.push({ item, reason: Array.from(new Set(reasons)).join('、'), boost });
+  }
+  return out.sort((a, b) => b.boost - a.boost).slice(0, limit);
+}
+
+/**
+ * 三路混合检索：
+ *  1) 结构化精确命中（编号 / 路径 / 文件名 / 标识符，最高权重）；
+ *  2) 关键词检索（中文分词 + 字段加权 + IDF）；
+ *  3) 向量语义检索（pgvector 相似度，叠加加分）。
+ * 三路结果按知识条目合并累加分数后排序；未配置 Embedding 或后端不可用时自动降级为前两路。
  */
 export async function hybridSearch(
   query: string,
@@ -413,8 +570,30 @@ export async function hybridSearch(
 ): Promise<HybridSearchResult> {
   const { type = 'all', limit = 10, project } = opts;
   const kw = searchKnowledge(query, { type, limit: limit * 2, project });
+  const exact = structuredSearch(query, { type, limit, project });
+  const structured = exact.length > 0;
+
+  const merged = new Map<string, SearchHit>();
+  for (const h of kw) merged.set(h.key, { ...h });
+  for (const eh of exact) {
+    const reasons = eh.reason ? eh.reason.split('、').filter(Boolean) : [];
+    const cur = merged.get(eh.item.key);
+    if (cur) {
+      cur.score += eh.boost;
+      cur.matched = Array.from(new Set([...(cur.matched ?? []), ...reasons]));
+    } else {
+      merged.set(eh.item.key, {
+        ...eh.item,
+        score: eh.boost,
+        matched: reasons,
+        snippet: eh.item.body.replace(/\s+/g, ' ').slice(0, 150),
+      });
+    }
+  }
+  const finalize = (): SearchHit[] => [...merged.values()].sort((a, b) => b.score - a.score).slice(0, limit);
+
   if (!resolveEmbeddingConfig()) {
-    return { hits: kw.slice(0, limit), semantic: false };
+    return { hits: finalize(), semantic: false, structured };
   }
   try {
     const sourceTypes = type === 'all' ? undefined : [type];
@@ -423,11 +602,9 @@ export async function hybridSearch(
       semHits = await semanticSearch(query, { sourceTypes, topK: Math.min(20, limit) });
     }
     if (semHits.length === 0) {
-      return { hits: kw.slice(0, limit), semantic: true };
+      return { hits: finalize(), semantic: true, structured };
     }
     const byKey = new Map(getKnowledgeItems().map((i) => [i.key, i]));
-    const merged = new Map<string, SearchHit>();
-    for (const h of kw) merged.set(h.key, { ...h });
     for (const sh of semHits) {
       const item = byKey.get(sh.sourceId);
       if (!item) continue;
@@ -445,10 +622,9 @@ export async function hybridSearch(
         });
       }
     }
-    const hits = [...merged.values()].sort((a, b) => b.score - a.score).slice(0, limit);
-    return { hits, semantic: true };
+    return { hits: finalize(), semantic: true, structured };
   } catch (e) {
-    return { hits: kw.slice(0, limit), semantic: false, error: (e as Error).message };
+    return { hits: finalize(), semantic: false, structured, error: (e as Error).message };
   }
 }
 
@@ -472,19 +648,43 @@ function toCitationOf(item: KnowledgeItem): AnswerCitation {
  */
 export async function answerQuestionRag(query: string, projectCode?: string): Promise<RagAnswerResult> {
   const kw = answerQuestion(query, projectCode);
-  if (!resolveEmbeddingConfig()) return kw;
+  // 结构化精确命中（编号/路径/文件/标识符）：关键词没命中时直接用它兜底，命中时补充出处
+  const exact = structuredSearch(query, { limit: 4, project: projectCode });
+  const kwEmpty0 = kw.citations.length === 0 || kw.answer.startsWith('没有在追溯库中找到');
+  let baseResult: RagAnswerResult = kw;
+  if (exact.length > 0) {
+    const have = new Set(kw.citations.map((c) => c.key));
+    const extra = exact.filter((e) => !have.has(e.item.key)).slice(0, 3).map((e) => toCitationOf(e.item));
+    if (kwEmpty0) {
+      const top = exact[0];
+      const base = answerFromKnowledgeItem(top.item);
+      baseResult = {
+        ...base,
+        citations: [...base.citations, ...exact.slice(1, 4).map((e) => toCitationOf(e.item))],
+        note: `结构化精确命中：${top.reason || '编号/路径/文件名'}`,
+      };
+    } else if (extra.length > 0) {
+      baseResult = {
+        ...kw,
+        citations: [...kw.citations, ...extra],
+        note: '关键词 + 结构化精确命中',
+      };
+    }
+  }
+  if (!resolveEmbeddingConfig()) return baseResult;
+  const kwRes = baseResult;
   try {
     // 严格项目隔离：传入项目编码时绝不跨项目兜底
     const semHits = await semanticSearch(query, { projectCode, topK: 5 });
-    if (semHits.length === 0) return kw;
+    if (semHits.length === 0) return kwRes;
     const byKey = new Map(getKnowledgeItems().map((i) => [i.key, i]));
     const mapped = semHits
       .map((h) => ({ hit: h, item: byKey.get(h.sourceId) }))
       .filter((x): x is { hit: RagSearchHit; item: KnowledgeItem } => Boolean(x.item));
-    if (mapped.length === 0) return kw;
+    if (mapped.length === 0) return kwRes;
 
     const top = mapped[0];
-    const kwEmpty = kw.citations.length === 0 || kw.answer.startsWith('没有在追溯库中找到');
+    const kwEmpty = kwRes.citations.length === 0 || kwRes.answer.startsWith('没有在追溯库中找到');
     if (kwEmpty) {
       const base = answerFromKnowledgeItem(top.item);
       const extra = mapped.slice(1, 4).map((x) => toCitationOf(x.item));
@@ -497,21 +697,21 @@ export async function answerQuestionRag(query: string, projectCode?: string): Pr
       };
     }
 
-    const have = new Set(kw.citations.map((c) => c.key));
+    const have = new Set(kwRes.citations.map((c) => c.key));
     const extraItems = mapped.map((x) => x.item).filter((it) => !have.has(it.key));
     const extraCitations = extraItems.slice(0, 3).map(toCitationOf);
-    const bullets = [...(kw.bullets ?? [])];
-    if (top.item.key !== kw.citations[0]?.key && (top.hit.score ?? 0) >= 0.55) {
+    const bullets = [...(kwRes.bullets ?? [])];
+    if (top.item.key !== kwRes.citations[0]?.key && (top.hit.score ?? 0) >= 0.55) {
       bullets.push(`语义相关：${top.item.title}（${top.item.subtitle}，相似度 ${Math.round((top.hit.score ?? 0) * 100)}%）`);
     }
     return {
-      ...kw,
+      ...kwRes,
       bullets,
-      citations: [...kw.citations, ...extraCitations],
-      semantic: extraCitations.length > 0 || bullets.length > (kw.bullets?.length ?? 0),
+      citations: [...kwRes.citations, ...extraCitations],
+      semantic: extraCitations.length > 0 || bullets.length > (kwRes.bullets?.length ?? 0),
       note: extraCitations.length > 0 ? '关键词 + 向量语义混合检索' : '关键词检索（向量未发现更多相关）',
     };
   } catch {
-    return kw;
+    return kwRes;
   }
 }

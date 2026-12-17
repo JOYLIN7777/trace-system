@@ -30,8 +30,20 @@ function isSyncKey(key: string): boolean {
     && !key.startsWith('trace-auth-')
     // 旧版模型配置含明文 API Key，已改为后端托管，不再同步（启动时清理残留）
     && key !== 'trace-agent-config'
+    // 页面截图功能已下线，不再同步/上传
+    && key !== 'trace-page-shots'
     && key !== META_KEY
     && key !== 'trace-sync-state';
+}
+
+/**
+ * 关键数据键：项目列表、项目档案（接口/变更/运维/链路）、向量配置。
+ * 这些键写入后立即推送服务端（不等防抖），推送成功后回读校验，确保真正落库。
+ */
+export const CRITICAL_KEYS: string[] = ['trace-user-projects', 'trace-user-archives', 'trace-rag-config'];
+
+export function isCriticalKey(key: string): boolean {
+  return CRITICAL_KEYS.includes(key);
 }
 
 function readMeta(): Record<string, number> {
@@ -122,6 +134,19 @@ function scheduleRetry(key: string) {
   );
 }
 
+/** 回读服务端某键的 payload 并与本地比对（关键写操作落库校验） */
+export async function verifyServerKey(key: string): Promise<{ ok: boolean; error?: string }> {
+  try {
+    const item = await fetchJson<ServerItem | null>(`${API_BASE}/${encodeURIComponent(key)}`, {}, 8000);
+    const local = localStorage.getItem(key);
+    if (local == null) return { ok: true };
+    if (item && item.payload === local) return { ok: true };
+    return { ok: false, error: '服务端数据与本地不一致' };
+  } catch (e) {
+    return { ok: false, error: (e as Error).message || '回读失败' };
+  }
+}
+
 function flushKey(key: string) {
   const item = pending.get(key);
   pending.delete(key);
@@ -130,16 +155,43 @@ function flushKey(key: string) {
   const meta = readMeta();
   meta[key] = item.updatedAt;
   writeMeta(meta);
-  void pushItem(key, item.payload, item.updatedAt).then((ok) => {
-    if (!ok) scheduleRetry(key);
-  });
+  void (async () => {
+    const ok = await pushItem(key, item.payload, item.updatedAt);
+    if (!ok) {
+      scheduleRetry(key);
+      return;
+    }
+    if (!isCriticalKey(key)) return;
+    // 关键数据：推送成功后回读校验；不一致则以本地最新值重推一次，仍失败则排队重试
+    const v = await verifyServerKey(key);
+    if (v.ok) return;
+    const latest = localStorage.getItem(key);
+    if (latest != null && latest !== item.payload) {
+      schedulePush(key, latest);
+      return;
+    }
+    const ok2 = await pushItem(key, item.payload, Date.now());
+    const v2 = ok2 ? await verifyServerKey(key) : { ok: false, error: '重试推送失败' };
+    if (!v2.ok) {
+      pending.set(key, { payload: item.payload, updatedAt: Date.now() });
+      scheduleRetry(key);
+    }
+  })();
 }
 
 function schedulePush(key: string, value: string) {
   const updatedAt = Date.now();
   pending.set(key, { payload: value, updatedAt });
   const old = timers.get(key);
-  if (old) window.clearTimeout(old);
+  if (old) {
+    window.clearTimeout(old);
+    timers.delete(key);
+  }
+  if (isCriticalKey(key)) {
+    // 关键数据（项目 / 档案 / 向量配置）：立即推送并回读校验，不等防抖
+    flushKey(key);
+    return;
+  }
   timers.set(
     key,
     window.setTimeout(() => flushKey(key), 350),
@@ -150,7 +202,16 @@ function schedulePush(key: string, value: string) {
  * 立即把指定键（不传则全部待推送键）写入服务端数据库并等待结果。
  * 用于导入/创建项目等关键写入：成功后可明确提示“已保存到服务端数据库”，失败则保留本地缓存并自动重试。
  */
-export async function flushNow(keys?: string[]): Promise<{ ok: boolean; synced: number; failed: number; error?: string }> {
+export interface FlushResult {
+  ok: boolean;
+  synced: number;
+  failed: number;
+  error?: string;
+  /** 回读校验失败的关键键（已重新排队重试） */
+  verifyFailed?: string[];
+}
+
+export async function flushNow(keys?: string[]): Promise<FlushResult> {
   if (typeof window === 'undefined' || typeof fetch !== 'function' || typeof localStorage === 'undefined') {
     return { ok: false, synced: 0, failed: 0, error: '当前环境不支持服务端同步' };
   }
@@ -188,13 +249,48 @@ export async function flushNow(keys?: string[]): Promise<{ ok: boolean; synced: 
     for (const chunk of chunks) {
       await fetchJson(`${API_BASE}/batch`, { method: 'POST', body: JSON.stringify({ items: chunk }) }, 30000);
     }
+    // 关键数据回读校验：服务端内容必须与刚写入的一致，否则重推一次
+    let verifyFailed: string[] = [];
+    const criticalItems = items.filter((it) => isCriticalKey(it.key));
+    for (const it of criticalItems) {
+      const v = await verifyServerKey(it.key);
+      if (!v.ok) verifyFailed.push(it.key);
+    }
+    if (verifyFailed.length > 0) {
+      try {
+        const retryItems = items.filter((it) => verifyFailed.includes(it.key));
+        await fetchJson(`${API_BASE}/batch`, { method: 'POST', body: JSON.stringify({ items: retryItems }) }, 30000);
+      } catch {
+        // 重推失败保持 verifyFailed，下面统一排队重试
+      }
+      const stillFailed: string[] = [];
+      for (const k of verifyFailed) {
+        const v = await verifyServerKey(k);
+        if (!v.ok) stillFailed.push(k);
+      }
+      verifyFailed = stillFailed;
+    }
     const meta = readMeta();
     for (const it of items) {
       meta[it.key] = it.updatedAt;
-      retryCount.delete(it.key);
+      if (!verifyFailed.includes(it.key)) retryCount.delete(it.key);
     }
     writeMeta(meta);
-    syncState = 'online';
+    syncState = verifyFailed.length > 0 ? 'offline' : 'online';
+    if (verifyFailed.length > 0) {
+      for (const it of items) {
+        if (!verifyFailed.includes(it.key)) continue;
+        pending.set(it.key, { payload: it.payload, updatedAt: it.updatedAt });
+        scheduleRetry(it.key);
+      }
+      return {
+        ok: false,
+        synced: items.length - verifyFailed.length,
+        failed: verifyFailed.length,
+        error: `已提交但回读校验不一致：${verifyFailed.join('、')}（已排队重试）`,
+        verifyFailed,
+      };
+    }
     return { ok: true, synced: items.length, failed: 0 };
   } catch (e) {
     syncState = 'offline';
@@ -278,6 +374,19 @@ export async function hydrateFromServer(): Promise<void> {
   }
   if (server.has('trace-agent-config')) {
     void fetch(`${API_BASE}/${encodeURIComponent('trace-agent-config')}`, {
+      method: 'DELETE',
+      headers: authHeaders(),
+    }).catch(() => { /* 删除失败不影响使用 */ });
+  }
+
+  // 清理已下线功能的本地/服务端残留数据（页面截图，体积较大且不再使用）
+  try {
+    localStorage.removeItem('trace-page-shots');
+  } catch {
+    // ignore
+  }
+  if (server.has('trace-page-shots')) {
+    void fetch(`${API_BASE}/${encodeURIComponent('trace-page-shots')}`, {
       method: 'DELETE',
       headers: authHeaders(),
     }).catch(() => { /* 删除失败不影响使用 */ });

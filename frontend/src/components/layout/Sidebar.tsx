@@ -3,11 +3,12 @@ import { NavLink, useNavigate } from 'react-router-dom';
 import {
   LayoutDashboard, ListOrdered, BookA, Workflow, Network, GitCommitHorizontal,
   Layers, Rocket, BookOpenText, Layers3, Code2,
-  PanelLeftClose, PanelLeftOpen, FolderKanban, ChevronDown, Check,
+  PanelLeftClose, PanelLeftOpen, FolderKanban, ChevronDown, Check, ScanSearch,
   type LucideIcon,
 } from 'lucide-react';
 import { useUIStore } from '@/stores/ui';
 import { getProjectScope, listProjectSummaries } from '@/lib/project';
+import { runInspection } from '@/lib/knowledge';
 import { PROJECTS_CHANGED_EVENT } from '@/lib/projectStore';
 import { cn } from '@/lib/utils';
 
@@ -17,7 +18,7 @@ interface NavItem {
   label: string;
   icon: LucideIcon;
   /** 右侧数量角标来源 */
-  count?: 'interfaces' | 'changes' | 'runbooks' | 'glossary' | 'code';
+  count?: 'interfaces' | 'changes' | 'runbooks' | 'glossary' | 'code' | 'inspect';
 }
 
 const NAV_GROUPS: Array<{ label: string; items: NavItem[] }> = [
@@ -50,7 +51,10 @@ const NAV_GROUPS: Array<{ label: string; items: NavItem[] }> = [
   },
   {
     label: '运维',
-    items: [{ suffix: '/ops', label: '运维手册', icon: BookOpenText, count: 'runbooks' }],
+    items: [
+      { suffix: '/ops', label: '运维手册', icon: BookOpenText, count: 'runbooks' },
+      { suffix: '/inspect', label: '档案巡检', icon: ScanSearch, count: 'inspect' },
+    ],
   },
 ];
 
@@ -104,6 +108,7 @@ export function Sidebar({ code }: { code: string | null }) {
     if (key === 'changes') return scope.changes.length;
     if (key === 'runbooks') return scope.runbooks.length;
     if (key === 'code') return project?.codeEvidence?.length ?? 0;
+    if (key === 'inspect') return code ? runInspection(code).length : undefined;
     return project?.glossary?.length ?? 0;
   };
 

@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.trace.system.mapper.RoleToolPermissionMapper">
+
+    <!-- PostgreSQL 会把未加引号的别名折叠为小写，resultType=map 时 key 必须是双引号保留的驼峰名 -->
+    <select id="listAll" resultType="map">
+        SELECT role,
+               tool_name AS "toolName",
+               allowed,
+               to_char(update_time, 'YYYY-MM-DD HH24:MI:SS') AS "updateTime"
+        FROM role_tool_permission
+        ORDER BY tool_name ASC, role ASC
+    </select>
+
+    <insert id="upsertBatch">
+        INSERT INTO role_tool_permission (role, tool_name, allowed, update_time)
+        VALUES
+        <foreach collection="items" item="it" separator=",">
+            (#{it.role}, #{it.toolName}, #{it.allowed}, CURRENT_TIMESTAMP)
+        </foreach>
+        ON CONFLICT (role, tool_name) DO UPDATE
+        SET allowed = EXCLUDED.allowed,
+            update_time = CURRENT_TIMESTAMP
+    </insert>
+</mapper>

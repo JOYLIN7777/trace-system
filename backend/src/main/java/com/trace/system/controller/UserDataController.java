@@ -50,6 +50,18 @@ public class UserDataController {
     }
 
     /**
+     * 读取单个数据项（前端关键写操作落库后的回读校验用）。
+     *
+     * @param key 存储键
+     * @return 数据项；不存在时 data 为 null
+     */
+    @GetMapping("/{key}")
+    @Operation(summary = "读取单个数据项（回读校验）")
+    public Result<UserDataItem> get(@PathVariable("key") String key) {
+        return Result.success(userDataService.get(key));
+    }
+
+    /**
      * 保存单个数据项。
      *
      * @param key 存储键

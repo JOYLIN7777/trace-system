@@ -7,7 +7,6 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { WikiPage, WikiSection, WikiEmpty } from '@/components/wiki/WikiPage';
-import { PageShotGallery } from '@/components/features/PageShotGallery';
 import { getProjectScope } from '@/lib/project';
 import { updateProject } from '@/lib/projectStore';
 import { dataTablesFromInspect, inspectDatabase, maskDbUrl } from '@/lib/dbInspect';
@@ -71,6 +70,14 @@ export default function ProjectArchitecture() {
       }
       const idx = (scope.project.frontendPages ?? []).findIndex((pg) => pg.path === p);
       if (idx >= 0) targetId = `page-${idx}`;
+    } else if (open.startsWith('TABLE-')) {
+      let tn = open.slice(6);
+      try {
+        tn = decodeURIComponent(tn);
+      } catch {
+        // 已是解码后的表名，忽略
+      }
+      if (scope.tables.some((t) => t.name === tn)) targetId = `table-${tn}`;
     }
     if (!targetId) return;
     const timer = window.setTimeout(() => {
@@ -184,7 +191,6 @@ export default function ProjectArchitecture() {
     { id: 'layers', label: '技术分层' },
     { id: 'adrs', label: '架构决策' },
     { id: 'frontend', label: '前端页面' },
-    { id: 'screenshots', label: '页面截图' },
     { id: 'modules', label: '模块地图' },
     { id: 'tables', label: '数据表' },
     { id: 'code', label: '源码线索' },
@@ -600,15 +606,6 @@ export default function ProjectArchitecture() {
         )}
       </WikiSection>
 
-      {/* 业务功能页面截图 */}
-      <WikiSection
-        id="screenshots"
-        title="页面截图"
-        hint="进入项目内任一业务页面后自动抓取当前视图，按页面归档；可重新抓取或删除"
-      >
-        <PageShotGallery projectCode={code!} />
-      </WikiSection>
-
       {/* 模块地图 */}
       <WikiSection id="modules" title="模块地图" hint={`${modules.length} 个模块 · 点关联接口可直达接口档案`}>
         {modules.length === 0 ? (
@@ -702,7 +699,14 @@ export default function ProjectArchitecture() {
                 const srcLabel =
                   t.source === 'db' ? '数据库' : t.source === 'sql' ? 'SQL 建表' : t.source === 'entity' ? '源码实体' : '人工登记';
                 return (
-                  <tr key={t.name} className="align-top transition-colors hover:bg-muted/20">
+                  <tr
+                    key={t.name}
+                    id={`table-${t.name}`}
+                    className={cn(
+                      'align-top transition-colors hover:bg-muted/20',
+                      focusId === `table-${t.name}` && 'bg-primary/5 ring-2 ring-inset ring-primary/40',
+                    )}
+                  >
                     <td className="whitespace-nowrap px-5 py-3">
                       <button
                         onClick={() => openTable(t)}

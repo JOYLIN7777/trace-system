@@ -3,7 +3,6 @@ import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { ArrowRight, ChevronRight, GitCommitHorizontal, Network, Workflow } from 'lucide-react';
 import { Card } from '@/components/ui/card';
 import { WikiPage, WikiEmpty } from '@/components/wiki/WikiPage';
-import { PageShotGallery } from '@/components/features/PageShotGallery';
 import { getProjectScope } from '@/lib/project';
 import { formatDateTime, cn } from '@/lib/utils';
 
@@ -71,7 +70,6 @@ export default function ProjectFlows() {
         id: `flow-${flow.id}`,
         label: `${String(fi + 1).padStart(2, '0')} ${flow.name}`,
       })),
-      { id: 'flow-screenshots', label: '页面截图' },
     ],
     [flows],
   );
@@ -235,14 +233,6 @@ export default function ProjectFlows() {
           })}
         </div>
       )}
-
-      <section id="flow-screenshots" className="scroll-mt-24 rounded-2xl border bg-card p-5">
-        <div className="mb-3 flex flex-wrap items-center gap-2">
-          <h2 className="text-[15px] font-semibold">业务功能页面截图</h2>
-          <span className="text-[11px] text-muted-foreground">进入各业务页面后自动抓取，点缩略图看大图</span>
-        </div>
-        <PageShotGallery projectCode={code} />
-      </section>
 
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-muted/30 p-4">
         <div className="text-[13px] text-muted-foreground">链路里的每个环节都能在接口档案里查到业务规则与字段字典。</div>

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
-  Bot, CheckCircle2, Database, ExternalLink, Loader2, Pencil, Plus, Star, Trash2, XCircle, Zap, ShieldCheck,
+  Bot, CheckCircle2, Database, ExternalLink, HelpCircle, Loader2, Pencil, Plus, Star, Trash2, XCircle, Zap, ShieldCheck,
 } from 'lucide-react';
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription,
@@ -21,7 +21,6 @@ import {
   describeEmbeddingSource, ragStats, ragTest, syncProjectRag, syncAllRag,
   type RagUserConfig, type RagStats,
 } from '@/lib/rag';
-import { TOOL_PERMISSIONS } from '@/lib/toolPermissions';
 import { cn } from '@/lib/utils';
 
 /** 管理员新增/编辑模型配置的表单草稿（编辑时 apiKey 留空表示不修改原 Key） */
@@ -34,6 +33,15 @@ interface ModelDraft {
   apiKey: string;
   enabled: boolean;
   isDefault: boolean;
+}
+
+/** 字段说明小问号：鼠标悬停显示说明，不再用括号堆在标签后面 */
+function HintIcon({ text }: { text: string }) {
+  return (
+    <span className="inline-flex cursor-help items-center align-middle text-muted-foreground/70 transition-colors hover:text-foreground" title={text}>
+      <HelpCircle className="h-3 w-3" />
+    </span>
+  );
 }
 
 function newModelDraft(provider: AgentProvider = 'deepseek'): ModelDraft {
@@ -383,7 +391,7 @@ export function AgentSettingsForm({
       <div className="space-y-2.5">
         <div className="flex items-center justify-between gap-2">
           <span className="inline-flex items-center gap-1.5 text-xs font-semibold">
-            <Bot className="h-3.5 w-3.5 text-primary" /> 模型配置（后端托管）
+            <Bot className="h-3.5 w-3.5 text-primary" /> 模型配置
           </span>
           <Button
             variant="outline"
@@ -396,7 +404,7 @@ export function AgentSettingsForm({
           </Button>
         </div>
         <p className="text-[11px] leading-5 text-muted-foreground">
-          API Key 由后端加密保存（AES-256-GCM），不再下发到浏览器；对话请求走后端代理，前端只记录“当前选中的模型”。
+          API Key 由后端加密保存，不再下发到浏览器；对话请求走后端代理，前端只记录“当前选中的模型”。
           已启用的模型登录用户可在助手头部切换，熔断或不可用时后端自动回退到其它健康模型。
         </p>
 
@@ -414,7 +422,7 @@ export function AgentSettingsForm({
                 <span className="min-w-0 flex-1">
                   检测到浏览器里还保留着旧版模型配置：
                   <span className="font-medium">{PROVIDERS[legacy.provider]?.label ?? legacy.provider} · {legacy.model}</span>
-                  <span className="text-muted-foreground">（Key {legacyMasked}，{legacy.baseUrl}）</span>
+                  <span className="text-muted-foreground">Key {legacyMasked} · {legacy.baseUrl}</span>
                   。写入数据库后所有用户都能用，不用重新填 Key。
                 </span>
                 <Button
@@ -542,7 +550,7 @@ export function AgentSettingsForm({
               </button>
             </div>
             <div>
-              <div className="mb-1 text-[11px] text-muted-foreground">配置名称（显示在助手头部，可留空默认用模型名）</div>
+              <div className="mb-1 flex items-center gap-1 text-[11px] text-muted-foreground">配置名称 <HintIcon text="显示在助手头部，留空默认用模型名" /></div>
               <Input
                 value={editing.name}
                 onChange={(e) => setEditing({ ...editing, name: e.target.value })}
@@ -582,7 +590,7 @@ export function AgentSettingsForm({
             </div>
             <div className="grid gap-2 sm:grid-cols-2">
               <div>
-                <div className="mb-1 text-[11px] text-muted-foreground">Base URL（OpenAI 兼容地址）</div>
+                <div className="mb-1 flex items-center gap-1 text-[11px] text-muted-foreground">Base URL <HintIcon text="OpenAI 兼容接口地址" /></div>
                 <Input
                   value={editing.baseUrl}
                   onChange={(e) => setEditing({ ...editing, baseUrl: e.target.value })}
@@ -602,7 +610,7 @@ export function AgentSettingsForm({
             </div>
             <div>
               <div className="mb-1 text-[11px] text-muted-foreground">
-                API Key{editing.id ? '（留空表示不修改原 Key）' : ''}
+                API Key {editing.id && <HintIcon text="留空表示不修改原 Key" />}
               </div>
               <Input
                 type="password"
@@ -621,7 +629,7 @@ export function AgentSettingsForm({
                   onChange={(e) => setEditing({ ...editing, enabled: e.target.checked })}
                   className="h-3.5 w-3.5 accent-[hsl(var(--primary))]"
                 />
-                启用（登录用户可在助手中选择）
+                启用 <HintIcon text="登录用户可在助手中选择已启用的模型" />
               </label>
               <label className="inline-flex cursor-pointer items-center gap-1.5">
                 <input
@@ -673,19 +681,19 @@ export function AgentSettingsForm({
       <div className="space-y-3 rounded-lg border bg-muted/20 p-3.5">
         <div className="flex items-center justify-between gap-2">
           <span className="inline-flex items-center gap-1.5 text-xs font-semibold">
-            <Database className="h-3.5 w-3.5 text-primary" /> 向量检索（RAG）
+            <Database className="h-3.5 w-3.5 text-primary" /> 向量检索
           </span>
           <Badge variant={embeddingReady ? 'default' : 'outline'} className="px-1.5 py-0 text-[10px]">
             {embeddingReady ? '已启用' : '未启用'}
           </Badge>
         </div>
         <p className="text-[11px] leading-5 text-muted-foreground">
-          把项目档案写入 pgvector 向量库，问答和智能体检索会做语义召回（与关键词混合排序）。
-          下方独立配置留空时，由后端自动回退复用对话模型服务商的 Key（DashScope / OpenAI / 混元支持 /embeddings；DeepSeek 不支持，需要单独填写）。
+          把项目档案与源码切块写入 pgvector 向量库，问答和智能体检索会做语义召回，与关键词、结构化精确命中混合排序。
+          下方独立配置留空时，由后端自动回退复用对话模型服务商的 Key；DashScope、OpenAI、混元支持 /embeddings，DeepSeek 不支持，需要单独填写。
           {embeddingReady && <span className="ml-1 text-foreground/70">当前来源：{embeddingSource.label}。</span>}
         </p>
         <div>
-          <div className="mb-1.5 text-[11px] font-medium text-muted-foreground">向量服务商（独立配置，可留空）</div>
+          <div className="mb-1.5 flex items-center gap-1 text-[11px] font-medium text-muted-foreground">向量服务商 <HintIcon text="独立配置，可留空；留空时自动回退复用对话模型 Key" /></div>
           <Select
             value={rag.provider}
             onChange={(e) => {
@@ -722,7 +730,7 @@ export function AgentSettingsForm({
           type="password"
           value={rag.apiKey}
           onChange={(e) => setRag({ ...rag, apiKey: e.target.value })}
-          placeholder="Embedding API Key（留空则复用对话模型 Key）"
+          placeholder="Embedding API Key，留空复用对话模型 Key"
           className="h-8 font-mono text-[11px]"
           autoComplete="new-password"
         />
@@ -760,13 +768,13 @@ export function AgentSettingsForm({
           </Button>
         </div>
         {ragProgress && (
-          <p className="text-[11px] leading-5 text-primary">{ragProgress}（增量同步：只对新增/改动的内容调用 Embedding，未变化的分块直接复用已有向量）</p>
+          <p className="text-[11px] leading-5 text-primary">{ragProgress} · 增量同步：只对新增/改动的内容调用 Embedding，未变化的分块直接复用已有向量</p>
         )}
         {stats && (
           <p className="text-[11px] leading-5 text-muted-foreground">
             向量库共 {stats.total} 个分块
             {projectCode ? `，当前项目 ${currentChunks} 个` : ''}
-            {stats.projects.length > 0 ? `（${stats.projects.map((p) => `${p.projectCode} ${p.chunks}`).join('、')}）` : ''}
+            {stats.projects.length > 0 ? `，分布：${stats.projects.map((p) => `${p.projectCode} ${p.chunks}`).join('、')}` : ''}
             {' · '}服务端默认模型：{stats.embeddingConfigured ? stats.model : '未配置'}
           </p>
         )}
@@ -783,52 +791,10 @@ export function AgentSettingsForm({
         )}
       </div>
 
-      {/* 工具权限注册表（按角色限制可用工具） */}
-      <div className="rounded-lg border bg-muted/20 p-3">
-        <div className="flex items-center gap-2 text-[13px] font-semibold">
-          <ShieldCheck className="h-3.5 w-3.5 text-primary" /> 工具权限注册表
-        </div>
-        <p className="mt-1 text-[11px] leading-5 text-muted-foreground">
-          按登录角色限制智能体可调用的工具：普通用户仅可使用只读查询类工具；写入项目档案（save_project_analysis）仅管理员可用，且仍需用户在提问时二次确认授权。
-          前端按角色过滤工具定义并在执行前校验，后端代理会按同名注册表再过滤一次兜底。
-        </p>
-        <div className="mt-2 overflow-hidden rounded-md border bg-card">
-          <table className="w-full text-left">
-            <thead className="border-b bg-muted/40 text-[10.5px] text-muted-foreground">
-              <tr>
-                <th className="px-2.5 py-1.5 font-medium">工具</th>
-                <th className="px-2.5 py-1.5 font-medium">类型</th>
-                <th className="px-2.5 py-1.5 font-medium">管理员</th>
-                <th className="px-2.5 py-1.5 font-medium">普通用户</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y text-[11px]">
-              {TOOL_PERMISSIONS.map((p) => (
-                <tr key={p.name}>
-                  <td className="px-2.5 py-1.5">
-                    <span className="font-medium">{p.label}</span>
-                    <span className="ml-1.5 font-mono text-[10px] text-muted-foreground">{p.name}</span>
-                  </td>
-                  <td className="px-2.5 py-1.5">
-                    <Badge variant={p.write ? 'destructive' : 'secondary'} className="px-1.5 py-0 text-[10px]">
-                      {p.write ? '写入' : '只读'}
-                    </Badge>
-                  </td>
-                  <td className="px-2.5 py-1.5">
-                    {p.roles.includes('admin')
-                      ? <CheckCircle2 className="h-3 w-3 text-emerald-600" />
-                      : <XCircle className="h-3 w-3 text-muted-foreground" />}
-                  </td>
-                  <td className="px-2.5 py-1.5">
-                    {p.roles.includes('user')
-                      ? <CheckCircle2 className="h-3 w-3 text-emerald-600" />
-                      : <XCircle className="h-3 w-3 text-muted-foreground" />}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+      {/* 工具权限已统一到「权限管理」页签 */}
+      <div className="flex items-center gap-1.5 rounded-lg border border-dashed px-3 py-2 text-[11px] leading-5 text-muted-foreground">
+        <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-primary" />
+        工具权限已统一到「系统维护 → 权限管理」页签，按角色控制每个工具能否被智能体调用。
       </div>
 
       {/* 自动跳转开关（浏览器端偏好） */}
@@ -883,7 +849,7 @@ export function AgentSettingsDialog({
         <DialogHeader className="shrink-0 border-b p-5 pb-4">
           <DialogTitle className="text-base">智能体设置</DialogTitle>
           <DialogDescription className="text-xs leading-5">
-            接入真实大模型（OpenAI 兼容协议，支持工具调用）。模型与 API Key 由管理员在此维护，加密保存在服务端数据库，所有登录用户共用；请勿将后端暴露到公网。
+            接入真实大模型，OpenAI 兼容协议，支持工具调用。模型与 API Key 由管理员在此维护，加密保存在服务端数据库，所有登录用户共用；请勿将后端暴露到公网。
           </DialogDescription>
         </DialogHeader>
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-5">

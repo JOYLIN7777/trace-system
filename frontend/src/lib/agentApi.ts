@@ -394,16 +394,43 @@ export async function fetchAgentUsageStats(days = 30): Promise<AgentUsageStats> 
   return agentFetch<AgentUsageStats>(`/api/v1/agent/usage/stats?days=${encodeURIComponent(String(days))}`);
 }
 
-/** 工具权限注册表项（后端 /api/v1/agent/tools 返回） */
+/** 工具权限矩阵项（后端 /api/v1/agent/tools 与 /api/v1/agent/tool-permissions 返回） */
 export interface AgentToolPermissionInfo {
   name: string;
   label: string;
   write: boolean;
+  /** 允许使用的角色（由 user / admin 派生） */
   roles: string[];
+  /** 普通用户是否允许 */
+  user?: boolean;
+  /** 管理员是否允许 */
+  admin?: boolean;
 }
 
-/** 拉取服务端工具权限注册表（登录用户可读） */
+/** 拉取服务端工具权限矩阵（登录用户可读，数据库驱动） */
 export async function fetchToolPermissions(): Promise<AgentToolPermissionInfo[]> {
   const list = await agentFetch<AgentToolPermissionInfo[]>('/api/v1/agent/tools');
+  return Array.isArray(list) ? list : [];
+}
+
+/** 拉取服务端工具权限矩阵（管理员编辑用） */
+export async function fetchToolPermissionMatrix(): Promise<AgentToolPermissionInfo[]> {
+  const list = await agentFetch<AgentToolPermissionInfo[]>('/api/v1/agent/tool-permissions');
+  return Array.isArray(list) ? list : [];
+}
+
+/** 保存权限矩阵的单项 */
+export interface AgentToolPermissionSaveItem {
+  name: string;
+  user: boolean;
+  admin: boolean;
+}
+
+/** 保存工具权限矩阵（管理员；保存后立即对所有用户生效） */
+export async function saveToolPermissions(items: AgentToolPermissionSaveItem[]): Promise<AgentToolPermissionInfo[]> {
+  const list = await agentFetch<AgentToolPermissionInfo[]>('/api/v1/agent/tool-permissions', {
+    method: 'PUT',
+    body: JSON.stringify({ items }),
+  });
   return Array.isArray(list) ? list : [];
 }

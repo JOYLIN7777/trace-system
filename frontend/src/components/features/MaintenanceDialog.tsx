@@ -17,11 +17,12 @@ import { ragStats, syncAllRag, describeEmbeddingSource, type RagStats } from '@/
 import { loadAgentConfig } from '@/lib/agent';
 import { AgentSettingsForm } from '@/components/features/AgentSettingsDialog';
 import { AgentUsagePanel } from '@/components/features/AgentUsagePanel';
+import { ToolPermissionPanel } from '@/components/features/ToolPermissionPanel';
 import { cn } from '@/lib/utils';
 
-export type MaintenanceTab = 'account' | 'users' | 'agent' | 'usage' | 'system';
+export type MaintenanceTab = 'account' | 'users' | 'agent' | 'perms' | 'usage' | 'system';
 
-/** 系统维护与账号设置：修改密码、用户管理（管理员）、智能体设置（管理员）、用量统计（管理员）、系统状态（管理员） */
+/** 系统维护与账号设置：修改密码、用户管理（管理员）、智能体设置（管理员）、权限管理（管理员）、用量统计（管理员）、系统状态（管理员） */
 export function MaintenanceDialog({
   open,
   onOpenChange,
@@ -234,6 +235,7 @@ export function MaintenanceDialog({
     { key: 'account', label: '账号安全', icon: KeyRound },
     { key: 'users', label: '用户管理', icon: Users, hidden: !isAdmin },
     { key: 'agent', label: '智能体设置', icon: Bot, hidden: !isAdmin },
+    { key: 'perms', label: '权限管理', icon: ShieldCheck, hidden: !isAdmin },
     { key: 'usage', label: '用量统计', icon: BarChart3, hidden: !isAdmin },
     { key: 'system', label: '系统状态', icon: ServerCog, hidden: !isAdmin },
   ];
@@ -256,9 +258,9 @@ export function MaintenanceDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-6 pb-6 pt-4">
-          {/* 页签 */}
-          <div className="mb-5 flex gap-1 rounded-lg bg-muted p-1">
+        {/* 页签固定在标题栏下方，不随内容滚动 */}
+        <div className="flex shrink-0 gap-1 border-b bg-card px-6 py-3">
+          <div className="flex min-w-0 flex-1 gap-1 overflow-x-auto rounded-lg bg-muted p-1">
             {tabs.filter((t) => !t.hidden).map((t) => {
               const Icon = t.icon;
               return (
@@ -266,16 +268,18 @@ export function MaintenanceDialog({
                   key={t.key}
                   onClick={() => setTab(t.key)}
                   className={cn(
-                    'flex flex-1 items-center justify-center gap-1.5 rounded-md py-2 text-[13px] font-medium transition-colors',
+                    'flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-2 py-2 text-[12px] font-medium transition-colors',
                     tab === t.key ? 'bg-card text-foreground shadow-soft' : 'text-muted-foreground hover:text-foreground',
                   )}
                 >
-                  <Icon className="h-3.5 w-3.5" /> {t.label}
+                  <Icon className="h-3.5 w-3.5 shrink-0" /> {t.label}
                 </button>
               );
             })}
           </div>
+        </div>
 
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-6 pb-6 pt-4">
           {/* 账号安全 */}
           {tab === 'account' && (
             <div className="space-y-5">
@@ -304,8 +308,8 @@ export function MaintenanceDialog({
                     <Input id="pwd-old" type="password" value={oldPwd} onChange={(e) => setOldPwd(e.target.value)} autoComplete="current-password" className="h-9 text-[13px]" />
                   </div>
                   <div className="space-y-1.5">
-                    <label className="text-[12px] text-muted-foreground" htmlFor="pwd-new">新密码（至少 6 位）</label>
-                    <Input id="pwd-new" type="password" value={newPwd} onChange={(e) => setNewPwd(e.target.value)} autoComplete="new-password" className="h-9 text-[13px]" />
+                    <label className="text-[12px] text-muted-foreground" htmlFor="pwd-new">新密码</label>
+                    <Input id="pwd-new" type="password" value={newPwd} onChange={(e) => setNewPwd(e.target.value)} autoComplete="new-password" placeholder="至少 6 位" className="h-9 text-[13px]" />
                   </div>
                   <div className="space-y-1.5">
                     <label className="text-[12px] text-muted-foreground" htmlFor="pwd-confirm">确认新密码</label>
@@ -331,16 +335,16 @@ export function MaintenanceDialog({
                 </div>
                 <div className="grid gap-3 sm:grid-cols-2">
                   <div className="space-y-1.5">
-                    <label className="text-[12px] text-muted-foreground" htmlFor="nu-name">用户名（字母/数字/_/-，2~32位）</label>
-                    <Input id="nu-name" value={newUsername} onChange={(e) => setNewUsername(e.target.value)} placeholder="如 zhangsan" className="h-9 text-[13px]" />
+                    <label className="text-[12px] text-muted-foreground" htmlFor="nu-name">用户名</label>
+                    <Input id="nu-name" value={newUsername} onChange={(e) => setNewUsername(e.target.value)} placeholder="字母/数字/_/-，2~32位" className="h-9 text-[13px]" />
                   </div>
                   <div className="space-y-1.5">
                     <label className="text-[12px] text-muted-foreground" htmlFor="nu-display">显示名称</label>
                     <Input id="nu-display" value={newDisplayName} onChange={(e) => setNewDisplayName(e.target.value)} placeholder="如 张三" className="h-9 text-[13px]" />
                   </div>
                   <div className="space-y-1.5">
-                    <label className="text-[12px] text-muted-foreground" htmlFor="nu-pwd">初始密码（至少 6 位）</label>
-                    <Input id="nu-pwd" type="password" value={newUserPwd} onChange={(e) => setNewUserPwd(e.target.value)} autoComplete="new-password" className="h-9 text-[13px]" />
+                    <label className="text-[12px] text-muted-foreground" htmlFor="nu-pwd">初始密码</label>
+                    <Input id="nu-pwd" type="password" value={newUserPwd} onChange={(e) => setNewUserPwd(e.target.value)} autoComplete="new-password" placeholder="至少 6 位" className="h-9 text-[13px]" />
                   </div>
                   <div className="space-y-1.5">
                     <label className="text-[12px] text-muted-foreground" htmlFor="nu-role">角色</label>
@@ -508,6 +512,9 @@ export function MaintenanceDialog({
               />
             </div>
           )}
+
+          {/* 权限管理（仅管理员） */}
+          {tab === 'perms' && isAdmin && <ToolPermissionPanel />}
 
           {/* 用量统计（仅管理员） */}
           {tab === 'usage' && isAdmin && <AgentUsagePanel />}

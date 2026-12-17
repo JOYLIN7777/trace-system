@@ -201,7 +201,7 @@ export function getProjectScope(code: string | undefined): ProjectScope | null {
   return {
     ...baseScope,
     guideSteps: buildGenericGuide(project, baseScope),
-    selfChecks: [],
+    selfChecks: project.selfChecks ?? [],
   };
 }
 

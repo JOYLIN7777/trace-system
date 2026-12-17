@@ -6,7 +6,6 @@ import type {
   ProjectArchive, ArchiveStatus, ModuleItem, AdrItem, ArchitectureChain, FrontendPageArchive,
   InterfaceArchive, ChangeRecord, OpsRunbook, BusinessFlow, CodeEvidence, DataTableArchive, ProjectDbConfig,
 } from '@/types';
-import { clearProjectShots } from '@/lib/pageShots';
 
 const STORAGE_KEY = 'trace-user-projects';
 
@@ -265,7 +264,6 @@ export function deleteProject(code: string) {
         if (changed) localStorage.setItem('trace-ai-scroll', JSON.stringify(obj));
       }
     }
-    clearProjectShots(code);
   } catch {
     // 存储不可用时忽略
   }

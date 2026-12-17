@@ -9,11 +9,13 @@ import com.trace.system.dto.agent.AgentMessageResp;
 import com.trace.system.dto.agent.AgentSessionReq;
 import com.trace.system.dto.agent.AgentSessionResp;
 import com.trace.system.dto.agent.AgentUsageStatsResp;
+import com.trace.system.dto.agent.ToolPermissionSaveReq;
 import com.trace.system.exception.BusinessException;
 import com.trace.system.security.AuthContext;
 import com.trace.system.service.AgentChatService;
 import com.trace.system.service.AgentModelService;
 import com.trace.system.service.ToolPermissionRegistry;
+import com.trace.system.service.ToolPermissionService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
@@ -50,6 +52,8 @@ import java.util.Map;
 public class AgentChatController {
 
     private final AgentChatService agentChatService;
+
+    private final ToolPermissionService toolPermissionService;
 
     /**
      * 当前用户在某项目下的会话列表。
@@ -196,9 +200,34 @@ public class AgentChatController {
      * @return 注册表列表
      */
     @GetMapping("/tools")
-    @Operation(summary = "工具权限注册表（登录用户）")
+    @Operation(summary = "工具权限矩阵（登录用户，数据库驱动）")
     public Result<List<Map<String, Object>>> toolPermissions() {
-        return Result.success(ToolPermissionRegistry.describe());
+        return Result.success(toolPermissionService.describe());
+    }
+
+    /**
+     * 工具权限矩阵（管理员编辑用）：与 /tools 返回结构一致，供「系统维护 → 权限管理」页签读取。
+     *
+     * @return 权限矩阵列表
+     */
+    @GetMapping("/tool-permissions")
+    @Operation(summary = "工具权限矩阵（管理员读取）")
+    public Result<List<Map<String, Object>>> getToolPermissions() {
+        requireAdmin("仅管理员可查看工具权限矩阵");
+        return Result.success(toolPermissionService.describe());
+    }
+
+    /**
+     * 保存工具权限矩阵（管理员）：按角色设置每个工具是否允许调用，保存后立即对所有用户生效。
+     *
+     * @param req 权限项列表
+     * @return 保存后的权限矩阵
+     */
+    @PutMapping("/tool-permissions")
+    @Operation(summary = "保存工具权限矩阵（管理员）")
+    public Result<List<Map<String, Object>>> saveToolPermissions(@RequestBody ToolPermissionSaveReq req) {
+        requireAdmin("仅管理员可修改工具权限");
+        return Result.success("工具权限已保存，立即生效", toolPermissionService.save(req == null ? null : req.getItems()));
     }
 
     private void requireAdmin(String message) {
