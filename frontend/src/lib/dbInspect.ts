@@ -24,6 +24,7 @@ export interface DbInspectTable {
   name: string;
   comment: string;
   columns?: number;
+  fields?: Array<{ name: string; type: string; comment?: string; primaryKey?: boolean; nullable?: boolean }>;
 }
 
 export interface DbInspectResp {
@@ -277,6 +278,13 @@ export function dataTablesFromInspect(resp: DbInspectResp, owner = ''): DataTabl
     owner,
     source: 'db' as const,
     columns: t.columns,
+    fields: (t.fields ?? []).map((f) => ({
+      name: f.name,
+      type: f.type,
+      desc: f.comment || '',
+      primaryKey: f.primaryKey,
+      nullable: f.nullable,
+    })),
   }));
 }
 

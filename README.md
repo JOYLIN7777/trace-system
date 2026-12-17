@@ -126,11 +126,11 @@ docker compose logs -f trace-backend
 
 | 服务 | 容器 | 端口 | 说明 |
 |---|---|---|---|
-| `trace-db` | pgvector/pgvector:pg16 | 仅内网 5432 | 库 `trace_system`，账号 postgres/postgres，数据卷 `trace_pgdata`；Flyway V1 档案表 / V2 同步表 / V3 pgvector 向量表 |
-| `trace-backend` | eclipse-temurin:17-jre | 8080 | Spring Boot（`prod` profile），启动时 Flyway 自动建表；`EMBEDDING_API_KEY / EMBEDDING_BASE_URL / EMBEDDING_MODEL / EMBEDDING_DIMENSIONS` 可选配置默认向量模型 |
-| `trace-frontend` | nginx:1.27-alpine | 8088 | 静态站点 + SPA 回退 + `/api/` 反代后端 + `/llm/*` 大模型代理 |
+| `trace-db` | pgvector/pgvector:pg16 | 仅内网 5432 | 库 `trace_system`，账号 postgres/postgres，数据卷 `trace_pgdata`；Flyway V1 档案表 / V2 同步表 / V3 pgvector 向量表 / V4 用户表 / V5 智能体会话与模型表 |
+| `trace-backend` | eclipse-temurin:17-jre | 宿主机 `18088` → 容器 `8080` | Spring Boot（`prod` profile），启动时 Flyway 自动建表；`EMBEDDING_API_KEY / EMBEDDING_BASE_URL / EMBEDDING_MODEL / EMBEDDING_DIMENSIONS` 可选配置默认向量模型；`AGENT_SECRET` 为模型 API Key 加密密钥；镜像内含 `svn` 客户端用于 SVN 地址导入。宿主机 8080 常被本机其它 Java 服务占用，故默认映射 18088，可用 `.env` 的 `TRACE_BACKEND_PORT` 覆盖 |
+| `trace-frontend` | nginx:1.27-alpine | 8088 | 静态站点 + SPA 回退 + `/api/` 反代后端（关闭缓冲，支持 SSE 流式）+ 旧版 `/llm/*` 兼容代理 |
 
-访问：前端 http://localhost:8088 ，后端接口文档 http://localhost:8080/swagger-ui.html
+访问：前端 http://localhost:8088 ，后端接口文档 http://localhost:18088/swagger-ui.html（本地开发直接 `mvn spring-boot:run` 时仍是 8080）
 
 - 停止：`docker compose down`（保留数据）；清空数据：`docker compose down -v`
 - 修改镜像源：编辑 `.env` 里的 `NODE_IMAGE / NGINX_IMAGE / MAVEN_IMAGE / JRE_IMAGE / POSTGRES_IMAGE / NPM_REGISTRY`（`.env.example` 提供了 `docker.m.daocloud.io` 与 `docker.1ms.run` 两套国内镜像写法）
@@ -435,6 +435,66 @@ cd backend && mvn -DskipTests compile   # 已通过
 ### 验证
 - 新增 `smoke16.ts`（12 项）验证推理段拆分、提示词新规、提交分页拉全（100+37）、伪链路过滤；`smoke9` 断言改为「自动导入不再伪造业务链路」。全量 10 个脚本 167 项全过。`smoke_import` 仍受 GitHub 匿名限流影响，与代码无关。
 - `npm run build` 通过，Docker 重建部署，8088 `/login` 200，产物含「推理过程」「SVN 工作副本导入」「全部提交记录」「页面清单伪装成链路」。
+
+## 第十七轮新增：项目清理、业务链路层级、页面截图、数据表字段与 MyBatis 收敛
+
+### 删除项目后的残留清理
+- `deleteProject()` 除了项目、档案外，同步清理 `trace-ai-chat-v1:<code>` 助手对话、`trace-ai-scroll` 中该项目的滚动位置、`trace-page-shots` 中该项目的页面截图；同编码以另一种方式重新导入时不会串到旧聊天记录。其他项目的数据不受影响。
+
+### 业务链路改为「阶段 → 环节」层级树
+- 用户反馈“业务链路不应该是一条线，是有层级关系的”，不再用抽象选项反复确认，直接改出效果：`ProjectFlows` 主干由横向节点改为阶段分组的层级树——阶段节点带竖线脉络，每个阶段下面是该阶段的环节卡片（保留原始序号，点卡片在下方展开详细说明与接口/变更跳转）。
+- 新增 `inferStage()` / `groupByStage()`：按「触发 → 校验 → 检索 → 处理 → 存储 → 生成 → 输出」固定顺序归组，环节仍按原始 `index` 展示，右侧目录增加「页面截图」锚点。
+
+### 业务功能页面截图（自动抓取）
+- 用户选择截图来源「自动抓取」：新增 `lib/pageShots.ts`，进入项目内任一页面 1.2 秒后自动抓取主内容区，压缩到 960px 宽、JPEG 0.72 后按「项目 + 路由」存入 `trace-page-shots`，经 `flushNow` 同步服务端；同一路由 7 天内不重复抓取。
+- 带 `data-shot-ignore` 的节点自动排除；新增 `PageShotGallery` 组件（缩略图/大图预览/重新抓取/删除），挂在「系统架构 → 页面截图」和「业务链路 → 业务功能页面截图」两处。截图失败静默跳过，不影响业务页面。
+
+### 数据表字段与编辑
+- 后端 `DbInspectService` 连库巡检时增加 PostgreSQL / MySQL 字段明细查询（字段名、类型、注释、主键、可空），`DbTableInfo.fields` → 前端 `TableFieldArchive[]`。
+- 系统架构页表名可点击打开「字段档案」弹框；管理员可新增/编辑数据表，字段按「名称|类型|描述」逐行登记，保存后 `updateProject` + `flushNow` 立即写库；非管理员只读。
+
+### GitHub 导入的前端识别
+- `frontendPriority()` 优先读取 `App.tsx` / `main.tsx` 与 router/routes/menu/nav/sidebar 入口，其次 API 封装、再普通 tsx/jsx/vue，避免 `frontend-react` 下大量页面把真正的路由文件挤出读取窗口。
+- GitHub 导入前端文件上限 80 → 300，Controller 40 / DTO 240 / 代码证据 120 不变；冒烟用 320 个干扰页面 + 1 个 `frontend-react/src/App.tsx` 验证仍能识别 `/dashboard` 等路由。
+
+### 后端 SQL 收敛到 mapper-xml
+- 新建 `SystemUserMapper`、`UserDataStoreMapper`、`KnowledgeChunkMapper` 三个接口与对应 `resources/mapper/*.xml`，`AuthService`、`UserDataService`、`RagService` 全部改为 Mapper 调用，服务层不再出现 `JdbcTemplate`。
+- pgvector 的向量写入/余弦检索也迁入 XML：批量 upsert 用 `<foreach>`，复用分块传 `null` 向量并在 `ON CONFLICT` 时保留原向量；`<=>` 用 XML 实体转义。
+- `DbInspectService` 保留 JDBC：连接的是用户在运行时提供的数据源（导入项目的配置文件），无法绑定静态 mapper；系统自身数据表访问已全部走 mapper-xml，服务类注释中已说明。
+
+### 验证
+- 新增 `smoke17.ts`（20 项）验证删除项目清理（聊天/滚动/截图）、阶段分组、GitHub `frontend-react` 路由识别、数据表字段映射、截图归档读写、mapper-xml 存在与服务层无 JdbcTemplate；全量 12 个脚本 206 项全部通过。`npm run build` 与 `mvn -q -DskipTests package` 均通过，Docker 重建部署完成。
+
+## 第十八轮新增：智能体后端托管与SSE代理、会话服务端持久化、多轮消解与推荐追问标记块
+
+> 参考 water-kb-rag 项目的智能体实现（Spring AI + 水文SQL工具链）后按优先级取舍：采纳会话服务端持久化、后端代理与Key托管、熔断/超时/降级/停止落库、短句消解、推荐追问标记块、用量统计、rAF节流与防重、防编造硬约束；不照搬其Spring AI/Reactor、Text2SQL工具、ES/rerank/多租户与会话树fork（与当前前端function-calling + 档案/源码工具体系不匹配）。
+
+### 模型配置后端托管与SSE代理
+- 新增Flyway迁移`V5__agent_chat.sql`：`agent_chat_session`、`agent_chat_message`、`agent_model_config`、`agent_usage_log`四张表（含索引与COMMENT）。
+- 新增`SecretCipher`（AES-256-GCM，密钥由`trace.agent.secret`/环境变量`AGENT_SECRET`派生，格式`enc:v1:<base64>`，无前缀视为历史明文）、`AgentCircuitBreaker`（按模型连续失败3次打开60秒，半开试探）。
+- 新增`AgentModelService`与`AgentModelController`（`/api/v1/agent/models`）：登录用户只能读取已启用模型（不含Key，仅`hasApiKey`/`apiKeyMasked`）；新增/编辑/删除/设默认/测试连接仅管理员；所选模型熔断时自动回退到其他健康启用模型，无可用返回503。
+- 新增`AgentChatService`与`AgentChatController`（`/api/v1/agent`）：`POST /chat/stream`用`StreamingResponseBody` + `java.net.http.HttpClient.sendAsync`透传上游SSE，首包60秒超时，请求带`stream_options.include_usage`（400且含该字段时去掉重试一次），尾部解析`prompt_tokens/completion_tokens/total_tokens`写入`agent_usage_log`；错误写成`data: {"error":{...}}`事件；响应头`X-Accel-Buffering: no`与`X-Agent-Model`等。
+- `EmbeddingService`在无独立Key时回退复用对话模型配置（`fallbackForEmbedding`），前端不再下发复用Key。
+- 前端新增`lib/agentApi.ts`：模型缓存只存非敏感字段（名称/服务商/模型名/Key掩码），选中模型与自动跳转存浏览器；旧版含明文Key的`trace-agent-config`在启动时清理、同步层排除并在服务端残留时异步删除。
+- `lib/agent.ts`的`requestChatCompletion`改走后端`/api/v1/agent/chat/stream`并携带`modelId`，解析delta/tool_calls/usage/error；`runAgent`累计各轮usage返回`AgentUsage`；新增`completeChatOnce`（不带工具的单轮调用），`archiveEnrich.analyzeProjectWithAgent`改为经代理请求，前端不再直连上游模型。
+- 管理端「系统维护 → 智能体设置」改为后端模型CRUD：模型列表（名称/服务商/Key掩码/启用/默认）、新增/编辑（编辑时Key留空不修改）、删除（二次确认）、设为默认、测试连接（已保存模型直接用库中Key）；`AgentSettingsDialog`同步改造。
+
+### 会话与消息服务端持久化、多会话
+- `agent_chat_session`/`agent_chat_message`按「登录用户 + 项目编码」隔离，服务端为唯一数据源；会话支持新建、重命名、删除，切换项目自动加载最近会话，删除项目时清理该项目全部会话（`deleteAgentSessionsByProject`）。
+- 助手头部新增历史会话面板（列表/切换/重命名/删除/新建）与模型切换下拉（仅显示已启用模型）；每次提问与回答（含手动停止/异常时的部分回答）都会落库；旧版本地聊天缓存启动时清理。
+
+### 多轮消解、推荐追问与体验
+- 新增`lib/contextResolver.ts`：`needsContext`（≤6字或≤18字且疑问词开头）、`isEllipticalFollowUp`、`isEnumerationQuestion`、`lastUserTopic`、`augmentQuery`；本地检索时把上一轮问题并入检索词，智能体模式在短句时追加【多轮追问】提示，把上一轮议题显式告知模型。
+- 提示词第11条要求模型用【推荐追问】…【推荐追问结束】标记块输出2~3条追问；`followUps.ts`新增`stripFollowUpBlock`/`parseFollowUps`，流式半成品标记实时隐藏，回答优先使用模型给出的追问、否则规则兜底；正文剥离标记块后再保存。
+- 提示词第6条增强防编造硬约束（档案与源码工具均未查到证据时明确说明，严禁凭通用常识推测项目实现、编造字段/接口/配置/依赖）。
+- 流式增量用`requestAnimationFrame`节流刷新；1.5秒内重复提问防抖；问题超过2000字拦截；消息底部显示耗时与token用量。
+- `nginx.conf`的`/api/`增加`proxy_buffering off`、`proxy_http_version 1.1`与`proxy_read_timeout 300s`，保证SSE流式逐块下发。
+
+### 验证
+- 新增`smoke18.ts`（56项）：推荐追问标记块剥离/解析与流式半成品隐藏、短句消解、模型缓存与配置加载（不含明文Key、旧配置清理）、会话/消息接口路径与参数、提示词防编造与推荐追问要求、对话请求走后端SSE代理（modelId/tools/usage/错误事件）、单轮补全与档案补全不带tools、V5迁移/SecretCipher/代理实现/Nginx关闭缓冲、mapper-xml驼峰别名双引号等检查。
+- 全量12个冒烟脚本（smoke、smoke_agent、smoke9~smoke18）合计243项全部通过；`npm run build`、`mvn -q -DskipTests package`通过；Docker重建后端（含svn客户端）与前端镜像并部署。
+- 部署验证（8088前端 + 18088后端）：Flyway校验5个迁移并应用V5；`/login`、`/projects/water-kb-rag`、`/api/v1/rag/stats`（240分块，项目编码正常）200；创建模型返回`hasApiKey=true`与掩码`sk-****3456`、`/models/all`不含`apiKey`字段、数据库`api_key`为`enc:v1:`密文；会话新建/列表/消息保存与读取/删除均正常；`/api/v1/agent/chat/stream`返回`text/event-stream`并在上游不可达时下发`data: {"error":{"message":"模型服务连接失败：网络不可达","status":502}}`，`agent_usage_log`记入1条失败用量；测试数据已清理。
+- 修复：第十七轮迁移到mapper-xml的`AgentChatMapper / AgentModelConfigMapper / SystemUserMapper / KnowledgeChunkMapper`中驼峰别名未加双引号，PostgreSQL会把`AS userId`折叠为小写`userid`，导致`resultType=map`时Java端`row.get("userId")`取不到值（会话归属校验NPE、模型Key/默认标记读不到、登录密码哈希读不到）。已全部改为双引号保留大小写，并在`smoke18`加回归检查。
 
 ## 已清理的旧文件
 

@@ -93,7 +93,7 @@ export function describeEmbeddingSource(): { configured: boolean; source: 'custo
     return { configured: Boolean(baseUrl), source: 'custom', label: `独立配置 · ${model}` };
   }
   const agent = loadAgentConfig();
-  if (!agent.apiKey.trim()) return { configured: false, source: 'none', label: '未配置' };
+  if (!agent.hasApiKey) return { configured: false, source: 'none', label: '未配置' };
   if (agent.provider === 'deepseek') {
     return { configured: false, source: 'none', label: 'DeepSeek 不支持向量化，请单独配置 Embedding' };
   }
@@ -107,7 +107,15 @@ export function describeEmbeddingSource(): { configured: boolean; source: 'custo
   return { configured: true, source: 'agent', label: `复用 ${preset.label} · ${preset.model}` };
 }
 
-/** 按给定的智能体配置 + 向量独立配置解析 Embedding 配置（供设置弹窗未保存时预览/测试） */
+/** 当前对话模型是否可以复用其 API Key 做向量检索（Key 在后端，由后端自动回退） */
+export function canReuseAgentKey(agent: ReturnType<typeof loadAgentConfig>): boolean {
+  return Boolean(agent.hasApiKey && agent.provider !== 'deepseek');
+}
+
+/**
+ * 按给定的智能体配置 + 向量独立配置解析 Embedding 配置（供设置弹窗未保存时预览/测试）：
+ * 独立配置了 Key 时返回完整配置；否则返回 null，由后端回退复用模型配置的 Key 或环境变量。
+ */
 export function resolveEmbeddingConfigFrom(agent: ReturnType<typeof loadAgentConfig>, user: RagUserConfig): RagEmbeddingConfig | null {
   if (user.apiKey.trim()) {
     const p = RAG_PROVIDERS[user.provider] ?? RAG_PROVIDERS.dashscope;
@@ -116,19 +124,11 @@ export function resolveEmbeddingConfigFrom(agent: ReturnType<typeof loadAgentCon
     if (!baseUrl || !model) return null;
     return { apiKey: user.apiKey.trim(), baseUrl, model, dimensions: 1024 };
   }
-  if (!agent.apiKey.trim()) return null;
-  if (agent.provider === 'deepseek') return null;
-  if (agent.provider === 'custom') {
-    const baseUrl = agent.baseUrl.trim();
-    if (!baseUrl) return null;
-    return { apiKey: agent.apiKey.trim(), baseUrl, model: RAG_PROVIDERS.custom.model, dimensions: 1024 };
-  }
-  const preset = RAG_PROVIDERS[agent.provider as Exclude<AgentProvider, 'deepseek' | 'custom'>];
-  if (!preset) return null;
-  return { apiKey: agent.apiKey.trim(), baseUrl: preset.baseUrl, model: preset.model, dimensions: 1024 };
+  void agent;
+  return null;
 }
 
-/** 解析实际发给后端的 Embedding 配置；未配置返回 null */
+/** 解析实际发给后端的 Embedding 配置；未独立配置返回 null（后端自动回退） */
 export function resolveEmbeddingConfig(): RagEmbeddingConfig | null {
   return resolveEmbeddingConfigFrom(loadAgentConfig(), loadRagUserConfig());
 }
@@ -214,12 +214,13 @@ async function ragFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
   return json.data;
 }
 
-function requireEmbedding(): RagEmbeddingConfig {
+function requireEmbedding(): RagEmbeddingConfig | null {
   const cfg = resolveEmbeddingConfig();
-  if (!cfg) {
-    throw new Error('未配置向量模型（Embedding）：请在智能体设置的「向量检索」里填写 DashScope / OpenAI 等支持 /embeddings 的 API Key');
-  }
-  return cfg;
+  if (cfg) return cfg;
+  // 未单独配置 Embedding 时，后端会回退复用智能体模型配置的 Key（非 deepseek 服务商）或环境变量
+  const agent = loadAgentConfig();
+  if (canReuseAgentKey(agent)) return null;
+  throw new Error('未配置向量模型（Embedding）：请在智能体设置的「向量检索」里填写 API Key，或使用非 DeepSeek 的对话模型自动复用其 Key');
 }
 
 export async function ragStats(projectCode?: string): Promise<RagStats> {

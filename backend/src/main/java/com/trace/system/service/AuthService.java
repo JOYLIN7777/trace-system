@@ -11,10 +11,10 @@ import com.trace.system.dto.auth.UserCreateReq;
 import com.trace.system.dto.auth.UserInfo;
 import com.trace.system.dto.auth.UserUpdateReq;
 import com.trace.system.exception.BusinessException;
+import com.trace.system.mapper.SystemUserMapper;
 import com.trace.system.security.AuthContext.AuthUser;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
@@ -57,7 +57,7 @@ public class AuthService {
     private static final String STATUS_ENABLED = "启用";
     private static final String STATUS_DISABLED = "停用";
 
-    private final JdbcTemplate jdbcTemplate;
+    private final SystemUserMapper systemUserMapper;
     private final AuthProperties authProperties;
     private final ObjectMapper objectMapper;
 
@@ -65,15 +65,13 @@ public class AuthService {
      * 用户表为空时初始化默认管理员账号（admin / 配置的默认密码，默认 admin123）。
      */
     public void ensureDefaultAdmin() {
-        Integer count = jdbcTemplate.queryForObject("SELECT COUNT(1) FROM sys_user", Integer.class);
+        Integer count = systemUserMapper.countAll();
         if (count != null && count > 0) {
             return;
         }
         String password = StringUtils.hasText(authProperties.getDefaultAdminPassword())
                 ? authProperties.getDefaultAdminPassword() : "admin123";
-        jdbcTemplate.update(
-                "INSERT INTO sys_user (username, password_hash, display_name, role, status) VALUES (?, ?, ?, ?, ?)",
-                "admin", hashPassword(password), "系统管理员", ROLE_ADMIN, STATUS_ENABLED);
+        systemUserMapper.insert("admin", hashPassword(password), "系统管理员", ROLE_ADMIN, STATUS_ENABLED);
         log.info("已初始化默认管理员账号 admin（请登录后尽快修改密码）");
     }
 
@@ -90,7 +88,7 @@ public class AuthService {
             throw new BusinessException(ResultCode.AUTH_FAILED.getCode(), "请输入用户名和密码");
         }
         Map<String, Object> row = findRowByUsername(username);
-        if (row == null || !verifyPassword(password, String.valueOf(row.get("password_hash")))) {
+        if (row == null || !verifyPassword(password, String.valueOf(row.get("passwordHash")))) {
             throw new BusinessException(ResultCode.AUTH_FAILED.getCode(), "用户名或密码错误");
         }
         if (!STATUS_ENABLED.equals(String.valueOf(row.get("status")))) {
@@ -173,15 +171,13 @@ public class AuthService {
         if (row == null) {
             throw new BusinessException(ResultCode.DATA_NOT_FOUND.getCode(), "用户不存在");
         }
-        if (!verifyPassword(req.getOldPassword(), String.valueOf(row.get("password_hash")))) {
+        if (!verifyPassword(req.getOldPassword(), String.valueOf(row.get("passwordHash")))) {
             throw new BusinessException(ResultCode.AUTH_FAILED.getCode(), "原密码不正确");
         }
         if (req.getOldPassword().equals(req.getNewPassword())) {
             throw new BusinessException(ResultCode.PARAM_VALIDATE_FAILED.getCode(), "新密码不能与原密码相同");
         }
-        jdbcTemplate.update(
-                "UPDATE sys_user SET password_hash = ?, update_time = CURRENT_TIMESTAMP WHERE id = ?",
-                hashPassword(req.getNewPassword()), userId);
+        systemUserMapper.updatePassword(userId, hashPassword(req.getNewPassword()));
     }
 
     /**
@@ -190,11 +186,7 @@ public class AuthService {
      * @return 用户列表
      */
     public List<UserInfo> listUsers() {
-        List<Map<String, Object>> rows = jdbcTemplate.queryForList(
-                "SELECT id, username, password_hash, display_name, role, status, "
-                        + "to_char(create_time, 'YYYY-MM-DD HH24:MI:SS') AS create_time, "
-                        + "to_char(update_time, 'YYYY-MM-DD HH24:MI:SS') AS update_time "
-                        + "FROM sys_user ORDER BY id");
+        List<Map<String, Object>> rows = systemUserMapper.selectAll();
         List<UserInfo> list = new ArrayList<>();
         for (Map<String, Object> row : rows) {
             list.add(toUserInfo(row));
@@ -221,9 +213,7 @@ public class AuthService {
         String role = normalizeRole(req.getRole());
         String status = normalizeStatus(req.getStatus());
         String displayName = StringUtils.hasText(req.getDisplayName()) ? req.getDisplayName().trim() : username;
-        jdbcTemplate.update(
-                "INSERT INTO sys_user (username, password_hash, display_name, role, status) VALUES (?, ?, ?, ?, ?)",
-                username, hashPassword(req.getPassword()), displayName, role, status);
+        systemUserMapper.insert(username, hashPassword(req.getPassword()), displayName, role, status);
         return toUserInfo(findRowByUsername(username));
     }
 
@@ -243,20 +233,16 @@ public class AuthService {
         String role = req.getRole() != null ? normalizeRole(req.getRole()) : String.valueOf(row.get("role"));
         String status = req.getStatus() != null ? normalizeStatus(req.getStatus()) : String.valueOf(row.get("status"));
         String displayName = req.getDisplayName() != null && StringUtils.hasText(req.getDisplayName())
-                ? req.getDisplayName().trim() : String.valueOf(row.get("display_name"));
+                ? req.getDisplayName().trim() : String.valueOf(row.get("displayName"));
         boolean wasEnabledAdmin = ROLE_ADMIN.equals(String.valueOf(row.get("role"))) && STATUS_ENABLED.equals(String.valueOf(row.get("status")));
         boolean stillEnabledAdmin = ROLE_ADMIN.equals(role) && STATUS_ENABLED.equals(status);
         if (wasEnabledAdmin && !stillEnabledAdmin && countEnabledAdmins() <= 1) {
             throw new BusinessException(ResultCode.BUSINESS_ERROR.getCode(), "至少保留一个启用状态的管理员账号");
         }
-        jdbcTemplate.update(
-                "UPDATE sys_user SET display_name = ?, role = ?, status = ?, update_time = CURRENT_TIMESTAMP WHERE id = ?",
-                displayName, role, status, id);
+        systemUserMapper.updateProfile(id, displayName, role, status);
         if (StringUtils.hasText(req.getPassword())) {
             validatePassword(req.getPassword());
-            jdbcTemplate.update(
-                    "UPDATE sys_user SET password_hash = ?, update_time = CURRENT_TIMESTAMP WHERE id = ?",
-                    hashPassword(req.getPassword()), id);
+            systemUserMapper.updatePassword(id, hashPassword(req.getPassword()));
         }
         return toUserInfo(findRowById(id));
     }
@@ -279,15 +265,13 @@ public class AuthService {
         if (ROLE_ADMIN.equals(String.valueOf(row.get("role"))) && countEnabledAdmins() <= 1) {
             throw new BusinessException(ResultCode.BUSINESS_ERROR.getCode(), "至少保留一个启用状态的管理员账号");
         }
-        jdbcTemplate.update("DELETE FROM sys_user WHERE id = ?", id);
+        systemUserMapper.deleteById(id);
     }
 
     // ---------- 内部工具 ----------
 
     private int countEnabledAdmins() {
-        Integer n = jdbcTemplate.queryForObject(
-                "SELECT COUNT(1) FROM sys_user WHERE role = 'admin' AND status = '启用'", Integer.class);
-        return n == null ? 0 : n;
+        return systemUserMapper.countEnabledAdmins();
     }
 
     private String normalizeRole(String role) {
@@ -316,32 +300,22 @@ public class AuthService {
     }
 
     private Map<String, Object> findRowByUsername(String username) {
-        List<Map<String, Object>> rows = jdbcTemplate.queryForList(
-                "SELECT id, username, password_hash, display_name, role, status, "
-                        + "to_char(create_time, 'YYYY-MM-DD HH24:MI:SS') AS create_time, "
-                        + "to_char(update_time, 'YYYY-MM-DD HH24:MI:SS') AS update_time "
-                        + "FROM sys_user WHERE username = ?", username);
-        return rows.isEmpty() ? null : rows.get(0);
+        return systemUserMapper.selectByUsername(username);
     }
 
     private Map<String, Object> findRowById(Long id) {
-        List<Map<String, Object>> rows = jdbcTemplate.queryForList(
-                "SELECT id, username, password_hash, display_name, role, status, "
-                        + "to_char(create_time, 'YYYY-MM-DD HH24:MI:SS') AS create_time, "
-                        + "to_char(update_time, 'YYYY-MM-DD HH24:MI:SS') AS update_time "
-                        + "FROM sys_user WHERE id = ?", id);
-        return rows.isEmpty() ? null : rows.get(0);
+        return systemUserMapper.selectById(id);
     }
 
     private UserInfo toUserInfo(Map<String, Object> row) {
         return new UserInfo(
                 ((Number) row.get("id")).longValue(),
                 String.valueOf(row.get("username")),
-                String.valueOf(row.get("display_name")),
+                String.valueOf(row.get("displayName")),
                 String.valueOf(row.get("role")),
                 String.valueOf(row.get("status")),
-                String.valueOf(row.get("create_time")),
-                String.valueOf(row.get("update_time")));
+                String.valueOf(row.get("createTime")),
+                String.valueOf(row.get("updateTime")));
     }
 
     /** PBKDF2-HMAC-SHA256 哈希：pbkdf2$迭代次数$盐(base64)$哈希(base64) */

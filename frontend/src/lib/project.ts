@@ -164,8 +164,23 @@ export function getProjectScope(code: string | undefined): ProjectScope | null {
   const archive = getUserArchive(projectCode);
   // 旧版导入器把页面清单 / 模块接口清单伪装成业务链路，环节之间没有业务先后关系；
   // 已入库的这类链路在展示层过滤掉，避免继续误导。
+  // 判定不只看 id 前缀（不同版本导入的假链路 id 格式各异），更看内容特征：
+  //   - 名称形如 "xxx 业务链路"，但环节全是前端页面(FE-)、没有真实接口或数据表支撑
+  //   - 环节说明以"页面/"开头（直接抄路由），没有描述业务动作
   const legacyFlow = /^(flow-group-|flow-page-|flow-mod-)/;
-  const realFlows = archive.flows.filter((f) => !legacyFlow.test(f.id));
+  const isFakeFlow = (f: BusinessFlow): boolean => {
+    if (legacyFlow.test(f.id)) return true;
+    const steps = f.steps ?? [];
+    if (steps.length === 0) return true;
+    // 全部环节都是前端页面引用 → 本质是页面清单，不是业务链路
+    const allFrontend = steps.every((s) => !s.interfaceId || s.interfaceId.startsWith('FE-'));
+    if (allFrontend && steps.length >= 2) return true;
+    // 环节说明全是"页面/..."这种路由摘录，缺少业务动作描述
+    const routeOnlyDesc = steps.filter((s) => /^(页面|页面路径|路由)\s*[\/:]/.test((s.desc ?? '').trim())).length;
+    if (routeOnlyDesc >= Math.ceil(steps.length / 2)) return true;
+    return false;
+  };
+  const realFlows = archive.flows.filter((f) => !isFakeFlow(f));
   // 架构链路来自真实技术结构（前端 → 网关 → 服务 → 存储），作为可信链路优先展示
   const chainFlows: BusinessFlow[] = (project.chains ?? []).map((chain, i) => ({
     id: chain.id || `chain-${i + 1}`,

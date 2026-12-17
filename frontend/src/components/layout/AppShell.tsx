@@ -4,6 +4,7 @@ import { Sidebar } from '@/components/layout/Sidebar';
 import { ProjectHeader } from '@/components/layout/ProjectHeader';
 import { AiAssistant } from '@/components/features/AiAssistant';
 import { parseProjectCodeFromPath } from '@/lib/project';
+import { capturePageShot, getPageShot, pageTitleOf } from '@/lib/pageShots';
 import { useUIStore } from '@/stores/ui';
 import { cn } from '@/lib/utils';
 
@@ -14,6 +15,23 @@ import { cn } from '@/lib/utils';
  * - 右侧：知识助手固定面板（打开时占据右侧列，页面内容被压缩向左挤，左侧栏自动收起）
  * 滚动只作用于鼠标所在区域：主内容区 / 助手面板 / 弹框内容各自独立滚动，不互相穿透。
  */
+
+function getPageShotSafe(code: string, route: string) {
+  try {
+    return getPageShot(code, route);
+  } catch {
+    return null;
+  }
+}
+
+async function capturePageShotSafe(code: string, route: string, el: HTMLElement) {
+  try {
+    await capturePageShot(code, route, el, pageTitleOf(route));
+  } catch {
+    // 截图失败不影响页面使用
+  }
+}
+
 export function AppShell() {
   const location = useLocation();
   const code = parseProjectCodeFromPath(location.pathname);
@@ -42,6 +60,23 @@ export function AppShell() {
   useEffect(() => {
     mainRef.current?.scrollTo({ top: 0 });
   }, [location.pathname]);
+
+  // 自动抓取业务功能页面截图：同一路由 7 天内已有截图则不重复抓取
+  useEffect(() => {
+    if (!code || !location.pathname.startsWith('/projects/')) return;
+    const existing = getPageShotSafe(code, location.pathname);
+    if (existing && Date.now() - new Date(existing.capturedAt).getTime() < 7 * 24 * 3600 * 1000) return;
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      const el = mainRef.current;
+      if (cancelled || !el || el.clientWidth < 100) return;
+      void capturePageShotSafe(code, location.pathname, el);
+    }, 1200);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [code, location.pathname]);
 
   return (
     <div className="flex h-screen overflow-hidden bg-background">

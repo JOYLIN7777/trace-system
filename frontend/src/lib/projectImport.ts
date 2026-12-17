@@ -16,7 +16,7 @@ import type {
   FrontendApiCall, FrontendPageArchive, HttpMethod, InterfaceArchive, ModuleItem, OpsRunbook, ProjectDbConfig,
 } from '@/types';
 
-export type ImportSourceType = 'github' | 'local';
+export type ImportSourceType = 'github' | 'local' | 'svn';
 
 export interface ImportPreview {
   sourceType: ImportSourceType;
@@ -854,6 +854,13 @@ export interface RouteEntry {
   name?: string;
   title?: string;
   componentImport?: string;
+  /** 隐藏/弃用路由（meta.hidden、visible:false、注释路由等），不计入真实业务页面 */
+  hidden?: boolean;
+}
+
+/** 判断一段路由配置文本是否标记为隐藏/弃用（常见后台框架约定） */
+function isHiddenRouteCfg(cfg: string): boolean {
+  return /\bhidden\s*:\s*true\b|\bvisible\s*:\s*false\b|\bhideInMenu\s*:\s*true\b|\bignoreRoute\s*:\s*true\b|\baffix\s*:\s*false[\s\S]{0,40}\bhidden\s*:\s*true\b/i.test(cfg);
 }
 
 function normalizeRoutePath(raw: string): string | null {
@@ -890,6 +897,8 @@ export function extractFrontendRouteEntries(
   };
   const addEntry = (rawPath: string | null, opts: Omit<RouteEntry, 'path'> = {}) => {
     if (!rawPath) return;
+    // 隐藏/弃用路由不属于"前端真实显示的业务"，直接忽略
+    if (opts.hidden) return;
     const p = normalizeRoutePath(rawPath);
     if (!p) return;
     const key = `${p}::${opts.componentImport ?? ''}`;
@@ -912,7 +921,8 @@ export function extractFrontendRouteEntries(
     const name = args[1] ? firstLiteralInExpr(args[1]) ?? undefined : undefined;
     const componentImport = /import\s*\(\s*["'`]([^"'`]+)["'`]\s*\)/.exec(args[2] ?? '')?.[1];
     const title = args[3] ? firstLiteralInExpr(args[3]) ?? undefined : undefined;
-    addEntry(rawPath, { name, title, componentImport });
+    const hidden = args.slice(4).some(isHiddenRouteCfg);
+    addEntry(rawPath, { name, title, componentImport, hidden });
   }
 
   // b) 对象配置：path: "/x" 或 path: CONST，配合 component: () => import("@/views/x.vue")
@@ -935,7 +945,8 @@ export function extractFrontendRouteEntries(
     const titleSeg = nextPath >= 0 ? tail.slice(0, nextPath) : tail;
     const tm = /\btitle\s*:\s*["'`]([^"'`]+)["'`]/.exec(titleSeg);
     if (tm) title = tm[1];
-    addEntry(rawPath, { name, title, componentImport: m[2] });
+    const hidden = isHiddenRouteCfg(seg) || isHiddenRouteCfg(titleSeg);
+    addEntry(rawPath, { name, title, componentImport: m[2], hidden });
   }
 
   // c) React Router <Route path="/x">（组件在元素内，无法静态映射，仅记录路径）
@@ -974,6 +985,9 @@ export function extractFrontendRoutes(
     /createBrowserRouter|createRoutesFromElements|<Routes\b|RouterView|createRouter|routes\s*[:=]\s*\[/.test(src);
   if (isRouteFile) {
     for (const m of src.matchAll(/\bpath\s*:\s*([^,\n}]+)/g)) {
+      // 同一路由对象内的隐藏标记：跳过隐藏/弃用页面，只保留真实显示的业务
+      const around = src.slice(Math.max(0, m.index - 60), m.index + 240);
+      if (isHiddenRouteCfg(around)) continue;
       const expr = m[1].trim();
       const lit = firstLiteralInExpr(expr);
       if (lit) {
@@ -1318,18 +1332,56 @@ function deriveArchitecture(opts: {
   return `由导入解析自动生成：${parts.join(' → ')}。`;
 }
 
-function deriveChains(opts: { hasFrontend: boolean; hasBackend: boolean; dbs: string[]; frontendPages: number; apiCalls: number; controllers: number }): ArchitectureChain[] {
+function deriveChains(opts: {
+  hasFrontend: boolean;
+  hasBackend: boolean;
+  dbs: string[];
+  frontendPages: number;
+  apiCalls: number;
+  controllers: number;
+  /** 真实可见页面（已排除隐藏/弃用路由）：用于生成贴合真实业务的链路环节 */
+  realPages?: Array<{ name: string; path: string; apiPaths: string[] }>;
+  /** 真实接口：用于把页面调用落到具体后端接口 */
+  realInterfaces?: Array<{ name: string; path: string; method: string }>;
+}): ArchitectureChain[] {
   if (!opts.hasFrontend && !opts.hasBackend) return [];
   const steps: string[] = [];
-  if (opts.hasFrontend) steps.push(`前端页面（${opts.frontendPages} 个路由页面）`);
-  if (opts.hasFrontend && opts.hasBackend) steps.push(`HTTP API 调用（${opts.apiCalls} 处）→ 后端 Controller（${opts.controllers} 个）`);
+
+  // 有真实页面时：以"真实页面 → 它调用的 API → 后端接口"组织链路，而不是笼统的统计数字
+  const pages = opts.realPages ?? [];
+  const ifaces = opts.realInterfaces ?? [];
+  if (pages.length > 0) {
+    // 选取 API 调用最多、最像主业务的 3 个页面作为链路主干
+    const mainPages = [...pages]
+      .filter((p) => p.apiPaths.length > 0)
+      .sort((a, b) => b.apiPaths.length - a.apiPaths.length)
+      .slice(0, 3);
+    mainPages.forEach((p) => {
+      const apiSample = p.apiPaths.slice(0, 3).join('、');
+      const matched = p.apiPaths
+        .map((ap) => ifaces.find((i) => ap.includes(i.path) || i.path.includes(ap)))
+        .filter((x): x is NonNullable<typeof x> => !!x)
+        .slice(0, 2)
+        .map((i) => `${i.method} ${i.path}`)
+        .join('、');
+      steps.push(`${p.name}（${p.path}）→ 调用 ${apiSample}${matched ? ` → 后端 ${matched}` : ''}`);
+    });
+    if (steps.length === 0) steps.push(...pages.slice(0, 3).map((p) => `${p.name}（${p.path}）`));
+  } else {
+    if (opts.hasFrontend) steps.push(`前端页面（${opts.frontendPages} 个可见路由页面）`);
+    if (opts.hasFrontend && opts.hasBackend) steps.push(`HTTP API 调用（${opts.apiCalls} 处）→ 后端 Controller（${opts.controllers} 个）`);
+  }
+
   if (opts.hasBackend) steps.push('后端 Service / Mapper 处理业务逻辑');
   if (opts.dbs.length > 0) steps.push(`数据与中间件：${opts.dbs.join('、')}`);
+
   return [
     {
       id: 'chain-auto-1',
       name: opts.hasFrontend && opts.hasBackend ? '前后端调用链路' : opts.hasBackend ? '后端请求处理链路' : '前端页面调用链路',
-      desc: '由导入解析自动生成的架构链路，可按需补充细节。',
+      desc: pages.length > 0
+        ? '依据真实可见页面及其前后端 API 调用自动生成，已排除隐藏/弃用页面。'
+        : '由导入解析自动生成的架构链路，可按需补充细节。',
       steps,
     },
   ];
@@ -1689,7 +1741,7 @@ function deriveRunbooks(opts: {
 
 // ---------- 核心分析流水线（本地 / GitHub 共用） ----------
 
-interface AnalyzeMeta {
+export interface AnalyzeMeta {
   rootName: string;
   sourceType: ImportSourceType;
   sourceUrl: string;
@@ -1702,7 +1754,7 @@ interface AnalyzeMeta {
   limits?: { controllers?: number; dtos?: number; frontend?: number; codeFiles?: number };
 }
 
-async function analyzeSource(paths: string[], rawReadFile: (rel: string) => Promise<string>, meta: AnalyzeMeta): Promise<ImportPreview> {
+export async function analyzeSource(paths: string[], rawReadFile: (rel: string) => Promise<string>, meta: AnalyzeMeta): Promise<ImportPreview> {
   const limits = { controllers: 30, dtos: 240, frontend: 300, codeFiles: 260, ...(meta.limits ?? {}) };
   // 读取缓存：同一文件只读一次（前端解析、源码线索扫描、数据表识别共用）
   const fileCache = new Map<string, string>();
@@ -1839,7 +1891,9 @@ async function analyzeSource(paths: string[], rawReadFile: (rel: string) => Prom
   // 4) 前端：页面路由 + API 调用
   // 优先读取路由文件、API 封装文件与页面组件，避免文件数截断时把路由/接口定义漏掉
   const frontendPriority = (p: string): number => {
-    if (/(router|routes|route|menu|nav|sidebar)/i.test(p)) return 0;
+    // 路由入口优先：React 的 App.tsx / main.tsx、Vue 的 router/index、Next 的 pages 等，
+    // 否则文件多时（如 frontend-react 下 165 个文件）真正定义 <Route> 的文件会被截断掉。
+    if (/(^|\/)(App|main)\.(tsx|jsx)$/i.test(p) || /(router|routes|route|menu|nav|sidebar)/i.test(p)) return 0;
     if (/(^|\/)(api|service|services|request|http|axios)(\/|\.|$)|servicePort/i.test(p)) return 1;
     if (/\.(vue|tsx|jsx)$/i.test(p)) return 2;
     return 3;
@@ -2097,6 +2151,17 @@ async function analyzeSource(paths: string[], rawReadFile: (rel: string) => Prom
     frontendPages: frontendPages.length,
     apiCalls: apiCallCount,
     controllers: controllerPaths.length,
+    // 真实可见页面（隐藏/弃用路由已在解析阶段排除）+ 真实接口，生成贴合实际业务的链路
+    realPages: frontendPages.map((p) => ({
+      name: p.name,
+      path: p.path,
+      apiPaths: (p.apis ?? []).map((a) => a.path),
+    })),
+    realInterfaces: allInterfaces.map((i) => ({
+      name: i.name,
+      path: i.path,
+      method: i.method,
+    })),
   });
   const flows = deriveFlows({ frontendPages, interfaces: allInterfaces }).map((f) => ({ ...f, projectCode }));
   const runbooks = deriveRunbooks({
@@ -2228,21 +2293,52 @@ export interface GhCommit {
   author?: { login?: string } | null;
 }
 
-/** 逐页拉取仓库全部提交；GitHub API 每页最多 100 条，50 页保护上限 */
-export async function fetchAllGithubCommits(owner: string, repo: string, token?: string): Promise<GhCommit[]> {
+/**
+ * 拉取仓库提交记录。
+ * - 有 Token：并发分页拉取，上限 50 页（5000 条），满足"读全部"的诉求。
+ * - 无 Token：匿名限流每小时 60 次，入库还要请求文件树/文件/diff，故上限 12 页（1200 条）。
+ *   这是为了让公开仓库也能在限流内完成解析；自检有意填写 Token 即可拉全量。
+ * 分批并发（每批 4 页）替代串行，速度提升约 4 倍；单页失败（限流/网络）跳过不中断。
+ */
+export async function fetchAllGithubCommits(
+  owner: string,
+  repo: string,
+  token?: string,
+  onProgress?: (done: number, total: number) => void,
+): Promise<GhCommit[]> {
+  const maxPages = token?.trim() ? 50 : 12;
   const collected: GhCommit[] = [];
-  for (let page = 1; page <= 50; page++) {
-    let batch: GhCommit[] = [];
-    try {
-      batch = await ghFetch<GhCommit[]>(`/repos/${owner}/${repo}/commits?per_page=100&page=${page}`, token);
-    } catch {
-      break;
-    }
-    if (!Array.isArray(batch) || batch.length === 0) break;
-    collected.push(...batch);
-    if (batch.length < 100) break;
+  let stop = false;
+
+  for (let start = 1; start <= maxPages && !stop; start += 4) {
+    const batchPages = Array.from({ length: 4 }, (_, k) => start + k).filter((p) => p <= maxPages);
+    const results = await Promise.all(
+      batchPages.map(async (page) => {
+        try {
+          return await ghFetch<GhCommit[]>(`/repos/${owner}/${repo}/commits?per_page=100&page=${page}`, token);
+        } catch {
+          return null; // 限流或单页失败：跳过，不影响其它页
+        }
+      }),
+    );
+    results.forEach((batch) => {
+      if (!Array.isArray(batch)) return;
+      if (batch.length === 0) { stop = true; return; }
+      collected.push(...batch);
+      if (batch.length < 100) stop = true; // 最后一页
+    });
+    onProgress?.(Math.min(start + 3, maxPages), maxPages);
   }
-  return collected;
+
+  // 同一提交可能被并发页重复返回，按 sha 去重并按时间倒序
+  const seen = new Set<string>();
+  return collected
+    .filter((c) => (c.sha && !seen.has(c.sha)) && (seen.add(c.sha), true))
+    .sort((a, b) => {
+      const da = a.commit?.author?.date ?? '';
+      const db = b.commit?.author?.date ?? '';
+      return db.localeCompare(da);
+    });
 }
 
 interface GhContent {
@@ -2288,7 +2384,11 @@ function buildGithubDiff(files: NonNullable<GhCommitDetail['files']>): string {
 }
 
 /** 从 GitHub 仓库导入（公开仓库匿名即可，私有仓库需 Token；Token 只用于本次请求不保存） */
-export async function importFromGitHub(input: string, token?: string): Promise<ImportPreview> {
+export async function importFromGitHub(
+  input: string,
+  token?: string,
+  onProgress?: (msg: string) => void,
+): Promise<ImportPreview> {
   const parsed = parseGithubInput(input);
   if (!parsed) throw new Error('地址格式不对：请输入 https://github.com/owner/repo 或 owner/repo');
   const { owner, repo } = parsed;
@@ -2313,7 +2413,11 @@ export async function importFromGitHub(input: string, token?: string): Promise<I
   let commits: GhCommit[] = [];
   const projectCode = slugifyProjectCode(meta.name || repo);
   try {
-    commits = await fetchAllGithubCommits(owner, repo, token);
+    onProgress?.('正在拉取提交记录…');
+    commits = await fetchAllGithubCommits(owner, repo, token, (done, total) => {
+      onProgress?.(`正在拉取提交记录 ${done}/${total} 页…`);
+    });
+    onProgress?.(`已拉取 ${commits.length} 条提交，正在解析源码…`);
     changes = commits.map((c, i) => {
       const msg = (c.commit?.message ?? '').trim();
       const [title, ...rest] = msg.split(/\r?\n/);
@@ -2410,13 +2514,15 @@ export async function importFromGitHub(input: string, token?: string): Promise<I
       defaultBranch: branch,
       htmlUrl: meta.html_url,
     },
-    limits: { controllers: 40, dtos: 240, frontend: 80, codeFiles: 120 },
+    limits: { controllers: 40, dtos: 240, frontend: 300, codeFiles: 120 },
   });
 
   return preview;
 }
 
 // ---------- 本地 VCS 历史（git reflog / svn wc.db） ----------
+/** 本地 VCS 历史同步上限：尽量同步全部版本，设置较高上限避免极端情况内存溢出 */
+const MAX_LOCAL_HISTORY = 2000;
 
 /** 解析 .git/logs/HEAD（reflog）：提取本地提交记录（作者、时间、说明、commit hash） */
 function parseGitReflog(text: string, headRef: string): ChangeRecord[] {
@@ -2484,7 +2590,7 @@ function parseSvnNodes(rows: Array<Record<string, SqliteValue>>): ChangeRecord[]
     if (d > g.date) g.date = d;
     byRev.set(rev, g);
   }
-  const revs = [...byRev.entries()].sort((a, b) => b[0] - a[0]).slice(0, 100);
+  const revs = [...byRev.entries()].sort((a, b) => b[0] - a[0]).slice(0, MAX_LOCAL_HISTORY);
   return revs.map(([rev, g], i) => {
     const files = [...g.files].sort();
     const first = files[0] ? baseName(files[0]) : '';
@@ -2551,7 +2657,7 @@ async function collectLocalVcsChanges(
       seen.add(key);
       uniq.push(c);
     }
-    const sliced = uniq.slice(0, 100).map((c, i) => ({ ...c, id: i + 1 }));
+    const sliced = uniq.slice(0, MAX_LOCAL_HISTORY).map((c, i) => ({ ...c, id: i + 1 }));
     return {
       changes: sliced,
       vcs: 'svn',
@@ -2569,7 +2675,7 @@ async function collectLocalVcsChanges(
       all.push(...parseGitReflog(reflog, headRef.trim()));
     }
     all.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-    const sliced = all.slice(0, 100).map((c, i) => ({ ...c, id: i + 1 }));
+    const sliced = all.slice(0, MAX_LOCAL_HISTORY).map((c, i) => ({ ...c, id: i + 1 }));
     return {
       changes: sliced,
       vcs: 'git',

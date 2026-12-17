@@ -46,8 +46,19 @@ export function getToken(): string | null {
 export function getStoredUser(): AuthUser | null {
   try {
     const raw = localStorage.getItem(USER_KEY);
-    if (!raw) return null;
-    return JSON.parse(raw) as AuthUser;
+    if (!raw || raw === 'null') return null;
+    const u = JSON.parse(raw) as AuthUser;
+    if (!u || typeof u !== 'object') return null;
+    // 历史缓存里曾把 null 序列化成字符串 "null"，这里统一清洗掉
+    const fixed = { ...u } as AuthUser;
+    if (typeof fixed.displayName === 'string') {
+      const d = fixed.displayName.trim();
+      if (!d || d.toLowerCase() === 'null' || d.toLowerCase() === 'undefined') fixed.displayName = '';
+    }
+    if (typeof fixed.username === 'string' && fixed.username.trim().toLowerCase() === 'null') {
+      fixed.username = '';
+    }
+    return fixed;
   } catch {
     return null;
   }

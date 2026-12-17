@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.trace.system.mapper.AgentModelConfigMapper">
+
+    <!-- PostgreSQL 会把未加引号的别名折叠为小写，resultType=map 时 key 必须是双引号保留的驼峰名 -->
+    <sql id="cols">
+        id, name, provider, base_url AS "baseUrl", api_key AS "apiKey", model,
+        enabled, is_default AS "isDefault",
+        to_char(create_time, 'YYYY-MM-DD HH24:MI:SS') AS "createTime",
+        to_char(update_time, 'YYYY-MM-DD HH24:MI:SS') AS "updateTime"
+    </sql>
+
+    <select id="listAll" resultType="map">
+        SELECT <include refid="cols"/>
+        FROM agent_model_config
+        ORDER BY is_default DESC, id ASC
+    </select>
+
+    <select id="selectById" resultType="map">
+        SELECT <include refid="cols"/>
+        FROM agent_model_config
+        WHERE id = #{id}
+    </select>
+
+    <select id="listEnabled" resultType="map">
+        SELECT <include refid="cols"/>
+        FROM agent_model_config
+        WHERE enabled = TRUE
+        ORDER BY is_default DESC, id ASC
+    </select>
+
+    <select id="selectFallbackEmbedding" resultType="map">
+        SELECT <include refid="cols"/>
+        FROM agent_model_config
+        WHERE enabled = TRUE
+          AND provider &lt;&gt; 'deepseek'
+          AND api_key &lt;&gt; ''
+        ORDER BY is_default DESC, id ASC
+        LIMIT 1
+    </select>
+
+    <insert id="insert" parameterType="map" useGeneratedKeys="true" keyProperty="id" keyColumn="id">
+        INSERT INTO agent_model_config
+            (name, provider, base_url, api_key, model, enabled, is_default)
+        VALUES
+            (#{name}, #{provider}, #{baseUrl}, #{apiKey}, #{model}, #{enabled}, #{isDefault})
+    </insert>
+
+    <update id="update" parameterType="map">
+        UPDATE agent_model_config
+        SET name = #{name},
+            provider = #{provider},
+            base_url = #{baseUrl},
+            api_key = #{apiKey},
+            model = #{model},
+            enabled = #{enabled},
+            is_default = #{isDefault},
+            update_time = CURRENT_TIMESTAMP
+        WHERE id = #{id}
+    </update>
+
+    <update id="clearDefault">
+        UPDATE agent_model_config SET is_default = FALSE WHERE is_default = TRUE
+    </update>
+
+    <update id="setDefault">
+        UPDATE agent_model_config SET is_default = TRUE, update_time = CURRENT_TIMESTAMP WHERE id = #{id}
+    </update>
+
+    <delete id="deleteById">
+        DELETE FROM agent_model_config WHERE id = #{id}
+    </delete>
+</mapper>

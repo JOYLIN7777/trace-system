@@ -3,7 +3,7 @@
  * 让它补全项目描述、术语表、依赖、启动步骤、架构决策、业务链路与运维手册。
  * 输出严格 JSON；解析失败或字段类型不对时忽略对应字段，不覆盖已有解析结果（除非模型给出更完整内容）。
  */
-import { resolveChatEndpoint, type AgentConfig } from '@/lib/agent';
+import { completeChatOnce, isAgentConfigured, type AgentConfig } from '@/lib/agent';
 import type { AdrItem, BusinessFlow, OpsRunbook } from '@/types';
 import type { ImportPreview } from '@/lib/projectImport';
 
@@ -179,41 +179,23 @@ function sanitize(raw: unknown, preview: ImportPreview): EnrichPatch {
   return patch;
 }
 
-/** 调用大模型对导入预览做一次分析补全（不使用工具，单轮 JSON 输出） */
+/** 调用大模型对导入预览做一次分析补全（不使用工具，单轮 JSON 输出；经后端代理，Key 不出服务端） */
 export async function analyzeProjectWithAgent(
   cfg: AgentConfig,
   preview: ImportPreview,
   signal?: AbortSignal,
 ): Promise<EnrichPatch> {
-  const endpoint = resolveChatEndpoint(cfg);
-  let res: Response;
-  try {
-    res = await fetch(endpoint, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${cfg.apiKey.trim()}` },
-      body: JSON.stringify({
-        model: cfg.model.trim(),
-        messages: [
-          { role: 'system', content: SYSTEM_PROMPT },
-          { role: 'user', content: buildProjectDigest(preview) },
-        ],
-        temperature: 0.2,
-        stream: false,
-      }),
-      signal,
-    });
-  } catch (e) {
-    if ((e as Error).name === 'AbortError') throw e;
-    throw new Error('网络请求失败：请检查模型地址/代理是否可达');
+  if (!isAgentConfigured(cfg)) {
+    throw new Error('尚未配置可用的大模型，请联系管理员在「系统维护 → 智能体设置」中添加模型');
   }
-  if (!res.ok) {
-    const body = await res.text().catch(() => '');
-    if (res.status === 401) throw new Error('API Key 无效或已过期（401）');
-    if (res.status === 429) throw new Error('请求过于频繁或额度不足（429），稍后再试');
-    throw new Error(`模型接口返回错误（${res.status}）：${body.slice(0, 200)}`);
-  }
-  const data = await res.json();
-  const content: string = data?.choices?.[0]?.message?.content ?? '';
+  const { text: content } = await completeChatOnce({
+    config: cfg,
+    messages: [
+      { role: 'system', content: SYSTEM_PROMPT },
+      { role: 'user', content: buildProjectDigest(preview) },
+    ],
+    signal,
+  });
   if (!content.trim()) throw new Error('模型没有返回内容');
   const parsed = extractJsonObject(content);
   const patch = sanitize(parsed, preview);

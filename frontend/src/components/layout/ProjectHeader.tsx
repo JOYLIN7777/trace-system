@@ -1,7 +1,5 @@
-import { useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { ChevronRight, Search, Sparkles, PanelRightClose, FolderKanban } from 'lucide-react';
-import { Input } from '@/components/ui/input';
+import { ChevronRight, Sparkles, PanelRightClose, FolderKanban } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { UserMenu } from '@/components/layout/UserMenu';
 import { useUIStore } from '@/stores/ui';
@@ -19,30 +17,18 @@ const PAGE_TITLE: Array<{ suffix: string; label: string }> = [
   { suffix: '/ops', label: '运维手册' },
 ];
 
-/** 顶栏：面包屑 + 常驻搜索框（提交后交给知识助手问答）+ 问助手 + 用户菜单；项目列表页与项目内共用 */
+/** 顶栏：面包屑 + 问助手 + 用户菜单；项目列表页与项目内共用 */
 export function ProjectHeader({ code }: { code: string | null }) {
   const location = useLocation();
   const aiOpen = useUIStore((s) => s.aiOpen);
   const setAiOpen = useUIStore((s) => s.setAiOpen);
-  const askAssistant = useUIStore((s) => s.askAssistant);
   const project = code ? getProject(code) : null;
-  const [qInput, setQInput] = useState('');
 
   const base = code ? `/projects/${code}` : '';
   const subPath = code ? location.pathname.slice(base.length) : '';
   const currentLabel = code
     ? PAGE_TITLE.find((p) => subPath === p.suffix || subPath.startsWith(`${p.suffix}/`))?.label ?? '项目概览'
     : '项目列表';
-
-  function submit(value: string) {
-    const v = value.trim();
-    if (!v) {
-      setAiOpen(true);
-      return;
-    }
-    askAssistant(v);
-    setQInput('');
-  }
 
   return (
     <header className="shrink-0 border-b bg-background/85 backdrop-blur">
@@ -70,26 +56,9 @@ export function ProjectHeader({ code }: { code: string | null }) {
           )}
         </nav>
 
-        {/* 搜索 + 问助手 + 用户菜单 */}
+        {/* 搜索 + 问助手 + 用户菜单：助手只服务于具体项目，项目列表页不展示入口 */}
         <div className="ml-auto flex items-center gap-2">
-          <form
-            className="relative hidden w-56 sm:block md:w-72"
-            onSubmit={(e) => {
-              e.preventDefault();
-              submit(qInput);
-            }}
-          >
-            <Search className="absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
-            <Input
-              value={qInput}
-              onChange={(e) => setQInput(e.target.value)}
-              placeholder="问助手：接口、变更、业务逻辑…"
-              className="h-9 rounded-full border-transparent bg-muted/60 pl-8 pr-10 text-[13px] shadow-none focus-visible:border-primary/40 focus-visible:bg-card"
-            />
-            <kbd className="pointer-events-none absolute right-3 top-1/2 hidden -translate-y-1/2 rounded border bg-card px-1 font-mono text-[10px] text-muted-foreground lg:block">
-              ↵
-            </kbd>
-          </form>
+          {code && <>
           <Button
             size="sm"
             variant="outline"
@@ -100,6 +69,7 @@ export function ProjectHeader({ code }: { code: string | null }) {
             {aiOpen ? <PanelRightClose className="h-3.5 w-3.5 text-primary" /> : <Sparkles className="h-3.5 w-3.5 text-primary" />}
             {aiOpen ? '收起助手' : '问助手'}
           </Button>
+          </>}
           <UserMenu />
         </div>
       </div>

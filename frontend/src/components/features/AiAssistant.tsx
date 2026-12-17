@@ -4,7 +4,7 @@ import {
   Sparkles, Send, Bot, User, AlertTriangle, Info, ShieldCheck, ArrowRight,
   MessageCircleQuestion, ScanSearch, Square, Loader2, CheckCircle2,
   XCircle, MapPin, Wrench, MessageSquarePlus, Copy, Check,
-  Globe, X, Database, ChevronDown,
+  Globe, X, Database, ChevronDown, History, Trash2, Pencil, Plus,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { Badge } from '@/components/ui/badge';
@@ -21,10 +21,16 @@ import {
 import { answerQuestionRag, describeEmbeddingSource } from '@/lib/rag';
 import {
   loadAgentConfig, isAgentConfigured, runAgent, PROVIDERS, TOOL_LABELS,
-  type AgentConfig, type ToolStep,
+  refreshAgentModels, selectAgentModel, getCachedAgentModels,
+  type AgentConfig, type AgentModelInfo, type ToolStep,
 } from '@/lib/agent';
+import {
+  listAgentSessions, createAgentSession, renameAgentSession, deleteAgentSession,
+  listAgentMessages, saveAgentMessage, type AgentChatSession, type AgentChatMessageRecord,
+} from '@/lib/agentChat';
 import { AGENT_PAGES } from '@/lib/agentTools';
-import { suggestFollowUps, isFollowUpQuestion } from '@/lib/followUps';
+import { suggestFollowUps, isFollowUpQuestion, stripFollowUpBlock, parseFollowUps } from '@/lib/followUps';
+import { needsContext, lastUserTopic } from '@/lib/contextResolver';
 import { DEFAULT_PROJECT_CODE, getAllProjects, getProject } from '@/lib/project';
 import { MarkdownLite } from '@/components/features/MarkdownLite';
 import { cn } from '@/lib/utils';
@@ -46,11 +52,20 @@ interface UiMessage {
   createdAt?: number;
   /** 本轮回答结束后给出的可点击追问 */
   followUps?: string[];
-  /** 流式输出中：未完成时暂不持久化、不显示复制/追问 */
+  /** 流式输出中：未完成时不显示复制/追问 */
   streaming?: boolean;
+  /** 本轮模型用量（耗时 / token 数） */
+  usage?: {
+    promptTokens?: number;
+    completionTokens?: number;
+    totalTokens?: number;
+    durationMs?: number;
+    model?: string;
+  };
 }
 
 const CHAT_KEY = 'trace-ai-chat-v1';
+const AI_TAB_KEY = 'trace-ai-tab';
 /** 助手面板宽度（可拖动左边框调节，持久化） */
 const AI_WIDTH_KEY = 'trace-ai-width';
 const AI_MIN_WIDTH = 320;
@@ -91,28 +106,44 @@ function saveScrollPos(key: string, pos: ChatScrollPos) {
   }
 }
 
-interface StoredChat {
-  messages: UiMessage[];
-  tab: 'ask' | 'inspect';
-}
-
 /** 对话记录按项目分桶：项目内用 trace-ai-chat-v1:<projectCode>，项目列表页用 trace-ai-chat-v1:global */
 function chatKeyFor(code: string | null): string {
   return `${CHAT_KEY}:${code ?? 'global'}`;
 }
 
-function loadChat(key: string): StoredChat {
+/** 页签状态按项目保存（消息本身已改为服务端会话持久化） */
+function loadTab(code: string | null): 'ask' | 'inspect' {
   try {
-    const raw = localStorage.getItem(key);
-    if (!raw) return { messages: [], tab: 'ask' };
-    const d = JSON.parse(raw) as Partial<StoredChat>;
-    return {
-      messages: Array.isArray(d.messages) ? d.messages.slice(-40) : [],
-      tab: d.tab === 'inspect' ? 'inspect' : 'ask',
-    };
+    return localStorage.getItem(`${AI_TAB_KEY}:${code ?? 'global'}`) === 'inspect' ? 'inspect' : 'ask';
   } catch {
-    return { messages: [], tab: 'ask' };
+    return 'ask';
   }
+}
+
+function saveTab(code: string | null, tab: 'ask' | 'inspect') {
+  try {
+    localStorage.setItem(`${AI_TAB_KEY}:${code ?? 'global'}`, tab);
+  } catch {
+    // ignore
+  }
+}
+
+/** 服务端消息记录 → 界面消息 */
+function recordsToUiMessages(recs: AgentChatMessageRecord[], projectCode: string | null): UiMessage[] {
+  if (!recs.length) return [makeWelcome(projectCode)];
+  return recs.map((r) => ({
+    id: `srv-${r.id}`,
+    role: r.role === 'assistant' ? 'assistant' : 'user',
+    text: r.content || '',
+    steps: Array.isArray(r.steps) ? (r.steps as unknown as ToolStep[]) : undefined,
+    links: Array.isArray(r.links) ? (r.links as unknown as Array<{ label: string; to: string }>) : undefined,
+    citations: Array.isArray(r.citations) ? (r.citations as unknown as AnswerCitation[]) : undefined,
+    followUps: Array.isArray(r.suggestions) ? r.suggestions : undefined,
+    usage: (r.usage as UiMessage['usage']) ?? undefined,
+    error: r.error || undefined,
+    mode: 'agent',
+    createdAt: r.createdAt,
+  }));
 }
 
 /** 按当前项目生成欢迎语（切换项目 / 新对话 / 首次打开时使用） */
@@ -125,8 +156,9 @@ function makeWelcome(code: string | null): UiMessage {
     id: 'welcome',
     role: 'assistant',
     text: configured
-      ? `我是项目知识助手，已接入 ${PROVIDERS[cfg.provider].label}（${cfg.model}）。\n\n可以调用工具查档案、读接口/变更/运维手册、检索源码线索，也能直接把你带到目标页面。对话记录按项目分别保存，切换项目会自动切到该项目的记录。\n\n直接问，或点下面的示例问题。`
-      : `我是项目知识助手，已索引${pname ? `「${pname}」` : '全部项目'}的 ${total} 条追溯档案（接口/变更/业务链路/术语/架构决策/运维/前端页面/源码线索/字段）。\n\n当前是**本地检索模式**：回答抽取自档案原文并附出处，也支持说"打开 XX 页面"直接跳转。对话记录按项目分别保存。\n\n由管理员在「系统维护 → 智能体设置」配置大模型后，可升级为会调用工具的智能体。`,  };
+      ? `我是项目知识助手，已接入 ${PROVIDERS[cfg.provider]?.label ?? cfg.provider}（${cfg.model}）。\n\n可以调用工具查档案、读接口/变更/运维手册、检索源码线索，也能直接把你带到目标页面。会话记录保存在服务端，支持多会话与历史回看。\n\n直接问，或点下面的示例问题。`
+      : `我是项目知识助手，已索引${pname ? `「${pname}」` : '全部项目'}的 ${total} 条追溯档案（接口/变更/业务链路/术语/架构决策/运维/前端页面/源码线索/字段）。\n\n当前是**本地检索模式**：回答抽取自档案原文并附出处，也支持说"打开 XX 页面"直接跳转。会话记录保存在服务端。\n\n由管理员在「系统维护 → 智能体设置」配置大模型后，可升级为会调用工具的智能体。`,
+  };
 }
 
 /** 保留最近多少轮对话原文（其余更早轮次压成摘要，避免上下文无限膨胀） */
@@ -182,18 +214,31 @@ function pageLabelOf(pathname: string, code: string | null): string {
   return PAGE_LABELS.find((p) => sub === p.suffix || sub.startsWith(`${p.suffix}/`))?.label ?? '项目概览';
 }
 
+/** 当前可选的真实项目名，供推荐追问生成具体问题（避免"打开某个项目"这种泛指） */
+function allProjectNames(): string[] {
+  try {
+    return getAllProjects().map((p) => p.projectName).filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+
 /**
- * 模型偶尔会在正文前写一段“我需要查询…”的过程说明：拆出来单独渲染，和正式答案明显区分。
+ * 模型常在正文前写一段"我需要查询…"的过程说明：拆出来单独渲染，和正式答案明显区分。
  * 只拆回答开头的连续过程句，不碰标题、列表、表格等正文结构。
+ * 覆盖带"好的/嗯"开头、以及"让我/为了/根据问题"等常见变体；流式输出中也实时拆分。
  */
+const THINKING_PREFIX = /^(好的[，,]?\s*)?(我需要|我要|让我|我先|我先来|为了|根据问题|这个问题需要|我将|下面我|接下来我|首先我|嗯[，,]?\s*我)/;
+
 export function splitAssistantText(text: string): { thinking: string; answer: string } {
   const lines = text.split('\n');
   const thinking: string[] = [];
   let i = 0;
   while (i < lines.length && lines[i].trim()) {
     const line = lines[i].trim();
+    // 正文结构（标题/列表/表格）一律不拆
     if (/^#{1,6}\s|^[-*+]\s|^\d+\.\s|^\|/.test(line)) break;
-    if (!/^(我需要|我要|让我|我先|为了|根据问题|这个问题需要|我将|下面我)/.test(line)) break;
+    if (!THINKING_PREFIX.test(line)) break;
     thinking.push(lines[i]);
     i++;
   }
@@ -276,19 +321,29 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
     const m = pathname.match(/^\/projects\/([^/]+)/);
     return m ? decodeURIComponent(m[1]) : (layoutCode ?? null);
   }, [pathname, layoutCode]);
+
+  // 项目列表页不展示智能助手：进入列表时自动收起（助手服务于具体项目的档案）
+  useEffect(() => {
+    if (pathname === '/' && aiOpen) setAiOpen(false);
+  }, [pathname, aiOpen, setAiOpen]);
   const projectName = projectCode ? getProject(projectCode)?.projectName ?? projectCode : null;
   const pageLabel = pageLabelOf(pathname, projectCode);
   const quickQuestions = useMemo(() => quickQuestionsFor(pageLabel, projectName), [pageLabel, projectName]);
   const chatKey = chatKeyFor(projectCode);
 
-  const [tab, setTab] = useState<'ask' | 'inspect'>(() => loadChat(chatKey).tab);
+  const [tab, setTab] = useState<'ask' | 'inspect'>(() => loadTab(projectCode));
   const [input, setInput] = useState('');
   const [thinking, setThinking] = useState(false);
-  const [messages, setMessages] = useState<UiMessage[]>(() => {
-    const c = loadChat(chatKey);
-    return c.messages.length > 0 ? c.messages : [makeWelcome(projectCode)];
-  });
+  const [messages, setMessages] = useState<UiMessage[]>(() => [makeWelcome(projectCode)]);
   const [config, setConfig] = useState<AgentConfig>(() => loadAgentConfig());
+  const [models, setModels] = useState<AgentModelInfo[]>(() => getCachedAgentModels());
+  const [sessions, setSessions] = useState<AgentChatSession[]>([]);
+  const [sessionId, setSessionId] = useState<number | null>(null);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [modelMenuOpen, setModelMenuOpen] = useState(false);
+  const [renamingId, setRenamingId] = useState<number | null>(null);
+  const [renameText, setRenameText] = useState('');
+  const [loadingHistory, setLoadingHistory] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   /** 写操作二次确认：暂存待发送的问题，用户同意后才以 allowWrite=true 重发 */
   const [confirmWrite, setConfirmWrite] = useState<string | null>(null);
@@ -297,16 +352,21 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
   const abortRef = useRef<AbortController | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
-  /** 当前 messages 属于哪个项目的存储 key（用于切换项目时加载对应记录、避免把旧记录写到新项目） */
-  const loadedKeyRef = useRef(chatKey);
   /** 助手宽度（拖动左边框调整） */
   const [width, setWidth] = useState(loadAiWidth);
   /** 是否贴底跟随最新消息：新消息到达时仅在贴底状态下自动滚动，用户上翻阅读历史时不打扰 */
   const stickBottomRef = useRef(true);
   const scrollSaveTimerRef = useRef<number | null>(null);
+  /** 发送防抖（1.5 秒内相同问题不重复发送） */
+  const lastSendRef = useRef<{ q: string; sid: number | null; at: number } | null>(null);
+  /** 流式输出累积（供停止/异常时保存已生成部分与 rAF 节流刷新） */
+  const streamTextRef = useRef('');
+  const streamStepsRef = useRef<ToolStep[]>([]);
+  const rafRef = useRef<number | null>(null);
 
   const configured = isAgentConfigured(config);
   const embeddingInfo = describeEmbeddingSource();
+  const enabledModels = useMemo(() => models.filter((m) => m.enabled), [models]);
 
   // 档案巡检发现；对话推进后重新计算（智能体可能写入了档案）
   const findings = useMemo(
@@ -314,17 +374,57 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
     [projectCode, tab, messages.length, aiOpen],
   );
 
-  // 切换项目：中止当前回答，加载该项目的对话记录（没有记录则显示该项目的欢迎语）
+  // 切换项目 / 首次进入：加载该项目的会话列表与最近一个会话的消息（服务端为唯一数据源）
   useEffect(() => {
-    if (loadedKeyRef.current === chatKey) return;
-    loadedKeyRef.current = chatKey;
+    let cancelled = false;
     abortRef.current?.abort();
     setThinking(false);
+    setSessions([]);
+    setSessionId(null);
+    setHistoryOpen(false);
+    setModelMenuOpen(false);
+    setRenamingId(null);
     stickBottomRef.current = true;
-    const c = loadChat(chatKey);
-    setTab(c.tab);
-    setMessages(c.messages.length > 0 ? c.messages : [makeWelcome(projectCode)]);
-  }, [chatKey, projectCode]);
+    setTab(loadTab(projectCode));
+    setMessages([makeWelcome(projectCode)]);
+    // 清理旧版本地聊天记录（已迁移到服务端会话表）
+    try {
+      localStorage.removeItem(chatKeyFor(projectCode));
+    } catch {
+      // ignore
+    }
+    void (async () => {
+      const list = await listAgentSessions(projectCode ?? '').catch(() => []);
+      if (cancelled) return;
+      setSessions(list);
+      if (list.length > 0) {
+        const recs = await listAgentMessages(list[0].id).catch(() => []);
+        if (cancelled) return;
+        setSessionId(list[0].id);
+        setMessages(recordsToUiMessages(recs, projectCode));
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [projectCode]);
+
+  // 打开助手 / 项目切换时刷新模型列表与当前配置（模型与 Key 由后端托管）
+  useEffect(() => {
+    if (!aiOpen) return;
+    let cancelled = false;
+    void refreshAgentModels().then((list) => {
+      if (cancelled) return;
+      setModels(list);
+      const next = loadAgentConfig();
+      setConfig(next);
+      // 欢迎语随模型配置刷新（仍停留在初始欢迎页时）
+      setMessages((m) => (m.length === 1 && m[0]?.id === 'welcome' ? [makeWelcome(projectCode)] : m));
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [aiOpen, projectCode]);
 
   // 新消息：仅在用户处于贴底状态时滚动到底部（用户上翻查看历史时不强行拉回）
   useEffect(() => {
@@ -401,18 +501,10 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
     window.addEventListener('mouseup', onUp);
   }
 
-  // 持久化对话（按项目分桶；切换项目的首帧不写入，避免把上一个项目的记录写进新项目）
+  // 页签状态按项目保存（消息本身走服务端会话持久化）
   useEffect(() => {
-    if (loadedKeyRef.current !== chatKey) return;
-    // 流式输出期间不落盘，避免每个字都写 localStorage + 触发服务端同步
-    if (messages.some((m) => m.streaming)) return;
-    try {
-      const trimmed = messages.slice(-40).map((m) => ({ ...m, text: m.text.slice(0, 6000) }));
-      localStorage.setItem(chatKey, JSON.stringify({ messages: trimmed, tab }));
-    } catch {
-      // 存储不可用时忽略
-    }
-  }, [messages, tab, chatKey]);
+    saveTab(projectCode, tab);
+  }, [tab, projectCode]);
 
   // 顶栏搜索 / 页面按钮排队的提问：助手打开后自动发送
   useEffect(() => {
@@ -444,14 +536,101 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
   function newChat() {
     abortRef.current?.abort();
     stickBottomRef.current = true;
+    setSessionId(null);
+    setHistoryOpen(false);
     setMessages([makeWelcome(projectCode)]);
     setInput('');
     setThinking(false);
   }
 
+  /** 把会话移到列表最前（有新消息后刷新排序） */
+  function bumpSession(sid: number) {
+    setSessions((prev) => {
+      const cur = prev.find((s) => s.id === sid);
+      if (!cur) return prev;
+      return [cur, ...prev.filter((s) => s.id !== sid)];
+    });
+  }
+
+  /** 确保当前对话有服务端会话：首次提问时创建，失败返回 null（降级为不保存） */
+  async function ensureSession(question: string): Promise<number | null> {
+    if (sessionId != null) return sessionId;
+    try {
+      const s = await createAgentSession(projectCode ?? '', question.trim().slice(0, 18) || '新对话');
+      setSessions((prev) => [s, ...prev.filter((x) => x.id !== s.id)]);
+      setSessionId(s.id);
+      return s.id;
+    } catch {
+      return null;
+    }
+  }
+
+  async function openSession(id: number) {
+    setHistoryOpen(false);
+    abortRef.current?.abort();
+    setThinking(false);
+    setLoadingHistory(true);
+    try {
+      const recs = await listAgentMessages(id);
+      setSessionId(id);
+      setMessages(recordsToUiMessages(recs, projectCode));
+      stickBottomRef.current = true;
+    } catch (e) {
+      toast.error((e as Error).message || '加载会话失败');
+    } finally {
+      setLoadingHistory(false);
+    }
+  }
+
+  async function removeSession(id: number, e: React.MouseEvent) {
+    e.stopPropagation();
+    try {
+      await deleteAgentSession(id);
+      setSessions((prev) => prev.filter((s) => s.id !== id));
+      if (sessionId === id) {
+        abortRef.current?.abort();
+        setThinking(false);
+        setSessionId(null);
+        setMessages([makeWelcome(projectCode)]);
+      }
+      toast.success('会话已删除');
+    } catch (err) {
+      toast.error((err as Error).message || '删除会话失败');
+    }
+  }
+
+  async function commitRename(id: number) {
+    const title = renameText.trim();
+    setRenamingId(null);
+    if (!title) return;
+    try {
+      const updated = await renameAgentSession(id, title);
+      setSessions((prev) => prev.map((s) => (s.id === id ? { ...s, title: updated.title } : s)));
+    } catch (err) {
+      toast.error((err as Error).message || '重命名失败');
+    }
+  }
+
+  function pickModel(id: number) {
+    const next = selectAgentModel(id);
+    setConfig(next);
+    setModelMenuOpen(false);
+    toast.success(`已切换模型：${next.modelName ?? next.model}`);
+  }
+
   async function ask(text: string, opts: { allowWrite?: boolean } = {}) {
     const q = text.trim();
     if (!q || thinking) return;
+    if (q.length > 2000) {
+      toast.warning('问题长度不能超过 2000 字');
+      return;
+    }
+    // 1.5 秒内重复提交同一问题忽略（防止双击重复发送、重复计费）
+    const now = Date.now();
+    if (lastSendRef.current && lastSendRef.current.q === q && lastSendRef.current.sid === sessionId && now - lastSendRef.current.at < 1500) {
+      return;
+    }
+    lastSendRef.current = { q, sid: sessionId, at: now };
     // 写操作二次确认：命中写入意图且本轮未获授权时，先弹确认框，不直接发送给模型
     const wantsWrite = /补全档案|自动填入|整理档案|写入档案|更新档案|修改档案|帮(我)?补(全|充)|补字段|补评审人|保存到档案/.test(q);
     if (wantsWrite && !opts.allowWrite) {
@@ -471,6 +650,16 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
 
     const cfg = loadAgentConfig();
     setConfig(cfg);
+
+    // 确保有服务端会话，并保存用户提问
+    const sid = await ensureSession(q);
+    if (sid != null) {
+      try {
+        await saveAgentMessage(sid, { role: 'user', content: q });
+      } catch {
+        // 保存失败不阻塞问答
+      }
+    }
 
     // ---------- 未配置大模型：本地检索 + 本地页面跳转 ----------
     if (!isAgentConfigured(cfg)) {
@@ -498,10 +687,17 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
         return;
       }
       try {
-        // 追问（如“它影响了哪些接口”）时把上一轮用户问题并入检索词，避免本地检索丢失上下文
+        // 追问（指代词或极短/省略主语的问句）时把上一轮用户问题并入检索词，避免本地检索丢失上下文
         const prevUser = [...messages].reverse().find((m) => m.role === 'user')?.text ?? '';
-        const ragQuery = prevUser && isFollowUpQuestion(q) ? `${prevUser} ${q}` : q;
+        const ragQuery = prevUser && (isFollowUpQuestion(q) || needsContext(q)) ? `${prevUser} ${q}` : q;
         const result = await answerQuestionRag(ragQuery, projectCode ?? undefined);
+        const localFollowUps = suggestFollowUps({
+          question: q,
+          answer: result.answer,
+          steps: [],
+          pageLabel: pageLabelOf(pathname, projectCode),
+          projectNames: allProjectNames(),
+        });
         setMessages((m) => [
           ...m,
           {
@@ -512,27 +708,24 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
             citations: result.citations,
             mode: 'local',
             note: result.note,
-            followUps: suggestFollowUps({
-              question: q,
-              answer: result.answer,
-              steps: [],
-              pageLabel: pageLabelOf(pathname, projectCode),
-            }),
+            followUps: localFollowUps,
             createdAt: Date.now(),
           },
         ]);
+        if (sid != null) {
+          void saveAgentMessage(sid, {
+            role: 'assistant', content: result.answer, citations: result.citations, suggestions: localFollowUps,
+          }).then(() => bumpSession(sid)).catch(() => { /* ignore */ });
+        }
       } catch (e) {
+        const errMsg = (e as Error).message || '本地检索失败';
         setMessages((m) => [
           ...m,
-          {
-            id: `a-${Date.now()}`,
-            role: 'assistant',
-            text: '',
-            mode: 'local',
-            error: (e as Error).message || '本地检索失败',
-            createdAt: Date.now(),
-          },
+          { id: `a-${Date.now()}`, role: 'assistant', text: '', mode: 'local', error: errMsg, createdAt: Date.now() },
         ]);
+        if (sid != null) {
+          void saveAgentMessage(sid, { role: 'assistant', content: '', error: errMsg }).catch(() => { /* ignore */ });
+        }
       } finally {
         setThinking(false);
       }
@@ -540,13 +733,23 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
     }
 
     // ---------- 已配置大模型：真实 function-calling 智能体 ----------
-    // 只有用户明确指代上一轮时才注入历史，避免新问题和上一轮串味；否则本轮完全独立
-    const followUp = isFollowUpQuestion(q);
+    // 指代词延续 或 极短/省略主语的追问 才注入历史；其他新问题保持独立，避免串味
+    const followUp = isFollowUpQuestion(q) || needsContext(q);
     const ctx = followUp
       ? buildAgentContext(messages)
       : { history: [] as Array<{ role: 'user' | 'assistant'; content: string }>, summary: '' };
+    // 短句消解：把上一轮议题显式告诉模型（否则"有哪些/怎么对接/继续"容易被当成独立新问题）
+    let userText = q;
+    if (needsContext(q) && ctx.history.length > 0) {
+      const topic = lastUserTopic(ctx.history);
+      if (topic && !topic.includes(q)) {
+        userText = `${q}\n\n【多轮追问】当前问题省略了主语，承接上一轮议题「${topic}」。请沿用历史对话中的同一主题继续回答，不要切换到其他主题或其它项目。`;
+      }
+    }
 
     const assistantId = `a-${Date.now()}`;
+    streamTextRef.current = '';
+    streamStepsRef.current = [];
     setMessages((m) => [
       ...m,
       { id: assistantId, role: 'assistant', text: '', mode: 'agent', steps: [], streaming: true, createdAt: Date.now() },
@@ -555,12 +758,19 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
     const controller = new AbortController();
     abortRef.current = controller;
 
+    // 流式增量用 rAF 节流刷新，避免每个 token 一次 setState 导致长回答卡顿
+    const flushStream = () => {
+      rafRef.current = null;
+      const text = streamTextRef.current;
+      setMessages((m) => m.map((msg) => (msg.id === assistantId ? { ...msg, text } : msg)));
+    };
+
     try {
       const result = await runAgent({
         config: cfg,
         history: ctx.history,
         contextSummary: ctx.summary,
-        userText: q,
+        userText,
         context: {
           currentProjectCode: projectCode,
           currentPath: pathname,
@@ -571,51 +781,100 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
         signal: controller.signal,
         onEvent: (e) => {
           if (e.type === 'assistant_delta') {
-            // SSE 逐字到达：直接追加到当前回答，实现真正的流式输出
-            setMessages((m) =>
-              m.map((msg) => (msg.id === assistantId ? { ...msg, text: msg.text + e.text } : msg)),
-            );
+            streamTextRef.current += e.text;
+            if (typeof requestAnimationFrame === 'function') {
+              if (rafRef.current == null) rafRef.current = requestAnimationFrame(flushStream);
+            } else {
+              flushStream();
+            }
             return;
           }
           if (e.type === 'tool_start' || e.type === 'tool_end') {
+            const list = streamStepsRef.current;
+            const i = list.findIndex((s) => s.id === e.step.id);
+            if (i >= 0) list[i] = { ...e.step };
+            else list.push({ ...e.step });
             setMessages((m) =>
               m.map((msg) => {
                 if (msg.id !== assistantId) return msg;
-                const steps = msg.steps ? [...msg.steps] : [];
-                const i = steps.findIndex((s) => s.id === e.step.id);
-                if (i >= 0) steps[i] = { ...e.step };
-                else steps.push({ ...e.step });
-                return { ...msg, steps };
+                return { ...msg, steps: list.map((s) => ({ ...s })) };
               }),
             );
           }
         },
       });
+      if (rafRef.current != null) {
+        cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
+      }
+      // 推荐追问：优先用模型标记块（【推荐追问】…），没有则用规则兜底；正文剥离标记块
+      const rawText = result.text || streamTextRef.current;
+      const modelFollowUps = parseFollowUps(rawText);
+      const cleanText = stripFollowUpBlock(rawText);
+      const finalFollowUps = modelFollowUps.length > 0
+        ? modelFollowUps
+        : suggestFollowUps({
+          question: q,
+          answer: cleanText,
+          steps: result.steps,
+          pageLabel: pageLabelOf(pathname, projectCode),
+          projectNames: allProjectNames(),
+        });
       updateMessage(assistantId, {
-        text: result.text,
+        text: cleanText,
         steps: result.steps.map((s) => ({ ...s })),
         links: result.links,
         streaming: false,
-        followUps: suggestFollowUps({
-          question: q,
-          answer: result.text,
-          steps: result.steps,
-          pageLabel: pageLabelOf(pathname, projectCode),
-        }),
+        followUps: finalFollowUps,
+        usage: result.usage,
       });
+      if (sid != null) {
+        void saveAgentMessage(sid, {
+          role: 'assistant',
+          content: cleanText,
+          steps: result.steps,
+          links: result.links,
+          suggestions: finalFollowUps,
+          usage: result.usage as unknown as Record<string, unknown>,
+        }).then(() => bumpSession(sid)).catch(() => { /* ignore */ });
+      }
       const navigated = result.steps.some((s) => s.name === 'open_page' && s.status === 'done' && s.link);
       if (navigated && cfg.autoNavigate) {
         const last = result.links[result.links.length - 1];
         toast.success(`已切换到：${last?.label ?? '目标页面'}`, { description: '主内容区已跳转，助手面板保持打开可继续追问' });
       }
     } catch (e) {
+      if (rafRef.current != null) {
+        cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
+      }
       const err = e as Error;
+      const partial = stripFollowUpBlock(streamTextRef.current || '');
       if (err.name === 'AbortError') {
+        const stoppedText = partial || '已停止。';
         setMessages((m) =>
-          m.map((msg) => (msg.id === assistantId ? { ...msg, text: msg.text || '已停止。', steps: msg.steps, streaming: false } : msg)),
+          m.map((msg) => (msg.id === assistantId ? { ...msg, text: stoppedText, steps: msg.steps, streaming: false } : msg)),
         );
+        // 停止生成也保存已收到的部分，刷新/切会话不丢
+        if (sid != null) {
+          void saveAgentMessage(sid, {
+            role: 'assistant',
+            content: partial || '（已手动停止生成）',
+            steps: streamStepsRef.current,
+            error: '已停止生成',
+          }).then(() => bumpSession(sid)).catch(() => { /* ignore */ });
+        }
       } else {
-        updateMessage(assistantId, { text: '', error: err.message || '调用模型失败', streaming: false });
+        const errMsg = err.message || '调用模型失败';
+        updateMessage(assistantId, { text: partial, error: errMsg, streaming: false });
+        if (sid != null) {
+          void saveAgentMessage(sid, {
+            role: 'assistant',
+            content: partial,
+            steps: streamStepsRef.current,
+            error: errMsg,
+          }).then(() => bumpSession(sid)).catch(() => { /* ignore */ });
+        }
       }
     } finally {
       abortRef.current = null;
@@ -667,14 +926,61 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
                   {configured ? '智能体' : '本地模式'}
                 </Badge>
               </div>
-              <div className="truncate text-[11px] text-muted-foreground">
-                {configured ? `${PROVIDERS[config.provider].label} · ${config.model}` : '本地检索 · 页面直达'}
-              </div>
+              {configured ? (
+                <div className="relative mt-0.5">
+                  <button
+                    onClick={() => enabledModels.length > 1 && setModelMenuOpen((v) => !v)}
+                    disabled={enabledModels.length <= 1}
+                    title={enabledModels.length > 1 ? '点击切换模型' : '当前模型（由管理员在智能体设置中维护）'}
+                    className="inline-flex max-w-full items-center gap-1 text-[11px] text-muted-foreground transition-colors hover:text-foreground disabled:cursor-default disabled:hover:text-muted-foreground"
+                  >
+                    <span className="truncate">
+                      {PROVIDERS[config.provider]?.label ?? config.provider} · {config.modelName ?? config.model}
+                    </span>
+                    {enabledModels.length > 1 && (
+                      <ChevronDown className={cn('h-3 w-3 shrink-0 transition-transform', modelMenuOpen && 'rotate-180')} />
+                    )}
+                  </button>
+                  {modelMenuOpen && enabledModels.length > 1 && (
+                    <div className="absolute left-0 top-full z-30 mt-1 w-60 overflow-hidden rounded-lg border bg-card p-1 shadow-lg">
+                      <div className="px-2 py-1 text-[10px] text-muted-foreground">选择模型（仅显示已启用）</div>
+                      {enabledModels.map((m) => (
+                        <button
+                          key={m.id}
+                          onClick={() => pickModel(m.id)}
+                          className={cn(
+                            'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[11px] transition-colors hover:bg-muted',
+                            m.id === config.modelId ? 'text-primary' : 'text-foreground',
+                          )}
+                        >
+                          <span className="min-w-0 flex-1 truncate">
+                            {m.name || m.model}
+                            <span className="ml-1 text-[10px] text-muted-foreground">{m.model}</span>
+                          </span>
+                          {m.id === config.modelId && <Check className="h-3 w-3 shrink-0" />}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="truncate text-[11px] text-muted-foreground">本地检索 · 页面直达</div>
+              )}
             </div>
             <div className="flex shrink-0 items-center gap-0.5">
               <button
+                onClick={() => setHistoryOpen((v) => !v)}
+                title="历史会话"
+                className={cn(
+                  'flex h-7 w-7 items-center justify-center rounded-md transition-colors hover:bg-muted hover:text-foreground',
+                  historyOpen ? 'bg-muted text-foreground' : 'text-muted-foreground',
+                )}
+              >
+                <History className="h-3.5 w-3.5" />
+              </button>
+              <button
                 onClick={newChat}
-                title="新对话（只清空当前项目的记录）"
+                title="新对话（新建会话，历史记录保留在服务端）"
                 className="flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
               >
                 <MessageSquarePlus className="h-3.5 w-3.5" />
@@ -740,16 +1046,103 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
 
         {tab === 'ask' ? (
           <>
+            {/* 历史会话面板：服务端会话列表，支持切换 / 重命名 / 删除 / 新建 */}
+            {historyOpen && (
+              <div className="flex max-h-[55%] min-h-0 shrink-0 flex-col border-b bg-muted/20">
+                <div className="flex shrink-0 items-center justify-between px-4 py-2">
+                  <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
+                    <History className="h-3 w-3" /> 历史会话（{sessions.length}）
+                  </span>
+                  <button
+                    onClick={newChat}
+                    className="inline-flex items-center gap-1 rounded-md border bg-card px-2 py-0.5 text-[11px] text-primary transition-colors hover:border-primary/40 hover:bg-primary/5"
+                  >
+                    <Plus className="h-3 w-3" /> 新对话
+                  </button>
+                </div>
+                <div className="min-h-0 flex-1 space-y-1 overflow-y-auto overscroll-contain px-2 pb-2">
+                  {loadingHistory && (
+                    <div className="flex items-center gap-1.5 px-2 py-2 text-[11px] text-muted-foreground">
+                      <Loader2 className="h-3 w-3 animate-spin" /> 正在加载会话…
+                    </div>
+                  )}
+                  {!loadingHistory && sessions.length === 0 && (
+                    <div className="rounded-lg border border-dashed p-3 text-center text-[11px] text-muted-foreground">
+                      当前项目还没有历史会话，直接提问即可自动创建。
+                    </div>
+                  )}
+                  {sessions.map((s) => {
+                    const active = s.id === sessionId;
+                    const editing = renamingId === s.id;
+                    return (
+                      <div
+                        key={s.id}
+                        onClick={() => { if (!editing) void openSession(s.id); }}
+                        className={cn(
+                          'group flex cursor-pointer items-center gap-1.5 rounded-md px-2 py-1.5 text-[12px] transition-colors',
+                          active ? 'bg-primary/10 text-primary' : 'text-foreground/85 hover:bg-muted',
+                        )}
+                      >
+                        {editing ? (
+                          <input
+                            autoFocus
+                            value={renameText}
+                            onChange={(e) => setRenameText(e.target.value)}
+                            onClick={(e) => e.stopPropagation()}
+                            onBlur={() => void commitRename(s.id)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') { e.preventDefault(); void commitRename(s.id); }
+                              if (e.key === 'Escape') { e.preventDefault(); setRenamingId(null); }
+                            }}
+                            className="h-6 min-w-0 flex-1 rounded border border-input bg-card px-1.5 text-[12px] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                          />
+                        ) : (
+                          <div className="min-w-0 flex-1">
+                            <div className="truncate">{s.title || '未命名会话'}</div>
+                            {s.updateTime && <div className="truncate text-[10px] text-muted-foreground">{s.updateTime}</div>}
+                          </div>
+                        )}
+                        {!editing && (
+                          <>
+                            <button
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setRenamingId(s.id);
+                                setRenameText(s.title || '');
+                              }}
+                              title="重命名会话"
+                              className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-muted-foreground opacity-0 transition-opacity hover:bg-card hover:text-foreground group-hover:opacity-100"
+                            >
+                              <Pencil className="h-3 w-3" />
+                            </button>
+                            <button
+                              onClick={(e) => void removeSession(s.id, e)}
+                              title="删除会话"
+                              className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-muted-foreground opacity-0 transition-opacity hover:bg-card hover:text-destructive group-hover:opacity-100"
+                            >
+                              <Trash2 className="h-3 w-3" />
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
             {/* 消息区 */}
             <div
               ref={listRef}
               onScroll={handleListScroll}
-              className="min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-contain px-4 py-4"
+              className={cn('min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-contain px-4 py-4', historyOpen && 'hidden')}
             >
               {messages.map((m) => {
                 const waiting = m.role === 'assistant' && !m.text && !m.error && thinking;
-                const parts = m.role === 'assistant' && !m.streaming
-                  ? splitAssistantText(m.text)
+                // 流式输出中也实时拆分，过程句不混入正文（避免"我需要查询…"直接显示在答案里）
+                // 同时隐藏推荐追问标记块（【推荐追问】…），避免标记文本出现在正文
+                const parts = m.role === 'assistant'
+                  ? splitAssistantText(stripFollowUpBlock(m.text))
                   : { thinking: '', answer: m.text };
                 return (
                   <div key={m.id} className={cn('flex gap-2.5', m.role === 'user' && 'flex-row-reverse')}>
@@ -762,39 +1155,23 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
                       {m.role === 'user' ? <User className="h-3.5 w-3.5" /> : <Bot className="h-3.5 w-3.5" />}
                     </div>
                     <div className={cn('min-w-0 flex-1', m.role === 'user' && 'flex flex-col items-end')}>
-                      {m.text && (
-                        <div
-                          className={cn(
-                            'inline-block max-w-full rounded-xl px-3.5 py-2.5 text-left',
-                            m.role === 'user'
-                              ? 'bg-primary text-[13px] leading-6 text-primary-foreground'
-                              : 'border bg-muted/30 text-foreground',
-                          )}
-                        >
-                          {m.role === 'user' ? (
-                            <span className="whitespace-pre-wrap">{m.text}</span>
-                          ) : (
-                            <>
-                              {parts.thinking && (
-                                <div className="mb-2.5 rounded-r-md border-l-2 border-muted-foreground/40 bg-muted/50 px-2.5 py-1.5">
-                                  <div className="mb-0.5 text-[10px] font-medium tracking-wide text-muted-foreground">推理过程</div>
-                                  <span className="whitespace-pre-wrap text-[11px] leading-5 text-muted-foreground">{parts.thinking}</span>
-                                </div>
-                              )}
-                              {parts.answer && <MarkdownLite text={parts.answer} />}
-                              {m.streaming && <span className="ml-0.5 inline-block h-3 w-1 animate-pulse bg-primary/70 align-middle" />}
-                            </>
-                          )}
+                      {/* 推理过程：放在答案上方，与正式回答明显区分 */}
+                      {m.role === 'assistant' && parts.thinking && (
+                        <div className="mb-2 rounded-lg border border-dashed border-muted-foreground/30 bg-muted/60 px-3 py-2.5">
+                          <div className="mb-1 flex items-center gap-1.5 text-[10px] font-semibold tracking-wide text-muted-foreground">
+                            <Sparkles className="h-3 w-3" /> 模型思考过程
+                          </div>
+                          <span className="whitespace-pre-wrap text-[11px] leading-5 text-muted-foreground/90">{parts.thinking}</span>
                         </div>
                       )}
 
-                      {/* 工具调用：默认收起，展开才看逐步推理/取证过程 */}
-                      {m.steps && m.steps.length > 0 && (() => {
+                      {/* 工具调用：默认收起，放在答案上方 */}
+                      {m.role === 'assistant' && m.steps && m.steps.length > 0 && (() => {
                         const expanded = expandedSteps[m.id] ?? false;
                         const running = m.steps.find((s) => s.status === 'running');
                         const failed = m.steps.filter((s) => s.status === 'error').length;
                         return (
-                          <div className="mt-2 w-full overflow-hidden rounded-xl border bg-card">
+                          <div className="mb-2 w-full overflow-hidden rounded-xl border bg-card">
                             <button
                               onClick={() => setExpandedSteps((prev) => ({ ...prev, [m.id]: !expanded }))}
                               className="flex w-full items-center gap-2 px-2.5 py-2 text-left text-[11px] text-muted-foreground transition-colors hover:bg-muted/40"
@@ -845,6 +1222,36 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
                           </div>
                         );
                       })()}
+
+                      {m.text && (
+                        <div
+                          className={cn(
+                            'group inline-block max-w-full rounded-xl px-3.5 py-2.5 text-left',
+                            m.role === 'user'
+                              ? 'bg-primary text-[13px] leading-6 text-primary-foreground'
+                              : 'border bg-muted/30 text-foreground',
+                          )}
+                        >
+                          {m.role === 'user' ? (
+                            <span className="inline-flex items-center gap-2">
+                              <span className="whitespace-pre-wrap">{m.text}</span>
+                              <button
+                                onClick={(e) => { e.stopPropagation(); void copyMessage(m); }}
+                                title={copiedId === m.id ? '已复制' : '复制问题'}
+                                className="opacity-0 transition-opacity group-hover:opacity-70 hover:!opacity-100"
+                              >
+                                {copiedId === m.id ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                              </button>
+                            </span>
+                          ) : (
+                            <>
+                              {parts.answer && <MarkdownLite text={parts.answer} />}
+                              {m.streaming && <span className="ml-0.5 inline-block h-3 w-1 animate-pulse bg-primary/70 align-middle" />}
+                            </>
+                          )}
+                        </div>
+                      )}
+
 
                       {waiting && (
                         <div className="inline-flex items-center gap-1.5 rounded-xl border bg-muted/30 px-3.5 py-2.5 text-xs text-muted-foreground">
@@ -911,7 +1318,7 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
                               key={s}
                               onClick={() => ask(s)}
                               disabled={thinking}
-                              className="inline-flex items-center gap-1 rounded-md border border-dashed px-2 py-0.5 text-[11px] text-muted-foreground transition-colors hover:border-primary/40 hover:text-primary disabled:opacity-50"
+                              className="inline-flex items-center gap-1 rounded-md border border-primary/25 bg-primary/[0.03] px-2 py-0.5 text-[11px] font-medium text-primary transition-colors hover:border-primary/50 hover:bg-primary/10 disabled:opacity-50"
                             >
                               {s}
                             </button>
@@ -942,6 +1349,16 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
                           </button>
                           {m.mode === 'local' && <span>{m.note ?? '本地检索模式'}</span>}
                           {m.mode === 'agent' && <span>智能体回答 · 基于档案与工具结果</span>}
+                          {m.usage && (m.usage.totalTokens || m.usage.durationMs) ? (
+                            <span
+                              className="ml-auto inline-flex items-center gap-1"
+                              title={`输入 ${m.usage.promptTokens ?? 0} tokens · 输出 ${m.usage.completionTokens ?? 0} tokens${m.usage.model ? ` · 模型 ${m.usage.model}` : ''}`}
+                            >
+                              {m.usage.durationMs ? `${(m.usage.durationMs / 1000).toFixed(1)}s` : ''}
+                              {m.usage.durationMs && m.usage.totalTokens ? ' · ' : ''}
+                              {m.usage.totalTokens ? `${m.usage.totalTokens} tokens` : ''}
+                            </span>
+                          ) : null}
                         </div>
                       )}
                     </div>

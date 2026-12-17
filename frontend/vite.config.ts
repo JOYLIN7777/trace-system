@@ -19,7 +19,8 @@ export default defineConfig({
         target: 'http://localhost:8080',
         changeOrigin: true,
       },
-      // 智能体调用大模型：开发环境由 Vite 代理转发，规避浏览器跨域（/llm/<provider>/... → 服务商真实地址）
+      // 模型与 API Key 已由后端托管，对话统一走 /api/v1/agent/chat/stream 代理；
+      // 下方 /llm/* 仅保留兼容旧配置，不再使用
       '/llm/deepseek': {
         target: 'https://api.deepseek.com',
         changeOrigin: true,

@@ -1,7 +1,7 @@
 # 代码与业务全链路追溯系统 · 本地一键部署（Docker Desktop）
 # 用法：
 #   docker compose up -d --build
-#   前端 http://localhost:8088    后端 http://localhost:8080/swagger-ui.html
+#   前端 http://localhost:8088    后端 http://localhost:18088/swagger-ui.html
 # 镜像默认来自 Docker Hub；国内网络可在同目录 .env 里覆盖为镜像站（见 .env.example）
 name: trace-system
 
@@ -47,11 +47,14 @@ services:
       AUTH_SECRET: ${AUTH_SECRET:-trace-system-default-secret-change-me-in-prod-2026}
       AUTH_TOKEN_TTL_HOURS: ${AUTH_TOKEN_TTL_HOURS:-72}
       AUTH_DEFAULT_ADMIN_PASSWORD: ${AUTH_DEFAULT_ADMIN_PASSWORD:-admin123}
+      # 智能体模型 API Key 加密密钥（AES-256-GCM 派生自该字符串；更换后需重新保存模型 Key）
+      AGENT_SECRET: ${AGENT_SECRET:-trace-system-default-agent-secret-change-me-in-prod-2026}
     depends_on:
       trace-db:
         condition: service_healthy
     ports:
-      - "8080:8080"
+      # 宿主机 8080 常被本机其它 Java 服务占用，默认映射到 18088（容器内仍是 8080，前端 Nginx 走内网 trace-backend:8080 不受影响）
+      - "${TRACE_BACKEND_PORT:-18088}:8080"
 
   trace-frontend:
     build:

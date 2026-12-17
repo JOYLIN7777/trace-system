@@ -6,6 +6,7 @@ import type {
   ProjectArchive, ArchiveStatus, ModuleItem, AdrItem, ArchitectureChain, FrontendPageArchive,
   InterfaceArchive, ChangeRecord, OpsRunbook, BusinessFlow, CodeEvidence, DataTableArchive, ProjectDbConfig,
 } from '@/types';
+import { clearProjectShots } from '@/lib/pageShots';
 
 const STORAGE_KEY = 'trace-user-projects';
 
@@ -29,7 +30,7 @@ export interface CreateProjectInput {
   codeEvidence?: CodeEvidence[];
   dataTables?: DataTableArchive[];
   dbConfig?: ProjectDbConfig;
-  sourceType?: 'manual' | 'local' | 'github';
+  sourceType?: 'manual' | 'local' | 'github' | 'svn';
   sourceUrl?: string;
 }
 
@@ -53,11 +54,18 @@ function readStore(): ProjectArchive[] {
   }
 }
 
+/** 项目列表变更事件名：侧栏等跨组件视图监听后刷新 */
+export const PROJECTS_CHANGED_EVENT = 'trace-projects-changed';
+
 function writeStore(list: ProjectArchive[]) {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(list));
   } catch {
     // 存储不可用（隐私模式等）时静默降级为仅本次会话有效
+  }
+  // 通知所有监听视图刷新（侧栏项目树、项目列表等），避免删除/导入后界面残留旧项目
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(PROJECTS_CHANGED_EVENT));
   }
 }
 
@@ -233,13 +241,33 @@ export function saveUserArchive(code: string, archive: Partial<UserArchive>) {
   writeArchives(map);
 }
 
-/** 删除项目：从列表移除并清理其档案 */
+/** 删除项目：从列表移除，并清理该项目的档案、助手对话与滚动位置（removeItem 会同步删除服务端） */
 export function deleteProject(code: string) {
   writeStore(readStore().filter((p) => p.projectCode !== code));
   const map = readArchives();
   if (map[code]) {
     delete map[code];
     writeArchives(map);
+  }
+  try {
+    localStorage.removeItem(`trace-ai-chat-v1:${code}`);
+    const raw = localStorage.getItem('trace-ai-scroll');
+    if (raw) {
+      const obj = JSON.parse(raw) as Record<string, unknown>;
+      if (obj && typeof obj === 'object') {
+        let changed = false;
+        for (const k of Object.keys(obj)) {
+          if (k === code || k.startsWith(`${code}|`)) {
+            delete obj[k];
+            changed = true;
+          }
+        }
+        if (changed) localStorage.setItem('trace-ai-scroll', JSON.stringify(obj));
+      }
+    }
+    clearProjectShots(code);
+  } catch {
+    // 存储不可用时忽略
   }
 }
 

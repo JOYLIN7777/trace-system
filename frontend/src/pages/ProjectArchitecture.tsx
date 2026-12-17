@@ -7,10 +7,14 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { WikiPage, WikiSection, WikiEmpty } from '@/components/wiki/WikiPage';
+import { PageShotGallery } from '@/components/features/PageShotGallery';
 import { getProjectScope } from '@/lib/project';
 import { updateProject } from '@/lib/projectStore';
 import { dataTablesFromInspect, inspectDatabase, maskDbUrl } from '@/lib/dbInspect';
+import { isAdmin } from '@/lib/auth';
+import { flushNow } from '@/lib/sync';
 import { cn } from '@/lib/utils';
+import type { DataTableArchive, TableFieldArchive } from '@/types';
 
 /** 系统架构：核心链路 + 技术分层 + 架构决策 + 前端页面 + 模块地图 + 数据表，用右侧目录快速跳转 */
 export default function ProjectArchitecture() {
@@ -30,6 +34,11 @@ export default function ProjectArchitecture() {
   const [dbSchema, setDbSchema] = useState('');
   const [dbBusy, setDbBusy] = useState(false);
   const [dbError, setDbError] = useState<string | null>(null);
+  // 数据表字段详情 / 人工登记弹框
+  const [tableOpen, setTableOpen] = useState(false);
+  const [editingTable, setEditingTable] = useState<DataTableArchive | null>(null);
+  const [tableDraft, setTableDraft] = useState({ name: '', desc: '', module: '', owner: '', fields: '' as string });
+  const [tableBusy, setTableBusy] = useState(false);
 
   useEffect(() => {
     if (!open || !scope) return;
@@ -68,6 +77,58 @@ export default function ProjectArchitecture() {
 
   const { project, interfaces, tables } = scope;
   const base = `/projects/${code}`;
+
+  /** 打开表详情：已有表可看字段，管理员还能改；空列表时管理员可新增 */
+  function openTable(t?: DataTableArchive) {
+    if (!isAdmin() && !t) return;
+    setEditingTable(t ?? null);
+    setTableDraft({
+      name: t?.name ?? '',
+      desc: t?.desc ?? '',
+      module: t?.module ?? '',
+      owner: t?.owner ?? project.owner ?? '',
+      fields: (t?.fields ?? []).map((f) => `${f.name}|${f.type}|${f.desc ?? ''}`).join('\n'),
+    });
+    setTableOpen(true);
+  }
+
+  /** 保存人工登记的表（仅管理员），同步到服务端数据库 */
+  async function saveTable() {
+    const name = tableDraft.name.trim();
+    if (!name) { toast.error('请填写表名'); return; }
+    if (!isAdmin()) { toast.error('只有管理员可以编辑数据表'); return; }
+    const fields: TableFieldArchive[] = tableDraft.fields
+      .split('\n').map((line) => line.trim()).filter(Boolean)
+      .map((line) => {
+        const [n, t, ...rest] = line.split('|').map((x) => x.trim());
+        return { name: n, type: t || '', desc: rest.join('|') };
+      })
+      .filter((f) => !!f.name);
+    const item: DataTableArchive = {
+      name,
+      desc: tableDraft.desc.trim(),
+      module: tableDraft.module.trim(),
+      owner: tableDraft.owner.trim(),
+      source: 'manual',
+      columns: fields.length || undefined,
+      fields,
+    };
+    const next = editingTable
+      ? tables.map((t) => (t.name === editingTable.name ? item : t))
+      : [...tables, item];
+    setTableBusy(true);
+    try {
+      updateProject(code!, { dataTables: next });
+      setRefreshTick((v) => v + 1);
+      await flushNow(['trace-user-projects']);
+      toast.success('数据表已保存到服务端数据库');
+      setTableOpen(false);
+    } catch {
+      toast.error('已存本机，服务端同步稍后自动重试');
+    } finally {
+      setTableBusy(false);
+    }
+  }
   const chains = project.chains ?? [];
   const modules = project.modules ?? [];
   const adrs = project.adrs ?? [];
@@ -106,6 +167,7 @@ export default function ProjectArchitecture() {
     { id: 'layers', label: '技术分层' },
     { id: 'adrs', label: '架构决策' },
     { id: 'frontend', label: '前端页面' },
+    { id: 'screenshots', label: '页面截图' },
     { id: 'modules', label: '模块地图' },
     { id: 'tables', label: '数据表' },
     { id: 'code', label: '源码线索' },
@@ -493,6 +555,15 @@ export default function ProjectArchitecture() {
         )}
       </WikiSection>
 
+      {/* 业务功能页面截图 */}
+      <WikiSection
+        id="screenshots"
+        title="页面截图"
+        hint="进入项目内任一业务页面后自动抓取当前视图，按页面归档；可重新抓取或删除"
+      >
+        <PageShotGallery projectCode={code!} />
+      </WikiSection>
+
       {/* 模块地图 */}
       <WikiSection id="modules" title="模块地图" hint={`${modules.length} 个模块 · 点关联接口可直达接口档案`}>
         {modules.length === 0 ? (
@@ -540,9 +611,16 @@ export default function ProjectArchitecture() {
         title="数据表"
         hint={`${tables.length} 张表 · 优先连接代码数据库读取，连接失败回退源码实体 / SQL 识别`}
         extra={
-          <Button variant="outline" size="sm" className="h-7 gap-1 px-2 text-[11px]" onClick={openDbSync}>
-            <RefreshCw className="h-3 w-3" /> 从数据库同步
-          </Button>
+          <div className="flex flex-wrap gap-1.5">
+            {isAdmin() && (
+              <Button variant="outline" size="sm" className="h-7 gap-1 px-2 text-[11px]" onClick={() => openTable()}>
+                <Database className="h-3 w-3" /> 新增数据表
+              </Button>
+            )}
+            <Button variant="outline" size="sm" className="h-7 gap-1 px-2 text-[11px]" onClick={openDbSync}>
+              <RefreshCw className="h-3 w-3" /> 从数据库同步
+            </Button>
+          </div>
         }
       >
         {(dbConfig?.note || dbConfig?.url) && (
@@ -581,9 +659,13 @@ export default function ProjectArchitecture() {
                 return (
                   <tr key={t.name} className="align-top transition-colors hover:bg-muted/20">
                     <td className="whitespace-nowrap px-5 py-3">
-                      <span className="inline-flex items-center gap-1.5 font-mono text-[12px] font-medium text-foreground">
+                      <button
+                        onClick={() => openTable(t)}
+                        className="inline-flex items-center gap-1.5 rounded font-mono text-[12px] font-medium text-foreground transition-colors hover:text-primary hover:underline"
+                        title="查看字段、类型、描述"
+                      >
                         <Database className="h-3 w-3 text-warning" /> {t.name}
-                      </span>
+                      </button>
                     </td>
                     <td className="px-4 py-3 text-[13px] leading-6 text-muted-foreground">
                       {t.desc}
@@ -625,6 +707,81 @@ export default function ProjectArchitecture() {
         </Card>
         )}
       </WikiSection>
+
+      {/* 数据表字段详情 / 人工登记弹框 */}
+      <Dialog open={tableOpen} onOpenChange={(v) => !tableBusy && setTableOpen(v)}>
+        <DialogContent className="flex max-h-[88vh] w-[94vw] max-w-2xl flex-col gap-0 overflow-hidden rounded-2xl p-0">
+          <DialogHeader className="shrink-0 border-b bg-card px-6 py-4">
+            <DialogTitle className="flex items-center gap-2 text-[16px]">
+              <Database className="h-4 w-4 text-primary" /> {editingTable ? `${editingTable.name} · 字段档案` : '新增数据表'}
+            </DialogTitle>
+            <DialogDescription className="text-xs leading-5">
+              {isAdmin()
+                ? '管理员可直接编辑；字段按每行「名称|类型|描述」填写。保存后写入服务端数据库。'
+                : '只读查看表结构与字段说明；如需修改请联系管理员。'}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain px-6 py-4">
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="mb-1 block text-xs font-medium">表名</label>
+                <Input value={tableDraft.name} disabled={!!editingTable || !isAdmin()} onChange={(e) => setTableDraft({ ...tableDraft, name: e.target.value })} placeholder="如 app_users" className="font-mono" />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-medium">说明</label>
+                <Input value={tableDraft.desc} disabled={!isAdmin()} onChange={(e) => setTableDraft({ ...tableDraft, desc: e.target.value })} placeholder="表用途" />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-medium">所属模块</label>
+                <Input value={tableDraft.module} disabled={!isAdmin()} onChange={(e) => setTableDraft({ ...tableDraft, module: e.target.value })} placeholder="如 权限模块" />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-medium">负责人</label>
+                <Input value={tableDraft.owner} disabled={!isAdmin()} onChange={(e) => setTableDraft({ ...tableDraft, owner: e.target.value })} />
+              </div>
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium">字段明细（名称 | 类型 | 描述，每行一个）</label>
+              <textarea
+                value={tableDraft.fields}
+                disabled={!isAdmin()}
+                onChange={(e) => setTableDraft({ ...tableDraft, fields: e.target.value })}
+                rows={10}
+                className="w-full rounded-md border border-input bg-card px-3 py-2 font-mono text-xs shadow-soft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                placeholder={'id|bigint|主键\nname|varchar(64)|名称\ncreated_at|timestamp|创建时间'}
+              />
+            </div>
+            {editingTable?.fields && editingTable.fields.length > 0 && (
+              <div className="rounded-lg border">
+                <div className="border-b bg-muted/40 px-3 py-2 text-[11px] font-medium">已识别字段（{editingTable.fields.length}）</div>
+                <table className="w-full text-left text-xs">
+                  <thead className="border-b text-[11px] text-muted-foreground">
+                    <tr><th className="px-3 py-1.5 font-medium">字段</th><th className="px-3 py-1.5 font-medium">类型</th><th className="px-3 py-1.5 font-medium">描述</th></tr>
+                  </thead>
+                  <tbody className="divide-y">
+                    {editingTable.fields.map((f) => (
+                      <tr key={f.name}>
+                        <td className="px-3 py-1.5 font-mono">{f.name}{f.primaryKey ? '（主键）' : ''}</td>
+                        <td className="px-3 py-1.5 font-mono text-muted-foreground">{f.type}</td>
+                        <td className="px-3 py-1.5 text-muted-foreground">{f.desc || '—'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+          <div className="flex items-center justify-end gap-2 border-t px-6 py-3">
+            <Button variant="outline" size="sm" onClick={() => setTableOpen(false)}>关闭</Button>
+            {isAdmin() && (
+              <Button size="sm" disabled={tableBusy} onClick={() => void saveTable()}>
+                {tableBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+                保存到数据库
+              </Button>
+            )}
+          </div>
+        </DialogContent>
+      </Dialog>
 
       {/* 从数据库同步弹框 */}
       <Dialog open={dbOpen} onOpenChange={(v) => !dbBusy && setDbOpen(v)}>

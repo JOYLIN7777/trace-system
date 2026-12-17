@@ -74,13 +74,16 @@ export const AGENT_TOOLS = [
         '在界面上打开指定项目的指定页面并自动跳转浏览器（用户不知道页面在哪时直接用这个带过去）。' +
         'page 取值：overview 项目概览 / guide 8步导读 / glossary 术语表 / flows 业务链路 / interfaces 接口档案 / changes 变更记录 / ' +
         'architecture 系统架构（含架构决策与前端页面）/ code 源码线索 / setup 本地启动（含依赖与账号）/ ops 运维手册。' +
-        '要直接打开某条详情：interfaces 页传 open=接口ID（如 API-CHAT-001 或 FE-001）；changes 页传 open=变更编号（如 CHG-20261214-002）；ops 页传 open=手册ID（如 1）。',
+        '要直接打开某条详情：interfaces 页传 open=接口ID（如 API-CHAT-001 或 FE-001）；changes 页传 open=变更编号（如 CHG-20261214-002）；ops 页传 open=手册ID（如 1）；' +
+        'code 源码线索页传 topic=主题（如 加密与签名 / 国密），直接定位到对应证据分组；flows 页传 open=链路ID，定位到该链路；architecture 页传 open=ADR编号或前端页面路径。' +
+        '重要：从检索结果跳转时，务必带上 open 或 topic 定位到搜索命中的具体条目，不要只打开页面开头让用户自己找。',
       parameters: {
         type: 'object',
         properties: {
           projectCode: { type: 'string', description: '项目编码，不传则用当前所在项目' },
           page: { type: 'string', enum: AGENT_PAGES.map((p) => p.key) },
-          open: { type: 'string', description: '要直接打开的档案编号（接口ID/变更编号/手册ID）' },
+          open: { type: 'string', description: '要直接打开的档案编号（接口ID/变更编号/手册ID/链路ID/ADR编号）' },
+          topic: { type: 'string', description: '源码线索主题，code 页用：国密 / 加密与签名 / 鉴权与安全 / 数据与中间件 / 外部集成' },
         },
         required: ['page'],
       },
@@ -308,6 +311,75 @@ export const AGENT_TOOLS = [
       },
     },
   },
+  {
+    type: 'function',
+    function: {
+      name: 'compare_changes',
+      description:
+        '对比两条变更/两个版本的差异，回答"这两个提交差在哪/v2.2和v2.3有什么不同"。' +
+        '返回双方摘要、改动人、时间、影响接口/页面、破坏性标识、改动文件与diff摘要，并给出差异要点。',
+      parameters: {
+        type: 'object',
+        properties: {
+          changeA: { type: 'string', description: '第一条变更编号或commit hash（如 CHG-20261214-002）' },
+          changeB: { type: 'string', description: '第二条变更编号或commit hash' },
+          projectCode: { type: 'string', description: '项目编码，不传则用当前项目' },
+        },
+        required: ['changeA', 'changeB'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'timeline',
+      description:
+        '查看某个接口/页面/模块的变更演进时间线，回答"这个接口改过几次/谁改的/怎么演变的"。' +
+        '按时间排序返回每次变更的编号、日期、摘要、改动人、破坏性标识，并统计总次数与破坏性次数。',
+      parameters: {
+        type: 'object',
+        properties: {
+          target: { type: 'string', description: '接口ID（如 API-CHAT-001）、接口路径、页面ID或模块名；留空则列出整个项目的变更时间线' },
+          projectCode: { type: 'string', description: '项目编码，不传则用当前项目' },
+        },
+        required: [],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'find_usage',
+      description:
+        '反向引用分析：查某个接口被哪些前端页面、业务链路调用，以及哪些变更改过它。' +
+        '回答"改这个接口会影响哪里/谁在用这个接口"，用于评估改动影响范围。',
+      parameters: {
+        type: 'object',
+        properties: {
+          target: { type: 'string', description: '接口ID、接口路径或接口名称' },
+          projectCode: { type: 'string', description: '项目编码，不传则用当前项目' },
+        },
+        required: ['target'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'explain_error',
+      description:
+        '错误码定位：输入错误码或错误文案，返回含义、触发条件、关联接口与排查线索。' +
+        '回答"40101是什么错误/这个报错怎么解决"。检索接口档案的错误码说明与业务规则。',
+      parameters: {
+        type: 'object',
+        properties: {
+          code: { type: 'string', description: '错误码（如 40101）或错误文案片段' },
+          projectCode: { type: 'string', description: '项目编码，不传则用当前项目' },
+        },
+        required: ['code'],
+      },
+    },
+  },
 ] as const;
 
 /** 严格项目隔离：只解析用户显式指定的项目或当前项目，不回退到其它项目 */
@@ -410,14 +482,18 @@ export async function executeTool(name: string, rawArgs: Record<string, unknown>
       }
       const params = new URLSearchParams();
       if (args.open) params.set('open', String(args.open));
+      // 源码线索页用 topic 直接定位到命中的证据分组
+      const topic = args.topic ? String(args.topic) : '';
+      if (topic) params.set('topic', topic);
       const qs = params.toString();
       const to = `/projects/${code}${page.suffix}${qs ? `?${qs}` : ''}`;
 
       if (ctx.autoNavigate) ctx.navigate(to);
+      const locator = args.open ? String(args.open) : topic;
       return {
         ok: true,
-        summary: `${ctx.autoNavigate ? '已切换页面' : '已生成链接'}：${page.label}${args.open ? ` · ${args.open}` : ''}`,
-        link: { label: `${page.label}${args.open ? ` ${args.open}` : ''}`, to },
+        summary: `${ctx.autoNavigate ? '已切换页面' : '已生成链接'}：${page.label}${locator ? ` · ${locator}` : ''}`,
+        link: { label: `${page.label}${locator ? ` ${locator}` : ''}`, to },
         content: JSON.stringify({
           opened: to,
           autoNavigated: ctx.autoNavigate,
@@ -927,6 +1003,170 @@ export async function executeTool(name: string, rawArgs: Record<string, unknown>
         summary: `已写入项目档案：${written.join('、')}`,
         link: { label: `查看 ${project.projectName} 概览`, to: `/projects/${code}` },
         content: JSON.stringify({ projectCode: code, written, message: '已保存到服务端数据库档案，页面数据会在下次渲染时读取到最新内容。' }),
+      };
+    }
+
+    // ---------- 对比 / 时间线 / 反向引用 / 错误码 ----------
+    case 'compare_changes': {
+      const code = resolveProject(ctx, args.projectCode ? String(args.projectCode) : undefined);
+      if (!code) return { ok: false, summary: '对比失败：请先进入项目', content: JSON.stringify({ error: '缺少项目编码' }) };
+      const scope = getProjectScope(code);
+      if (!scope) return { ok: false, summary: `对比失败：项目 ${code} 不存在`, content: JSON.stringify({ error: `项目 ${code} 不存在` }) };
+      const a = findChange(scope, String(args.changeA ?? ''));
+      const b = findChange(scope, String(args.changeB ?? ''));
+      if (!a || !b) {
+        return { ok: false, summary: '对比失败：未找到变更', content: JSON.stringify({ error: `未找到变更：${!a ? args.changeA : ''} ${!b ? args.changeB : ''}` }) };
+      }
+      const brief = (c: typeof a) => ({
+        changeNo: c.changeNo, summary: c.summary, changeType: c.changeType,
+        date: c.createdAt, author: c.author, version: c.version,
+        breaking: c.breaking, status: c.status,
+        affectedApis: c.affectedApis, affectedPages: c.affectedPages ?? [],
+        changedFiles: (c.changedFiles ?? []).slice(0, 20),
+        commitHash: c.commitHash,
+        notes: c.notes ?? '',
+        openUrl: `/projects/${code}/changes?open=${encodeURIComponent(c.changeNo)}`,
+      });
+      const setA = new Set(a.affectedApis);
+      const onlyA = a.affectedApis.filter((x) => !new Set(b.affectedApis).has(x));
+      const onlyB = b.affectedApis.filter((x) => !setA.has(x));
+      const diffs: string[] = [];
+      if (a.changeType !== b.changeType) diffs.push(`变更类型：${a.changeType} → ${b.changeType}`);
+      if (a.breaking !== b.breaking) diffs.push(`破坏性：${a.breaking ? '是' : '否'} → ${b.breaking ? '是' : '否'}`);
+      if (a.author !== b.author) diffs.push(`改动人：${a.author} → ${b.author}`);
+      if (onlyA.length) diffs.push(`仅 ${a.changeNo} 影响：${onlyA.join('、')}`);
+      if (onlyB.length) diffs.push(`仅 ${b.changeNo} 影响：${onlyB.join('、')}`);
+      if (a.version !== b.version) diffs.push(`版本：${a.version ?? '未指定'} → ${b.version ?? '未指定'}`);
+      return {
+        ok: true,
+        summary: `已对比 ${a.changeNo} 与 ${b.changeNo}`,
+        content: JSON.stringify({
+          projectCode: code,
+          a: brief(a), b: brief(b),
+          commonApis: a.affectedApis.filter((x) => new Set(b.affectedApis).has(x)),
+          onlyA, onlyB,
+          diffHighlights: diffs.length > 0 ? diffs : ['两条变更的影响范围与关键属性基本一致'],
+          note: '逐行 diff 见各变更的代码对比视图；此处为结构化摘要。',
+        }),
+        link: { label: `查看 ${b.changeNo}`, to: `/projects/${code}/changes?open=${encodeURIComponent(b.changeNo)}` },
+      };
+    }
+
+    case 'timeline': {
+      const code = resolveProject(ctx, args.projectCode ? String(args.projectCode) : undefined);
+      if (!code) return { ok: false, summary: '时间线失败：请先进入项目', content: JSON.stringify({ error: '缺少项目编码' }) };
+      const scope = getProjectScope(code);
+      if (!scope) return { ok: false, summary: `时间线失败：项目 ${code} 不存在`, content: JSON.stringify({ error: `项目 ${code} 不存在` }) };
+      const target = String(args.target ?? '').trim();
+      let changes = [...scope.changes];
+      let matchedInterface: string | undefined;
+      if (target) {
+        const iface = findInterface(scope, target);
+        matchedInterface = iface?.interfaceId;
+        const key = matchedInterface ?? target;
+        changes = changes.filter((c) => c.affectedApis.some((x) => x === key || x.toLowerCase() === key.toLowerCase()));
+        if (changes.length === 0) {
+          // 退而求其次：按摘要关键词匹配
+          changes = scope.changes.filter((c) => `${c.summary}${c.notes ?? ''}`.toLowerCase().includes(target.toLowerCase()));
+        }
+      }
+      changes.sort((x, y) => (x.createdAt || '').localeCompare(y.createdAt || ''));
+      const total = changes.length;
+      const breaking = changes.filter((c) => c.breaking).length;
+      const items = changes.slice(-30).map((c) => ({
+        changeNo: c.changeNo, date: c.createdAt, summary: c.summary,
+        author: c.author, changeType: c.changeType, breaking: c.breaking,
+        version: c.version, commitHash: c.commitHash,
+        openUrl: `/projects/${code}/changes?open=${encodeURIComponent(c.changeNo)}`,
+      }));
+      return {
+        ok: true,
+        summary: target ? `「${target}」共 ${total} 次变更（含 ${breaking} 次破坏性）` : `项目共 ${total} 次变更`,
+        content: JSON.stringify({
+          projectCode: code, target: target || null,
+          matchedInterface: matchedInterface ?? null,
+          total, breakingCount: breaking,
+          timeline: items,
+          truncated: total > items.length,
+          hint: '按时间正序排列；破坏性变更需重点关注兼容性。',
+        }),
+        link: items.length > 0
+          ? { label: `查看最近变更 ${items[items.length - 1].changeNo}`, to: items[items.length - 1].openUrl }
+          : undefined,
+      };
+    }
+
+    case 'find_usage': {
+      const code = resolveProject(ctx, args.projectCode ? String(args.projectCode) : undefined);
+      if (!code) return { ok: false, summary: '反向引用失败：请先进入项目', content: JSON.stringify({ error: '缺少项目编码' }) };
+      const scope = getProjectScope(code);
+      if (!scope) return { ok: false, summary: `反向引用失败：项目 ${code} 不存在`, content: JSON.stringify({ error: `项目 ${code} 不存在` }) };
+      const target = String(args.target ?? '').trim();
+      if (!target) return { ok: false, summary: '反向引用失败：缺少接口', content: JSON.stringify({ error: 'target 不能为空' }) };
+      const iface = findInterface(scope, target);
+      if (!iface) return { ok: false, summary: `未找到接口「${target}」`, content: JSON.stringify({ error: `项目中未找到接口：${target}` }) };
+      const key = iface.interfaceId;
+      const pages = scope.project.frontendPages ?? [];
+      const usedByPages = pages.filter((p) => (p.apis ?? []).some((a) => {
+        const ap = normalizeApiPath(a.path);
+        const ip = normalizeApiPath(iface.path);
+        return ap === ip || (ip.length > 4 && (ap.includes(ip) || ip.includes(ap)));
+      })).map((p) => ({ name: p.name, path: p.path, sourceFile: p.sourceFile }));
+      const usedByFlows = scope.flows.filter((f) => f.steps.some((s) => s.interfaceId === key)).map((f) => ({
+        id: f.id, name: f.name,
+        openUrl: `/projects/${code}/flows?open=${encodeURIComponent(f.id)}`,
+      }));
+      const changedBy = scope.changes.filter((c) => c.affectedApis.includes(key)).map((c) => ({
+        changeNo: c.changeNo, summary: c.summary, author: c.author, date: c.createdAt, breaking: c.breaking,
+      }));
+      const impact = usedByPages.length + usedByFlows.length;
+      return {
+        ok: true,
+        summary: `${key} 被 ${usedByPages.length} 个页面、${usedByFlows.length} 条链路引用，${changedBy.length} 次变更涉及`,
+        content: JSON.stringify({
+          projectCode: code,
+          interface: { interfaceId: key, name: iface.name, method: iface.method, path: iface.path },
+          calledByDeclared: iface.calledBy ?? [],
+          usedByPages, usedByFlows, changedBy,
+          impactLevel: impact >= 5 ? '高' : impact >= 2 ? '中' : '低',
+          note: '页面引用基于导入时扫描的 API 调用；如代码已更新请重新导入以刷新。',
+          openUrl: `/projects/${code}/interfaces?open=${encodeURIComponent(key)}`,
+        }),
+        link: { label: `查看接口 ${key}`, to: `/projects/${code}/interfaces?open=${encodeURIComponent(key)}` },
+      };
+    }
+
+    case 'explain_error': {
+      const code = resolveProject(ctx, args.projectCode ? String(args.projectCode) : undefined);
+      if (!code) return { ok: false, summary: '错误码定位失败：请先进入项目', content: JSON.stringify({ error: '缺少项目编码' }) };
+      const scope = getProjectScope(code);
+      if (!scope) return { ok: false, summary: `错误码定位失败：项目 ${code} 不存在`, content: JSON.stringify({ error: `项目 ${code} 不存在` }) };
+      const input = String(args.code ?? '').trim();
+      if (!input) return { ok: false, summary: '错误码定位失败：缺少错误码', content: JSON.stringify({ error: 'code 不能为空' }) };
+      const lower = input.toLowerCase();
+      // 1) 接口字段字典里带错误码说明的（errorCodes 若存在），或业务规则里提到该错误码
+      const hits = scope.interfaces.filter((a) => {
+        const blob = `${a.summary}${a.detailRules}${JSON.stringify(a.fields ?? '')}`.toLowerCase();
+        return blob.includes(lower);
+      }).slice(0, 8).map((a) => ({
+        interfaceId: a.interfaceId, name: a.name, method: a.method, path: a.path,
+        ruleExcerpt: a.detailRules.slice(0, 300),
+        openUrl: `/projects/${code}/interfaces?open=${encodeURIComponent(a.interfaceId)}`,
+      }));
+      // 2) 运维手册里的故障处置
+      const runbooks = scope.runbooks.filter((r) => `${r.title}${r.content}`.toLowerCase().includes(lower)).slice(0, 5).map((r) => ({
+        title: r.title, category: r.category, contentExcerpt: r.content.slice(0, 300),
+      }));
+      const ok = hits.length > 0 || runbooks.length > 0;
+      return {
+        ok: true,
+        summary: ok ? `找到 ${hits.length} 个接口、${runbooks.length} 篇手册涉及「${input}」` : `未找到「${input}」的相关说明`,
+        content: JSON.stringify({
+          projectCode: code, code: input,
+          interfaces: hits, runbooks,
+          hint: ok ? '结合接口业务规则与运维手册排查；未命中说明档案未收录该错误码。' : '档案中未收录该错误码，建议查看源码线索或联系接口负责人。',
+        }),
+        link: hits.length > 0 ? { label: `查看 ${hits[0].interfaceId}`, to: hits[0].openUrl } : undefined,
       };
     }
 

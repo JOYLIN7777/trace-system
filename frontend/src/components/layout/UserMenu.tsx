@@ -71,7 +71,12 @@ export function UserMenu() {
     navigate('/login', { replace: true });
   }
 
-  const name = user?.displayName || user?.username || '未登录';
+  // 兼容历史缓存里 displayName 被存成字符串 "null" 的情况
+  const cleanName = (v: unknown): string => {
+    const s = typeof v === 'string' ? v.trim() : '';
+    return s && s.toLowerCase() !== 'null' && s.toLowerCase() !== 'undefined' ? s : '';
+  };
+  const name = cleanName(user?.displayName) || cleanName(user?.username) || '未登录';
   const initial = name.slice(0, 1).toUpperCase();
   const isAdmin = user?.role === 'admin';
 

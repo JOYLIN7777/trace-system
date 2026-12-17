@@ -4,6 +4,8 @@ import lombok.AllArgsConstructor;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 
+import java.util.List;
+
 /**
  * 数据库表信息（表名、注释、字段数）。
  *
@@ -29,4 +31,9 @@ public class DbTableInfo {
      * 字段数量。
      */
     private Integer columns;
+
+    /**
+     * 字段明细（名称 / 类型 / 描述 / 主键 / 可空）。
+     */
+    private List<DbColumnInfo> fields;
 }

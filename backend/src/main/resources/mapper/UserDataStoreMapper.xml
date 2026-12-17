@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.trace.system.mapper.UserDataStoreMapper">
+
+    <sql id="itemColumns">
+        store_key AS key, payload, update_time AS updatedAt
+    </sql>
+
+    <sql id="upsertValues">
+        INSERT INTO user_data_store (store_key, payload, update_time) VALUES
+    </sql>
+
+    <sql id="onConflict">
+        ON CONFLICT (store_key) DO UPDATE
+        SET payload = EXCLUDED.payload, update_time = EXCLUDED.update_time
+    </sql>
+
+    <select id="selectAll" resultType="com.trace.system.dto.sync.UserDataItem">
+        SELECT <include refid="itemColumns"/> FROM user_data_store ORDER BY store_key
+    </select>
+
+    <select id="selectByKey" resultType="com.trace.system.dto.sync.UserDataItem">
+        SELECT <include refid="itemColumns"/> FROM user_data_store WHERE store_key = #{key}
+    </select>
+
+    <insert id="upsert">
+        <include refid="upsertValues"/> (#{key}, #{payload}, #{updatedAt}) <include refid="onConflict"/>
+    </insert>
+
+    <insert id="upsertBatch">
+        <include refid="upsertValues"/>
+        <foreach collection="items" item="item" separator=",">
+            (#{item.key}, #{item.payload}, #{item.updatedAt})
+        </foreach>
+        <include refid="onConflict"/>
+    </insert>
+
+    <delete id="deleteByKey">
+        DELETE FROM user_data_store WHERE store_key = #{key}
+    </delete>
+</mapper>

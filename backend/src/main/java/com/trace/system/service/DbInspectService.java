@@ -1,5 +1,6 @@
 package com.trace.system.service;
 
+import com.trace.system.dto.db.DbColumnInfo;
 import com.trace.system.dto.db.DbInspectReq;
 import com.trace.system.dto.db.DbInspectResp;
 import com.trace.system.dto.db.DbTableInfo;
@@ -25,6 +26,9 @@ import java.util.concurrent.TimeUnit;
  * <p>
  * 仅支持 PostgreSQL 与 MySQL；只做只读元数据查询，超时 15 秒；Docker 部署时若配置为 localhost
  * 会自动回退尝试 host.docker.internal（访问宿主机上的数据库）。
+ * <p>
+ * 这里保留 JDBC 是必要的：数据源由用户在运行时提供（导入项目的 database.yml），不是本系统
+ * 的固定数据源，无法绑定到静态 mapper-xml；系统自身数据表的所有访问均已收敛到 mapper-xml。
  * </p>
  *
  * @author 追溯系统研发组
@@ -208,11 +212,38 @@ public class DbInspectService {
             ps.setInt(2, MAX_TABLES);
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) {
-                    list.add(new DbTableInfo(rs.getString(1), nullToEmpty(rs.getString(2)), rs.getInt(3)));
+                    String table = rs.getString(1);
+                    list.add(new DbTableInfo(table, nullToEmpty(rs.getString(2)), rs.getInt(3),
+                            listPostgresColumns(conn, schema, table)));
                 }
             }
         }
         return list;
+    }
+
+    /** PostgreSQL 字段明细：名称、完整类型、注释、主键、可空 */
+    private List<DbColumnInfo> listPostgresColumns(Connection conn, String schema, String table) {
+        String sql = "SELECT a.attname, "
+                + "format_type(a.atttypid, a.atttypmod), "
+                + "COALESCE(col_description(a.attrelid, a.attnum), ''), "
+                + "EXISTS (SELECT 1 FROM pg_index i WHERE i.indrelid = a.attrelid AND a.attnum = ANY(i.indkey) AND i.indisprimary), "
+                + "NOT a.attnotnull "
+                + "FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid JOIN pg_namespace n ON n.oid = c.relnamespace "
+                + "WHERE n.nspname = ? AND c.relname = ? AND a.attnum > 0 AND NOT a.attisdropped ORDER BY a.attnum";
+        List<DbColumnInfo> cols = new ArrayList<>();
+        try (PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, schema);
+            ps.setString(2, table);
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    cols.add(new DbColumnInfo(rs.getString(1), rs.getString(2), nullToEmpty(rs.getString(3)),
+                            rs.getBoolean(4), rs.getBoolean(5)));
+                }
+            }
+        } catch (SQLException ignored) {
+            // 单表字段读取失败不影响表清单
+        }
+        return cols;
     }
 
     private List<DbTableInfo> listMysqlTables(Connection conn, String schema) throws SQLException {
@@ -226,11 +257,35 @@ public class DbInspectService {
             ps.setInt(2, MAX_TABLES);
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) {
-                    list.add(new DbTableInfo(rs.getString(1), nullToEmpty(rs.getString(2)), rs.getInt(3)));
+                    String table = rs.getString(1);
+                    list.add(new DbTableInfo(table, nullToEmpty(rs.getString(2)), rs.getInt(3),
+                            listMysqlColumns(conn, schema, table)));
                 }
             }
         }
         return list;
+    }
+
+    /** MySQL 字段明细：名称、完整类型、注释、主键、可空 */
+    private List<DbColumnInfo> listMysqlColumns(Connection conn, String schema, String table) {
+        String sql = "SELECT COLUMN_NAME, COLUMN_TYPE, COALESCE(COLUMN_COMMENT, ''), "
+                + "CASE WHEN COLUMN_KEY = 'PRI' THEN 1 ELSE 0 END, "
+                + "CASE WHEN IS_NULLABLE = 'YES' THEN 1 ELSE 0 END "
+                + "FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? ORDER BY ORDINAL_POSITION";
+        List<DbColumnInfo> cols = new ArrayList<>();
+        try (PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, schema);
+            ps.setString(2, table);
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    cols.add(new DbColumnInfo(rs.getString(1), rs.getString(2), nullToEmpty(rs.getString(3)),
+                            rs.getInt(4) == 1, rs.getInt(5) == 1));
+                }
+            }
+        } catch (SQLException ignored) {
+            // 单表字段读取失败不影响表清单
+        }
+        return cols;
     }
 
     private String queryScalar(Connection conn, String sql) {

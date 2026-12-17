@@ -70,6 +70,14 @@ export interface FieldDictItem {
 export type DataTableSource = 'db' | 'entity' | 'sql' | 'manual';
 
 /** 数据表档案：把接口、模块与数据库表关联起来 */
+export interface TableFieldArchive {
+  name: string;
+  type: string;
+  desc?: string;
+  primaryKey?: boolean;
+  nullable?: boolean;
+}
+
 export interface DataTableArchive {
   name: string;
   desc: string;
@@ -79,6 +87,8 @@ export interface DataTableArchive {
   source?: DataTableSource;
   /** 字段数量（来自数据库元数据时可用） */
   columns?: number;
+  /** 字段明细（点击表名可查看；连库读取或人工登记时可用） */
+  fields?: TableFieldArchive[];
 }
 
 /** 项目数据库配置（从 application*.yml / properties 解析得到，用于连接数据库读取真实表清单） */
@@ -196,7 +206,7 @@ export interface ProjectArchive {
   /** 项目数据库配置（导入时从配置文件解析，架构页可据此从数据库同步表清单） */
   dbConfig?: ProjectDbConfig;
   /** 项目来源：手动填写 / 本地文件夹导入 / GitHub 地址导入 */
-  sourceType?: 'manual' | 'local' | 'github';
+  sourceType?: 'manual' | 'local' | 'github' | 'svn';
   /** 来源地址（GitHub 仓库地址或本地文件夹名） */
   sourceUrl?: string;
 }

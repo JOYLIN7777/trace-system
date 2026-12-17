@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.trace.system.mapper.KnowledgeChunkMapper">
+
+    <select id="selectByProject" resultType="map">
+        SELECT id, source_type AS "sourceType", source_id AS "sourceId", chunk_index AS "chunkIndex",
+               content_hash AS "contentHash", embedding::text AS "embeddingText"
+        FROM knowledge_chunk
+        WHERE project_code = #{projectCode}
+    </select>
+
+    <insert id="upsertChunks">
+        INSERT INTO knowledge_chunk
+            (project_code, source_type, source_id, title, content, route, chunk_index, embedding, content_hash)
+        VALUES
+        <foreach collection="items" item="i" separator=",">
+            (#{i.projectCode}, #{i.sourceType}, #{i.sourceId}, #{i.title}, #{i.content}, #{i.route},
+             #{i.chunkIndex},
+             <choose>
+                 <when test="i.embeddingText != null">CAST(#{i.embeddingText} AS vector)</when>
+                 <otherwise>NULL</otherwise>
+             </choose>,
+             #{i.contentHash})
+        </foreach>
+        ON CONFLICT (project_code, source_type, source_id, chunk_index) DO UPDATE SET
+            title = EXCLUDED.title,
+            content = EXCLUDED.content,
+            route = EXCLUDED.route,
+            embedding = CASE WHEN EXCLUDED.embedding IS NULL THEN knowledge_chunk.embedding ELSE EXCLUDED.embedding END,
+            content_hash = EXCLUDED.content_hash,
+            update_time = CURRENT_TIMESTAMP
+    </insert>
+
+    <delete id="deleteByIds">
+        DELETE FROM knowledge_chunk WHERE id IN
+        <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+    </delete>
+
+    <select id="search" resultType="map">
+        SELECT project_code AS "projectCode", source_type AS "sourceType", source_id AS "sourceId",
+               title, content, route,
+               1 - (embedding &lt;=&gt; CAST(#{vec} AS vector)) AS score
+        FROM knowledge_chunk
+        WHERE embedding IS NOT NULL
+        <if test="projectCode != null and projectCode != ''">
+            AND project_code = #{projectCode}
+        </if>
+        <if test="sourceTypes != null and sourceTypes.size() > 0">
+            AND source_type IN
+            <foreach collection="sourceTypes" item="t" open="(" separator="," close=")">#{t}</foreach>
+        </if>
+        ORDER BY embedding &lt;=&gt; CAST(#{vec} AS vector)
+        LIMIT #{topK}
+    </select>
+
+    <select id="stats" resultType="map">
+        SELECT project_code AS "projectCode", COUNT(*) AS cnt, MAX(update_time) AS "updatedAt"
+        FROM knowledge_chunk
+        <if test="projectCode != null and projectCode != ''">
+            WHERE project_code = #{projectCode}
+            GROUP BY project_code
+        </if>
+        <if test="projectCode == null or projectCode == ''">
+            GROUP BY project_code ORDER BY project_code
+        </if>
+    </select>
+
+    <delete id="deleteByProject">
+        DELETE FROM knowledge_chunk WHERE project_code = #{projectCode}
+    </delete>
+</mapper>

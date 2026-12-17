@@ -1,0 +1,97 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.trace.system.mapper.AgentChatMapper">
+
+    <!-- ===== 会话 ===== -->
+
+    <!-- PostgreSQL 会把未加引号的别名折叠为小写，resultType=map 时 key 必须是双引号保留的驼峰名 -->
+    <sql id="sessionCols">
+        id, user_id AS "userId", project_code AS "projectCode", title,
+        to_char(create_time, 'YYYY-MM-DD HH24:MI:SS') AS "createTime",
+        to_char(update_time, 'YYYY-MM-DD HH24:MI:SS') AS "updateTime"
+    </sql>
+
+    <select id="listSessions" resultType="map">
+        SELECT <include refid="sessionCols"/>
+        FROM agent_chat_session
+        WHERE user_id = #{userId} AND project_code = #{projectCode}
+        ORDER BY update_time DESC, id DESC
+    </select>
+
+    <select id="selectSession" resultType="map">
+        SELECT <include refid="sessionCols"/>
+        FROM agent_chat_session
+        WHERE id = #{id}
+    </select>
+
+    <insert id="insertSession" parameterType="map" useGeneratedKeys="true" keyProperty="id" keyColumn="id">
+        INSERT INTO agent_chat_session (user_id, project_code, title)
+        VALUES (#{userId}, #{projectCode}, #{title})
+    </insert>
+
+    <update id="updateSessionTitle">
+        UPDATE agent_chat_session
+        SET title = #{title}, update_time = CURRENT_TIMESTAMP
+        WHERE id = #{id} AND user_id = #{userId}
+    </update>
+
+    <update id="touchSession">
+        UPDATE agent_chat_session SET update_time = CURRENT_TIMESTAMP WHERE id = #{id}
+    </update>
+
+    <delete id="deleteSession">
+        DELETE FROM agent_chat_session WHERE id = #{id} AND user_id = #{userId}
+    </delete>
+
+    <delete id="deleteSessionsByProject">
+        DELETE FROM agent_chat_session WHERE user_id = #{userId} AND project_code = #{projectCode}
+    </delete>
+
+    <!-- ===== 消息 ===== -->
+
+    <sql id="messageCols">
+        id, session_id AS "sessionId", user_id AS "userId", role, content,
+        steps::text AS steps, links::text AS links, citations::text AS citations,
+        suggestions::text AS suggestions, usage::text AS usage, error,
+        (EXTRACT(EPOCH FROM create_time) * 1000)::bigint AS "createdAt"
+    </sql>
+
+    <select id="listMessages" resultType="map">
+        SELECT <include refid="messageCols"/>
+        FROM agent_chat_message
+        WHERE session_id = #{sessionId}
+        ORDER BY id ASC
+    </select>
+
+    <insert id="insertMessage" parameterType="map" useGeneratedKeys="true" keyProperty="id" keyColumn="id">
+        INSERT INTO agent_chat_message
+            (session_id, user_id, role, content, steps, links, citations, suggestions, usage, error)
+        VALUES
+            (#{sessionId}, #{userId}, #{role}, #{content},
+             CAST(#{steps} AS jsonb), CAST(#{links} AS jsonb), CAST(#{citations} AS jsonb),
+             CAST(#{suggestions} AS jsonb), CAST(#{usage} AS jsonb), #{error})
+    </insert>
+
+    <delete id="deleteMessagesBySession">
+        DELETE FROM agent_chat_message WHERE session_id = #{sessionId}
+    </delete>
+
+    <delete id="deleteMessagesByProject">
+        DELETE FROM agent_chat_message
+        WHERE user_id = #{userId}
+          AND session_id IN (
+              SELECT id FROM agent_chat_session WHERE user_id = #{userId} AND project_code = #{projectCode}
+          )
+    </delete>
+
+    <!-- ===== 用量 ===== -->
+
+    <insert id="insertUsage" parameterType="map">
+        INSERT INTO agent_usage_log
+            (user_id, model_id, model, provider, prompt_tokens, completion_tokens, total_tokens,
+             duration_ms, success, error_message)
+        VALUES
+            (#{userId}, #{modelId}, #{model}, #{provider}, #{promptTokens}, #{completionTokens},
+             #{totalTokens}, #{durationMs}, #{success}, #{errorMessage})
+    </insert>
+</mapper>

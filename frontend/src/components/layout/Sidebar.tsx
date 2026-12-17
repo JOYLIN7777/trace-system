@@ -8,6 +8,7 @@ import {
 } from 'lucide-react';
 import { useUIStore } from '@/stores/ui';
 import { getProjectScope, listProjectSummaries } from '@/lib/project';
+import { PROJECTS_CHANGED_EVENT } from '@/lib/projectStore';
 import { cn } from '@/lib/utils';
 
 interface NavItem {
@@ -82,7 +83,18 @@ export function Sidebar({ code }: { code: string | null }) {
   }, [code]);
 
   const scope = code ? getProjectScope(code) : null;
-  const summaries = listProjectSummaries();
+  const [summaries, setSummaries] = useState(() => listProjectSummaries());
+  // 项目新增/删除/导入后刷新左侧项目树，避免删除后仍显示旧项目
+  useEffect(() => {
+    const refresh = () => setSummaries(listProjectSummaries());
+    window.addEventListener(PROJECTS_CHANGED_EVENT, refresh);
+    // 服务端同步可能从后台改数据，切回页面时也刷新一次
+    window.addEventListener('focus', refresh);
+    return () => {
+      window.removeEventListener(PROJECTS_CHANGED_EVENT, refresh);
+      window.removeEventListener('focus', refresh);
+    };
+  }, []);
   const project = scope?.project;
   const base = code ? `/projects/${code}` : '';
 

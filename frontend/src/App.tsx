@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { BrowserRouter, Navigate, Route, Routes, useNavigate } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Toaster } from 'sonner';
+import { ImportTaskToast } from '@/components/features/ImportTaskToast';
 import { AppShell } from '@/components/layout/AppShell';
 import Login from '@/pages/Login';
 import ProjectList from '@/pages/ProjectList';
@@ -89,6 +90,8 @@ export default function App() {
             <Route path="*" element={<Navigate to="/" replace />} />
           </Route>
         </Routes>
+        {/* 导入进度浮窗必须在 Router 内（组件内部用 useNavigate 打开导入的项目） */}
+        <ImportTaskToast />
       </BrowserRouter>
       <Toaster position="top-center" richColors />
     </QueryClientProvider>

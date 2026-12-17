@@ -14,6 +14,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { listProjectSummaries, type ProjectSummary } from '@/lib/project';
 import { deleteProject } from '@/lib/projectStore';
+import { deleteAgentSessionsByProject } from '@/lib/agentChat';
 import { invalidateKnowledgeIndex } from '@/lib/knowledge';
 import { removeProjectRag } from '@/lib/rag';
 import { CreateProjectDialog } from '@/components/features/CreateProjectDialog';
@@ -86,6 +87,8 @@ export default function ProjectList() {
     deleteProject(code);
     invalidateKnowledgeIndex();
     void removeProjectRag(code);
+    // 清理服务端该项目的助手会话与消息
+    void deleteAgentSessionsByProject(code).catch(() => { /* 清理失败不影响项目删除 */ });
     setDeleting(null);
     setVersion((v) => v + 1);
     toast.success(`已删除项目：${name}`, {
@@ -191,7 +194,7 @@ export default function ProjectList() {
               </div>
               <p className="mt-1 max-w-sm text-xs leading-5 text-muted-foreground">
                 {summaries.length === 0
-                  ? '点右上角「新建项目」开始登记第一个项目，或导入 JSON 档案包。'
+                  ? '点右上角「新建项目」开始登记第一个项目。'
                   : '换个关键词，或清除筛选条件再试。'}
               </p>
               {hasFilter && (
@@ -342,7 +345,6 @@ export default function ProjectList() {
             <button onClick={() => openCreate('github')} className="font-medium text-primary hover:underline">GitHub 地址导入</button>
             <button onClick={() => openCreate('local')} className="font-medium text-primary hover:underline">本地文件夹导入</button>
             <button onClick={() => openCreate('create')} className="font-medium text-primary hover:underline">手动填写</button>
-            <button onClick={() => openCreate('import')} className="font-medium text-primary hover:underline">导入 JSON</button>
           </span>
         </footer>
       </WikiPage>

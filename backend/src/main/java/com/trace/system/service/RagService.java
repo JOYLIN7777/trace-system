@@ -9,10 +9,9 @@ import com.trace.system.dto.rag.RagSearchReq;
 import com.trace.system.dto.rag.RagSearchResp;
 import com.trace.system.dto.rag.RagStatsResp;
 import com.trace.system.exception.BusinessException;
+import com.trace.system.mapper.KnowledgeChunkMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.core.RowCallbackHandler;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
@@ -29,7 +28,7 @@ import java.util.Set;
 /**
  * 向量知识库（RAG）服务：项目档案分块写入 pgvector、余弦相似度语义检索、索引统计与删除。
  * <p>
- * 使用 JdbcTemplate 直接操作 knowledge_chunk 表（embedding 列为 pgvector vector(1024)），
+ * 通过 KnowledgeChunkMapper（mapper-xml）操作 knowledge_chunk 表（embedding 列为 pgvector vector(1024)），
  * 向量以文本格式 [v1,v2,...] 传入并 CAST 成 vector。
  * </p>
  *
@@ -51,7 +50,7 @@ public class RagService {
      */
     private static final int MAX_CONTENT_CHARS = 8000;
 
-    private final JdbcTemplate jdbcTemplate;
+    private final KnowledgeChunkMapper knowledgeChunkMapper;
     private final EmbeddingService embeddingService;
 
     /**
@@ -95,13 +94,15 @@ public class RagService {
 
         // 1. 读取已有分块（键 → 主键 + 内容哈希 + 向量文本），用于增量复用
         Map<String, ExistingChunk> existing = new HashMap<>();
-        jdbcTemplate.query(
-                "SELECT id, source_type, source_id, chunk_index, content_hash, embedding::text AS embedding_text "
-                        + "FROM knowledge_chunk WHERE project_code = ?",
-                ps -> ps.setString(1, projectCode),
-                (RowCallbackHandler) rs -> existing.put(
-                        chunkKey(rs.getString("source_type"), rs.getString("source_id"), rs.getInt("chunk_index")),
-                        new ExistingChunk(rs.getLong("id"), rs.getString("content_hash"), rs.getString("embedding_text"))));
+        for (Map<String, Object> row : knowledgeChunkMapper.selectByProject(projectCode)) {
+            String sourceType = String.valueOf(row.get("sourceType"));
+            String sourceId = String.valueOf(row.get("sourceId"));
+            int chunkIndex = ((Number) row.get("chunkIndex")).intValue();
+            existing.put(chunkKey(sourceType, sourceId, chunkIndex), new ExistingChunk(
+                    ((Number) row.get("id")).longValue(),
+                    (String) row.get("contentHash"),
+                    (String) row.get("embeddingText")));
+        }
 
         // 2. 规整分块元数据，按哈希判断哪些分块需要重新向量化
         List<PreparedChunk> prepared = new ArrayList<>(chunks.size());
@@ -149,39 +150,27 @@ public class RagService {
         }
 
         // 4. 写入：复用分块只更新元数据（不回写向量），新/变化分块 upsert 向量
-        String upsertSql = "INSERT INTO knowledge_chunk "
-                + "(project_code, source_type, source_id, title, content, route, chunk_index, embedding, content_hash) "
-                + "VALUES (?, ?, ?, ?, ?, ?, ?, CAST(? AS vector), ?) "
-                + "ON CONFLICT (project_code, source_type, source_id, chunk_index) DO UPDATE SET "
-                + "title = EXCLUDED.title, content = EXCLUDED.content, route = EXCLUDED.route, "
-                + "embedding = EXCLUDED.embedding, content_hash = EXCLUDED.content_hash, update_time = CURRENT_TIMESTAMP";
-        String updateSql = "UPDATE knowledge_chunk SET title = ?, content = ?, route = ?, content_hash = ?, "
-                + "update_time = CURRENT_TIMESTAMP "
-                + "WHERE project_code = ? AND source_type = ? AND source_id = ? AND chunk_index = ?";
-        List<Object[]> upserts = new ArrayList<>();
-        List<Object[]> updates = new ArrayList<>();
+        List<Map<String, Object>> upserts = new ArrayList<>(prepared.size());
         Set<String> submittedKeys = new HashSet<>();
         for (int i = 0; i < prepared.size(); i++) {
             PreparedChunk p = prepared.get(i);
             submittedKeys.add(p.key());
             float[] vec = vectorByIndex.get(i);
-            if (vec != null) {
-                upserts.add(new Object[]{
-                        projectCode, p.sourceType(), p.sourceId(), p.title(), p.content(),
-                        p.route(), p.chunkIndex(), toVectorLiteral(vec), p.contentHash()
-                });
-            } else {
-                updates.add(new Object[]{
-                        p.title(), p.content(), p.route(), p.contentHash(),
-                        projectCode, p.sourceType(), p.sourceId(), p.chunkIndex()
-                });
-            }
-        }
-        if (!updates.isEmpty()) {
-            jdbcTemplate.batchUpdate(updateSql, updates);
+            Map<String, Object> row = new HashMap<>();
+            row.put("projectCode", projectCode);
+            row.put("sourceType", p.sourceType());
+            row.put("sourceId", p.sourceId());
+            row.put("title", p.title());
+            row.put("content", p.content());
+            row.put("route", p.route());
+            row.put("chunkIndex", p.chunkIndex());
+            // 复用已有分块时传 null，mapper-xml 会在冲突更新时保留原向量
+            row.put("embeddingText", vec == null ? null : toVectorLiteral(vec));
+            row.put("contentHash", p.contentHash());
+            upserts.add(row);
         }
         if (!upserts.isEmpty()) {
-            jdbcTemplate.batchUpdate(upsertSql, upserts);
+            knowledgeChunkMapper.upsertChunks(upserts);
         }
 
         // 5. 清理不再存在的旧分块（整体替换模式，或分批提交的最后一批 prune=true）
@@ -190,14 +179,14 @@ public class RagService {
             if (append && req.getKeepKeys() != null) {
                 keep.addAll(req.getKeepKeys());
             }
-            List<Object[]> staleIds = new ArrayList<>();
+            List<Long> staleIds = new ArrayList<>();
             for (Map.Entry<String, ExistingChunk> e : existing.entrySet()) {
                 if (!keep.contains(e.getKey())) {
-                    staleIds.add(new Object[]{e.getValue().id()});
+                    staleIds.add(e.getValue().id());
                 }
             }
             if (!staleIds.isEmpty()) {
-                jdbcTemplate.batchUpdate("DELETE FROM knowledge_chunk WHERE id = ?", staleIds);
+                knowledgeChunkMapper.deleteByIds(staleIds);
             }
         }
 
@@ -231,44 +220,20 @@ public class RagService {
         String vec = toVectorLiteral(vecs.get(0));
         int topK = req.getTopK() == null ? 8 : Math.min(Math.max(req.getTopK(), 1), 30);
 
-        StringBuilder sql = new StringBuilder(
-                "SELECT project_code, source_type, source_id, title, content, route, "
-                        + "1 - (embedding <=> CAST(? AS vector)) AS score "
-                        + "FROM knowledge_chunk WHERE embedding IS NOT NULL");
-        List<Object> params = new ArrayList<>();
-        params.add(vec);
-        if (StringUtils.hasText(req.getProjectCode())) {
-            sql.append(" AND project_code = ?");
-            params.add(req.getProjectCode().trim());
+        String projectCode = StringUtils.hasText(req.getProjectCode()) ? req.getProjectCode().trim() : null;
+        List<Map<String, Object>> rows = knowledgeChunkMapper.search(
+                vec, projectCode, req.getSourceTypes(), topK);
+        List<RagSearchHit> hits = new ArrayList<>();
+        for (Map<String, Object> row : rows) {
+            hits.add(new RagSearchHit(
+                    String.valueOf(row.get("projectCode")),
+                    String.valueOf(row.get("sourceType")),
+                    String.valueOf(row.get("sourceId")),
+                    String.valueOf(row.get("title")),
+                    String.valueOf(row.get("content")),
+                    (String) row.get("route"),
+                    ((Number) row.get("score")).doubleValue()));
         }
-        if (req.getSourceTypes() != null && !req.getSourceTypes().isEmpty()) {
-            sql.append(" AND source_type IN (");
-            for (int i = 0; i < req.getSourceTypes().size(); i++) {
-                sql.append(i == 0 ? "?" : ", ?");
-                params.add(req.getSourceTypes().get(i));
-            }
-            sql.append(")");
-        }
-        sql.append(" ORDER BY embedding <=> CAST(? AS vector) LIMIT ?");
-        params.add(vec);
-        params.add(topK);
-
-        List<RagSearchHit> hits = jdbcTemplate.query(
-                sql.toString(),
-                ps -> {
-                    for (int i = 0; i < params.size(); i++) {
-                        ps.setObject(i + 1, params.get(i));
-                    }
-                },
-                (rs, rowNum) -> new RagSearchHit(
-                        rs.getString("project_code"),
-                        rs.getString("source_type"),
-                        rs.getString("source_id"),
-                        rs.getString("title"),
-                        rs.getString("content"),
-                        rs.getString("route"),
-                        rs.getDouble("score")
-                ));
         return new RagSearchResp(hits, cfg.model(), cfg.dimensions());
     }
 
@@ -278,26 +243,17 @@ public class RagService {
      * @param projectCode 项目编码，可为空
      * @return 统计结果
      */
-    public RagStatsResp stats(String projectCode) {
-        List<Map<String, Object>> rows;
-        if (StringUtils.hasText(projectCode)) {
-            rows = jdbcTemplate.queryForList(
-                    "SELECT project_code, COUNT(*) AS cnt, MAX(update_time) AS updated_at "
-                            + "FROM knowledge_chunk WHERE project_code = ? GROUP BY project_code",
-                    projectCode.trim());
-        } else {
-            rows = jdbcTemplate.queryForList(
-                    "SELECT project_code, COUNT(*) AS cnt, MAX(update_time) AS updated_at "
-                            + "FROM knowledge_chunk GROUP BY project_code ORDER BY project_code");
-        }
+    public RagStatsResp stats(String projectCodeParam) {
+        String projectCode = StringUtils.hasText(projectCodeParam) ? projectCodeParam.trim() : null;
+        List<Map<String, Object>> rows = knowledgeChunkMapper.stats(projectCode);
         List<RagStatsResp.ProjectStat> projects = new ArrayList<>();
         long total = 0L;
         for (Map<String, Object> row : rows) {
             long cnt = row.get("cnt") == null ? 0L : ((Number) row.get("cnt")).longValue();
             total += cnt;
-            Object updated = row.get("updated_at");
+            Object updated = row.get("updatedAt");
             projects.add(new RagStatsResp.ProjectStat(
-                    String.valueOf(row.get("project_code")),
+                    String.valueOf(row.get("projectCode")),
                     cnt,
                     updated == null ? null : updated.toString()));
         }
@@ -319,7 +275,7 @@ public class RagService {
         if (!StringUtils.hasText(projectCode)) {
             return;
         }
-        jdbcTemplate.update("DELETE FROM knowledge_chunk WHERE project_code = ?", projectCode.trim());
+        knowledgeChunkMapper.deleteByProject(projectCode.trim());
     }
 
     /**

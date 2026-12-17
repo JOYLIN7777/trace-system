@@ -492,8 +492,8 @@ export function MaintenanceDialog({
               <div className="flex items-start gap-2 rounded-lg border border-primary/20 bg-primary/5 px-3 py-2.5 text-[11px] leading-5 text-muted-foreground">
                 <Bot className="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary" />
                 <span>
-                  模型服务商、API Key 与向量检索（RAG）配置由管理员在此统一维护，保存在服务端同步存储，所有登录用户共用；
-                  普通用户无需也无法修改，助手回答与语义检索会直接使用这里的配置。
+                  模型配置（服务商、模型名称、API Key 加密保存）与向量检索（RAG）由管理员在此统一维护，保存在服务端数据库，所有登录用户共用；
+                  普通用户无法修改，助手回答与语义检索直接使用这里的配置，已启用的模型可在助手头部切换。
                 </span>
               </div>
               <AgentSettingsForm

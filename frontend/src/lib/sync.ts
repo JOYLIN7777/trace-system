@@ -28,6 +28,8 @@ interface ApiResult<T> {
 function isSyncKey(key: string): boolean {
   return key.startsWith(SYNC_PREFIX)
     && !key.startsWith('trace-auth-')
+    // 旧版模型配置含明文 API Key，已改为后端托管，不再同步（启动时清理残留）
+    && key !== 'trace-agent-config'
     && key !== META_KEY
     && key !== 'trace-sync-state';
 }
@@ -167,8 +169,25 @@ export async function flushNow(keys?: string[]): Promise<{ ok: boolean; synced: 
     items.push({ key, payload, updatedAt: Date.now() });
   }
   if (items.length === 0) return { ok: true, synced: 0, failed: 0 };
+
+  // 单片上限：超过 1MB 的大档案单独发送，避免多个大 key 叠加触发网关 413
+  const MAX_BATCH_BYTES = 900 * 1024;
+  const chunks: ServerItem[][] = [];
+  let cur: ServerItem[] = [];
+  let curBytes = 0;
+  for (const it of items) {
+    const bytes = it.payload.length * 2; // UTF-16 粗估，留足余量
+    if (cur.length > 0 && curBytes + bytes > MAX_BATCH_BYTES) {
+      chunks.push(cur); cur = []; curBytes = 0;
+    }
+    cur.push(it); curBytes += bytes;
+  }
+  if (cur.length > 0) chunks.push(cur);
+
   try {
-    await fetchJson(`${API_BASE}/batch`, { method: 'POST', body: JSON.stringify({ items }) }, 10000);
+    for (const chunk of chunks) {
+      await fetchJson(`${API_BASE}/batch`, { method: 'POST', body: JSON.stringify({ items: chunk }) }, 30000);
+    }
     const meta = readMeta();
     for (const it of items) {
       meta[it.key] = it.updatedAt;
@@ -250,6 +269,19 @@ export async function hydrateFromServer(): Promise<void> {
 
   const server = new Map(items.map((i) => [i.key, i]));
   const meta = readMeta();
+
+  // 清理旧版本地模型配置（含明文 API Key）：本地直接删除，服务端残留异步删除
+  try {
+    localStorage.removeItem('trace-agent-config');
+  } catch {
+    // ignore
+  }
+  if (server.has('trace-agent-config')) {
+    void fetch(`${API_BASE}/${encodeURIComponent('trace-agent-config')}`, {
+      method: 'DELETE',
+      headers: authHeaders(),
+    }).catch(() => { /* 删除失败不影响使用 */ });
+  }
 
   // 快照本地全部 trace-* 键（避免遍历时修改 localStorage）
   const localKeys: string[] = [];

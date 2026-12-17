@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-  Plus, Upload, FileJson, CheckCircle2, AlertCircle, Github, FolderOpen, Loader2, Star, GitBranch,
+  Plus, Upload, CheckCircle2, AlertCircle, Github, FolderOpen, Loader2, Star, GitBranch,
   Sparkles, Globe,
 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -15,13 +15,15 @@ import {
   type CreateProjectInput,
 } from '@/lib/projectStore';
 import {
-  importFromGitHub, scanLocalFolder, type ImportPreview,
+  importFromGitHub, scanLocalFolder, analyzeSource, type ImportPreview,
 } from '@/lib/projectImport';
+import { apiRequest } from '@/lib/auth';
 import { analyzeProjectWithAgent } from '@/lib/archiveEnrich';
 import { isAgentConfigured, loadAgentConfig } from '@/lib/agent';
 import { invalidateKnowledgeIndex } from '@/lib/knowledge';
 import { resolveEmbeddingConfig, syncProjectRag } from '@/lib/rag';
 import { flushNow } from '@/lib/sync';
+import { useImportTaskStore } from '@/stores/importTask';
 import type { ArchiveStatus } from '@/types';
 import { cn } from '@/lib/utils';
 
@@ -49,14 +51,15 @@ const SAMPLE_JSON = `{
   ]
 }`;
 
-type Mode = 'github' | 'local' | 'svn' | 'create' | 'import';
+// import 模式不再在UI提供入口，仅保留内部类型以兼容历史深链与既有处理逻辑
+type Mode = 'github' | 'local' | 'svn' | 'svn-url' | 'create' | 'import';
 
 const MODES: Array<{ key: Mode; label: string; icon: typeof Github }> = [
   { key: 'github', label: 'GitHub 地址导入', icon: Github },
   { key: 'local', label: '本地文件夹导入', icon: FolderOpen },
-  { key: 'svn', label: 'SVN 工作副本导入', icon: GitBranch },
+  { key: 'svn-url', label: 'SVN 地址导入', icon: GitBranch },
+  { key: 'svn', label: 'SVN 工作副本导入', icon: FolderOpen },
   { key: 'create', label: '手动填写', icon: Plus },
-  { key: 'import', label: '导入 JSON', icon: FileJson },
 ];
 
 interface FormState {
@@ -303,7 +306,7 @@ function ImportPreviewPanel({
   );
 }
 
-/** 新增项目：GitHub 地址导入 / 本地文件夹导入 / 手动填写 / 导入 JSON 档案包 */
+/** 新增项目：GitHub 地址导入 / 本地文件夹导入 / SVN 工作副本导入 / 手动填写 */
 export function CreateProjectDialog({
   open,
   onOpenChange,
@@ -315,6 +318,9 @@ export function CreateProjectDialog({
   initialMode?: Mode;
   onCreated: (projectCode: string) => void;
 }) {
+  const startImportTask = useImportTaskStore((s) => s.start);
+  const updateImportTask = useImportTaskStore((s) => s.update);
+  const finishImportTask = useImportTaskStore((s) => s.finish);
   const [mode, setMode] = useState<Mode>(initialMode);
 
   // 手动填写
@@ -331,9 +337,16 @@ export function CreateProjectDialog({
   const [ghInput, setGhInput] = useState('');
   const [ghToken, setGhToken] = useState('');
   const [ghLoading, setGhLoading] = useState(false);
+  const [ghProgress, setGhProgress] = useState('');
   const [ghError, setGhError] = useState<string | null>(null);
   const [localLoading, setLocalLoading] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
+  // SVN 地址导入
+  const [svnUrl, setSvnUrl] = useState('');
+  const [svnUser, setSvnUser] = useState('');
+  const [svnPass, setSvnPass] = useState('');
+  const [svnLoading, setSvnLoading] = useState(false);
+  const [svnError, setSvnError] = useState<string | null>(null);
   const [preview, setPreview] = useState<ImportPreview | null>(null);
   const [enriching, setEnriching] = useState(false);
   const [enriched, setEnriched] = useState(false);
@@ -354,6 +367,10 @@ export function CreateProjectDialog({
       setGhToken('');
       setGhError(null);
       setLocalError(null);
+      setSvnUrl('');
+      setSvnUser('');
+      setSvnPass('');
+      setSvnError(null);
       setPreview(null);
       setEnriching(false);
       setEnriched(false);
@@ -420,25 +437,44 @@ export function CreateProjectDialog({
         });
       }
       invalidateKnowledgeIndex();
-      // 关键写入：立即写入服务端数据库并等待结果（成功才提示“已保存到数据库”，失败保留本机缓存并自动重试）
-      const saved = await flushNow(['trace-user-projects', 'trace-user-archives']);
-      if (saved.ok) {
-        toast.success(`已导入项目：${created.projectName}`, {
-          description: `已保存到服务端数据库 · 接口 ${p.interfaces.length} 个 · 前端页面 ${p.frontendPages.length} 个 · 链路 ${p.flows.length} 条 · 运维 ${p.runbooks.length} 篇 · 提交 ${p.changes.length} 条`,
-        });
-      } else {
-        toast.warning(`已导入项目：${created.projectName}（已存本机缓存，服务端数据库待同步）`, {
-          description: `写入服务端失败：${saved.error ?? '未知原因'}；稍后会自动重试，也可在「系统维护 → 系统状态」手动同步`,
-        });
-      }
-      // 已配置向量模型时，后台自动把新项目档案写入向量库（失败静默，可稍后在设置里手动同步）
-      if (resolveEmbeddingConfig()) {
-        void syncProjectRag(created.projectCode)
-          .then((r) => toast.success(`向量索引已同步：${created.projectName}`, { description: `${r.chunks} 个分块（${r.model}）` }))
-          .catch(() => {});
-      }
+
+      // 本地档案已落盘，启动后台任务：关闭弹框/切Tab后进度仍在右下角显示
+      startImportTask({ projectCode: created.projectCode, projectName: created.projectName });
+
+      // 先关闭弹框，再后台同步（同步较慢，不阻塞用户）
       onOpenChange(false);
       onCreated(created.projectCode);
+      setSaving(false);
+
+      // 异步任务链：写服务端 → 向量化；不 await，弹框关闭后继续
+      void (async () => {
+        try {
+          const saved = await flushNow(['trace-user-projects', 'trace-user-archives']);
+          if (!saved.ok) {
+            // flushNow 内部已自动重试；这里明确告知用户数据在本机缓存
+            finishImportTask(false, `数据已存本机，服务端同步失败：${saved.error ?? '未知原因'}；可在「系统维护 → 系统状态」手动同步`);
+            return;
+          }
+          updateImportTask({ progress: 55, message: '服务端已保存，正在建立向量索引…' });
+
+          if (resolveEmbeddingConfig()) {
+            try {
+              const r = await syncProjectRag(created.projectCode);
+              updateImportTask({
+                progress: 90,
+                message: `向量索引已同步（${r.chunks} 个分块）`,
+              });
+            } catch {
+              // 向量化失败不影响导入完成
+              updateImportTask({ message: '向量索引暂未建立，稍后可在设置里手动同步' });
+            }
+          }
+          finishImportTask(true, `接口 ${p.interfaces.length} · 页面 ${p.frontendPages.length} · 链路 ${p.flows.length} · 变更 ${p.changes.length}`);
+        } catch (e) {
+          finishImportTask(false, (e as Error).message || '后台同步失败');
+        }
+      })();
+      return;
     } catch (e) {
       toast.error(`导入失败：${(e as Error).message || '未知错误'}`);
     } finally {
@@ -447,11 +483,12 @@ export function CreateProjectDialog({
   }
 
   /** 调大模型分析解析结果并合并进预览（不编造，只补全可推断的档案） */
-  async function enrichPreview() {
-    if (!preview || enriching) return;
+  async function enrichPreview(target?: ImportPreview, auto = false) {
+    const base = target ?? preview;
+    if (!base || enriching) return;
     const cfg = loadAgentConfig();
     if (!isAgentConfigured(cfg)) {
-      toast.error('还没有配置大模型', {
+      if (!auto) toast.error('还没有配置大模型', {
         description: '请管理员先在「系统维护 → 智能体设置」中配置大模型，再回来点「AI 分析补全档案」。',
       });
       return;
@@ -460,7 +497,7 @@ export function CreateProjectDialog({
     const controller = new AbortController();
     enrichAbortRef.current = controller;
     try {
-      const patch = await analyzeProjectWithAgent(cfg, preview, controller.signal);
+      const patch = await analyzeProjectWithAgent(cfg, base, controller.signal);
       setPreview((cur) => {
         if (!cur) return cur;
         return {
@@ -583,13 +620,65 @@ export function CreateProjectDialog({
       return;
     }
     setGhLoading(true);
+    setGhProgress('正在读取仓库信息…');
     try {
-      const r = await importFromGitHub(ghInput, ghToken);
+      const r = await importFromGitHub(ghInput, ghToken, setGhProgress);
       setPreview(r);
+      void enrichPreview(r, true); // 解析后自动AI分析，结果在预览卡片里供用户确认
     } catch (e) {
       setGhError((e as Error).message || '解析失败');
     } finally {
       setGhLoading(false);
+      setGhProgress('');
+    }
+  }
+
+  /** SVN地址导入：后端checkout后，前端复用本地源码扫描逻辑解析 */
+  async function analyzeSvnUrl() {
+    setSvnError(null);
+    setPreview(null);
+    setEnriched(false);
+    if (!svnUrl.trim()) {
+      setSvnError('请输入 SVN 仓库地址，如 svn://host/project 或 https://host/svn/project');
+      return;
+    }
+    setSvnLoading(true);
+    try {
+      const resp = await apiRequest<{ sessionId: string; paths: string[]; fileCount: number }>(
+        '/api/v1/svn/checkout',
+        { method: 'POST', body: JSON.stringify({ url: svnUrl.trim(), username: svnUser, password: svnPass }) },
+        { timeoutMs: 180000 },
+      );
+      const paths = resp.paths ?? [];
+      if (paths.length === 0) throw new Error('仓库中没有可解析的源码文件');
+      const readFile = async (rel: string) => {
+        try {
+          const content = await apiRequest<string>(
+            `/api/v1/svn/file?sessionId=${encodeURIComponent(resp.sessionId)}&path=${encodeURIComponent(rel)}`,
+            {},
+          );
+          return content ?? '';
+        } catch {
+          return '';
+        }
+      };
+      const repoName = svnUrl.trim().replace(/\/+$/, '').split('/').pop() || 'svn-project';
+      const result = await analyzeSource(paths, readFile, {
+        rootName: repoName,
+        sourceType: 'svn',
+        sourceUrl: svnUrl.trim(),
+        projectName: repoName,
+        owner: svnUser.trim() || undefined,
+        limits: { controllers: 60, dtos: 300, frontend: 400, codeFiles: 200 },
+      });
+      setPreview(result);
+      void enrichPreview(result, true); // 解析后自动AI分析
+      // 解析完成后清理后端临时工作副本（失败不影响导入）
+      void apiRequest(`/api/v1/svn/session/${encodeURIComponent(resp.sessionId)}`, { method: 'DELETE' }).catch(() => {});
+    } catch (e) {
+      setSvnError((e as Error).message || 'SVN 地址解析失败');
+    } finally {
+      setSvnLoading(false);
     }
   }
 
@@ -602,6 +691,7 @@ export function CreateProjectDialog({
     try {
       const r = await scanLocalFolder(files);
       setPreview(r);
+      void enrichPreview(r, true); // 解析后自动AI分析，结果在预览卡片里供用户确认
     } catch (e) {
       setLocalError((e as Error).message || '扫描失败');
     } finally {
@@ -616,7 +706,7 @@ export function CreateProjectDialog({
           <DialogTitle className="text-base">新增项目</DialogTitle>
           <DialogDescription className="text-xs leading-5">
             推荐直接导入已有代码：填 GitHub 地址或选本地项目文件夹，自动识别技术栈、模块、后端接口与 DTO 字段、前端页面/路由/API 调用并关联前后端；
-            可再用「AI 分析补全」自动填入描述、术语、业务链路与运维手册。也可以手动填写或导入 JSON 档案包。
+            解析后自动让 AI 补全描述、术语、业务链路与运维手册，你在预览里确认后再导入。也可以手动填写。
           </DialogDescription>
           <div className="mt-3 grid grid-cols-2 gap-1 rounded-md bg-muted p-1 sm:grid-cols-4">
             {MODES.map((m) => {
@@ -651,6 +741,11 @@ export function CreateProjectDialog({
               <label className="mb-1.5 block text-xs font-medium">GitHub 仓库地址</label>
               <div className="flex gap-2">
                 <Input
+                  name="trace-gh-repo-url"
+                  autoComplete="off"
+                  autoCorrect="off"
+                  autoCapitalize="off"
+                  spellCheck={false}
                   value={ghInput}
                   onChange={(e) => setGhInput(e.target.value)}
                   onKeyDown={(e) => {
@@ -662,13 +757,18 @@ export function CreateProjectDialog({
                   placeholder="https://github.com/owner/repo 或 owner/repo"
                   className="font-mono text-xs"
                 />
-                <Button onClick={analyzeGithub} disabled={ghLoading} className="shrink-0">
+                <Button onClick={analyzeGithub} disabled={ghLoading} className="shrink-0 min-w-[92px]">
                   {ghLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Github className="h-4 w-4" />}
-                  {ghLoading ? '解析中…' : '解析仓库'}
+                  {ghLoading ? '解析中' : '解析仓库'}
                 </Button>
               </div>
+              {ghLoading && ghProgress && (
+                <p className="mt-1.5 flex items-center gap-1.5 text-[11px] text-primary">
+                  <Loader2 className="h-3 w-3 animate-spin" /> {ghProgress}
+                </p>
+              )}
               <p className="mt-1.5 text-[11px] leading-5 text-muted-foreground">
-                公开仓库无需登录即可解析；会自动读取仓库信息、文件树、README、后端 Spring Controller 与 DTO 字段、前端页面/路由/API 调用，以及全部提交记录（分页拉取，上限 5000 条；并为最近 10 条提交拉取逐行 diff 用于代码对比）。
+                公开仓库无需登录即可解析；自动读取仓库信息、文件树、README、后端 Controller/DTO、前端页面/路由/API 调用与提交记录（并发分页，填 Token 拉全量上限 5000 条，未填上限 1200 条以避开匿名限流）；并为最近 10 条提交拉取逐行 diff 用于代码对比。
               </p>
             </div>
 
@@ -678,6 +778,11 @@ export function CreateProjectDialog({
               </label>
               <Input
                 type="password"
+                name="trace-gh-access-token"
+                autoComplete="new-password"
+                autoCorrect="off"
+                autoCapitalize="off"
+                spellCheck={false}
                 value={ghToken}
                 onChange={(e) => setGhToken(e.target.value)}
                 placeholder="选填：需要时粘贴 Personal Access Token"
@@ -700,7 +805,7 @@ export function CreateProjectDialog({
                 preview={preview}
                 enriching={enriching}
                 enriched={enriched}
-                onEnrich={enrichPreview}
+                onEnrich={() => void enrichPreview()}
               />
             )}
 
@@ -752,7 +857,7 @@ export function CreateProjectDialog({
                 preview={preview}
                 enriching={enriching}
                 enriched={enriched}
-                onEnrich={enrichPreview}
+                onEnrich={() => void enrichPreview()}
               />
             )}
 
@@ -763,6 +868,46 @@ export function CreateProjectDialog({
                 {saving ? '保存到数据库…' : '导入并打开'}
               </Button>
             </div>
+          </div>
+        )}
+
+        {mode === 'svn-url' && (
+          <div className="space-y-4 p-5">
+            <div>
+              <label className="mb-1.5 block text-xs font-medium">SVN 仓库地址</label>
+              <div className="flex gap-2">
+                <Input
+                  name="trace-svn-repo-url"
+                  autoComplete="off"
+                  spellCheck={false}
+                  value={svnUrl}
+                  onChange={(e) => setSvnUrl(e.target.value)}
+                  onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); void analyzeSvnUrl(); } }}
+                  placeholder="svn://host/project 或 https://host/svn/project"
+                  className="font-mono text-xs"
+                />
+                <Button onClick={() => void analyzeSvnUrl()} disabled={svnLoading} className="shrink-0 min-w-[92px]">
+                  {svnLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <GitBranch className="h-4 w-4" />}
+                  {svnLoading ? '拉取中' : '拉取仓库'}
+                </Button>
+              </div>
+              <p className="mt-1.5 text-[11px] leading-5 text-muted-foreground">
+                后端执行 svn checkout 拉取源码并解析技术栈、接口、前端路由与变更历史；临时工作副本解析后自动清理。
+              </p>
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div>
+                <label className="mb-1.5 block text-xs font-medium">用户名（选填）</label>
+                <Input name="trace-svn-user" autoComplete="off" value={svnUser} onChange={(e) => setSvnUser(e.target.value)} placeholder="私有仓库需要" className="font-mono text-xs" />
+              </div>
+              <div>
+                <label className="mb-1.5 block text-xs font-medium">密码（选填）</label>
+                <Input type="password" name="trace-svn-pass" autoComplete="new-password" value={svnPass} onChange={(e) => setSvnPass(e.target.value)} placeholder="私有仓库需要" className="font-mono text-xs" />
+              </div>
+            </div>
+            {svnError && (
+              <p className="rounded-md border border-destructive/30 bg-destructive/5 p-2.5 text-xs text-destructive">{svnError}</p>
+            )}
           </div>
         )}
 
@@ -805,7 +950,7 @@ export function CreateProjectDialog({
                 preview={preview}
                 enriching={enriching}
                 enriched={enriched}
-                onEnrich={enrichPreview}
+                onEnrich={() => void enrichPreview()}
               />
             )}
 

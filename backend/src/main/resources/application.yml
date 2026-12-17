@@ -31,6 +31,9 @@ trace:
       base-url: ${EMBEDDING_BASE_URL:https://dashscope.aliyuncs.com/compatible-mode/v1}
       model: ${EMBEDDING_MODEL:text-embedding-v3}
       dimensions: ${EMBEDDING_DIMENSIONS:1024}
+  # 智能体：API Key 加密存储密钥（修改后已存密文将无法解密，需要管理员重新填写 Key）
+  agent:
+    secret: ${AGENT_SECRET:trace-system-agent-secret-change-me-2026}
   # 登录鉴权：令牌签名密钥、有效期、首次初始化管理员密码
   auth:
     secret: ${AUTH_SECRET:trace-system-default-secret-change-me-in-prod-2026}

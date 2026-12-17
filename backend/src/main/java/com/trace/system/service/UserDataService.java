@@ -3,8 +3,8 @@ package com.trace.system.service;
 import com.trace.system.dto.sync.UserDataBatchReq;
 import com.trace.system.dto.sync.UserDataItem;
 import com.trace.system.dto.sync.UserDataSaveReq;
+import com.trace.system.mapper.UserDataStoreMapper;
 import lombok.RequiredArgsConstructor;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
@@ -17,6 +17,7 @@ import java.util.List;
  * <p>
  * 以键值形式保存在 user_data_store 表：不同访问地址（localhost:5173 与 localhost:8088）
  * 都读写同一份服务端数据，解决 localStorage 按 origin 隔离导致的数据不一致。
+ * 全部 SQL 收敛在 UserDataStoreMapper（mapper-xml）中。
  * </p>
  *
  * @author 追溯系统研发组
@@ -26,7 +27,7 @@ import java.util.List;
 @RequiredArgsConstructor
 public class UserDataService {
 
-    private final JdbcTemplate jdbcTemplate;
+    private final UserDataStoreMapper userDataStoreMapper;
 
     /**
      * 查询全部数据项。
@@ -34,12 +35,7 @@ public class UserDataService {
      * @return 数据项列表
      */
     public List<UserDataItem> listAll() {
-        return jdbcTemplate.query(
-                "SELECT store_key, payload, update_time FROM user_data_store ORDER BY store_key",
-                (rs, rowNum) -> new UserDataItem(
-                        rs.getString("store_key"),
-                        rs.getString("payload"),
-                        rs.getLong("update_time")));
+        return userDataStoreMapper.selectAll();
     }
 
     /**
@@ -49,14 +45,7 @@ public class UserDataService {
      * @return 数据项，不存在时返回 null
      */
     public UserDataItem get(String key) {
-        List<UserDataItem> list = jdbcTemplate.query(
-                "SELECT store_key, payload, update_time FROM user_data_store WHERE store_key = ?",
-                (rs, rowNum) -> new UserDataItem(
-                        rs.getString("store_key"),
-                        rs.getString("payload"),
-                        rs.getLong("update_time")),
-                key);
-        return list.isEmpty() ? null : list.get(0);
+        return userDataStoreMapper.selectByKey(key);
     }
 
     /**
@@ -69,10 +58,7 @@ public class UserDataService {
     public UserDataItem save(String key, UserDataSaveReq req) {
         long ts = req.getUpdatedAt() != null ? req.getUpdatedAt() : System.currentTimeMillis();
         String payload = req.getPayload() == null ? "" : req.getPayload();
-        jdbcTemplate.update(
-                "INSERT INTO user_data_store (store_key, payload, update_time) VALUES (?, ?, ?) "
-                        + "ON CONFLICT (store_key) DO UPDATE SET payload = EXCLUDED.payload, update_time = EXCLUDED.update_time",
-                key, payload, ts);
+        userDataStoreMapper.upsert(key, payload, ts);
         return new UserDataItem(key, payload, ts);
     }
 
@@ -87,22 +73,18 @@ public class UserDataService {
         if (req == null || req.getItems() == null || req.getItems().isEmpty()) {
             return 0;
         }
-        List<Object[]> args = new ArrayList<>();
+        List<UserDataItem> items = new ArrayList<>();
         for (UserDataItem item : req.getItems()) {
             if (item == null || !StringUtils.hasText(item.getKey())) {
                 continue;
             }
             long ts = item.getUpdatedAt() != null ? item.getUpdatedAt() : System.currentTimeMillis();
-            args.add(new Object[]{item.getKey(), item.getPayload() == null ? "" : item.getPayload(), ts});
+            items.add(new UserDataItem(item.getKey(), item.getPayload() == null ? "" : item.getPayload(), ts));
         }
-        if (args.isEmpty()) {
+        if (items.isEmpty()) {
             return 0;
         }
-        jdbcTemplate.batchUpdate(
-                "INSERT INTO user_data_store (store_key, payload, update_time) VALUES (?, ?, ?) "
-                        + "ON CONFLICT (store_key) DO UPDATE SET payload = EXCLUDED.payload, update_time = EXCLUDED.update_time",
-                args);
-        return args.size();
+        return userDataStoreMapper.upsertBatch(items);
     }
 
     /**
@@ -111,6 +93,6 @@ public class UserDataService {
      * @param key 存储键
      */
     public void delete(String key) {
-        jdbcTemplate.update("DELETE FROM user_data_store WHERE store_key = ?", key);
+        userDataStoreMapper.deleteByKey(key);
     }
 }

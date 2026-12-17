@@ -16,7 +16,9 @@ function useActiveSection(ids: string[]): string {
       let current = ids[0];
       for (const id of ids) {
         const el = document.getElementById(id);
-        if (el && el.getBoundingClientRect().top <= 120) current = id;
+        // 章节带 scroll-mt-24（96px），锚点跳转后 top 约在 96~140 之间；
+        // 阈值放宽到 160，避免跳到锚点后高亮仍停在上一节。
+        if (el && el.getBoundingClientRect().top <= 160) current = id;
       }
       setActive(current);
     };

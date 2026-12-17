@@ -4,11 +4,58 @@
  */
 import type { ToolStep } from '@/lib/agent';
 
+/** 推荐追问专用标记（与提示词保持一致） */
+export const FOLLOWUP_BEGIN = '【推荐追问】';
+export const FOLLOWUP_END = '【推荐追问结束】';
+
+/** 剥掉正文里的推荐追问标记块（流式过程中也会隐藏尚未到齐的半成品标记） */
+export function stripFollowUpBlock(text: string): string {
+  let s = String(text || '').replace(/【推荐追问\s*(开始|结束)?】/g, (m) => m.replace(/\s+/g, ''));
+  s = s.replace(/【推荐追问开始】/g, FOLLOWUP_BEGIN);
+  const begin = s.lastIndexOf(FOLLOWUP_BEGIN);
+  if (begin < 0) return stripPartialMarker(s);
+  const end = s.indexOf(FOLLOWUP_END, begin + FOLLOWUP_BEGIN.length);
+  // 结束标记还没流式到齐：正文只取标记块之前的部分
+  if (end < 0) return s.slice(0, begin).trim();
+  return (s.slice(0, begin) + s.slice(end + FOLLOWUP_END.length)).trim();
+}
+
+/** 隐藏流式逐字到达时未凑齐的标记前缀（如「【推荐追」），避免闪出无意义文本 */
+function stripPartialMarker(s: string): string {
+  for (let len = 2; len <= 7 && len <= s.length; len++) {
+    const tail = s.slice(s.length - len);
+    if (tail.startsWith('【推') && (FOLLOWUP_BEGIN.startsWith(tail) || FOLLOWUP_END.startsWith(tail))) {
+      return s.slice(0, s.length - len).replace(/\s+$/, '');
+    }
+  }
+  return s;
+}
+
+/** 从标记块解析推荐追问（只认专用标记，不猜正文问句） */
+export function parseFollowUps(text: string): string[] {
+  const s = String(text || '');
+  const begin = s.lastIndexOf(FOLLOWUP_BEGIN);
+  if (begin < 0) return [];
+  const end = s.indexOf(FOLLOWUP_END, begin + FOLLOWUP_BEGIN.length);
+  if (end < 0) return [];
+  const out: string[] = [];
+  for (const line of s.slice(begin + FOLLOWUP_BEGIN.length, end).split(/\r?\n/)) {
+    let q = line.trim().replace(/^[-–—•*·\d一二三四五六七八九十、.\s]+/, '').trim();
+    if (!q || q.length > 60) continue;
+    if (!/[？?]$/.test(q)) q += '？';
+    if (!out.includes(q)) out.push(q);
+    if (out.length >= 3) break;
+  }
+  return out;
+}
+
 export interface FollowUpInput {
   question: string;
   answer: string;
   steps: ToolStep[];
   pageLabel: string;
+  /** 当前上下文里真实存在的项目名（用于生成具体可点的追问，避免"某个"这种泛指） */
+  projectNames?: string[];
 }
 
 const PAGE_FOLLOWUPS: Record<string, string[]> = {
@@ -21,7 +68,8 @@ const PAGE_FOLLOWUPS: Record<string, string[]> = {
   本地启动: ['本地启动依赖哪些中间件？', '配置文件在哪里？', '打开系统架构'],
   源码线索: ['这些源码属于哪个模块？', '相关接口在哪里？', '查一下加密相关实现'],
   项目概览: ['这个项目有哪些核心模块？', '最近一次变更是什么？', '巡检一下档案缺口'],
-  项目列表: ['有哪些项目可以分析？', '打开某个项目的概览', '巡检一下档案缺口'],
+  // 项目列表的泛指问题不使用；实际追问由 suggestFollowUps 按真实项目名生成
+  项目列表: [],
 };
 
 /**
@@ -59,7 +107,7 @@ function findIds(answer: string) {
  * 生成推荐追问（最多 3 条）。优先基于本轮真实查到的对象，其次基于工具类型，最后回退到当前页面通用问题。
  */
 export function suggestFollowUps(input: FollowUpInput): string[] {
-  const { question, answer, steps, pageLabel } = input;
+  const { question, answer, steps, pageLabel, projectNames = [] } = input;
   // 回答里已经列了示例问题（欢迎语 / 首次引导）时不再叠一层推荐追问
   if (/请直接告诉我|你可以随时问我|你可以这样问/.test(answer)) return [];
   const names = new Set(steps.filter((s) => s.status === 'done').map((s) => s.name));
@@ -77,6 +125,15 @@ export function suggestFollowUps(input: FollowUpInput): string[] {
   if (names.has('trace_question') || names.has('get_change_detail')) out.push('这些变更有对应的运维手册吗？');
   if (names.has('list_interfaces') || names.has('get_interface_detail')) out.push('这些接口最近做过哪些变更？');
   if (names.has('get_runbook')) out.push('回滚步骤是什么？');
+
+  // 项目列表上下文：用回答里真实出现的项目名生成具体追问，禁止"某个"这类泛指
+  if (pageLabel === '项目列表') {
+    const namesInAnswer = projectNames.filter((n) => n && answer.includes(n));
+    const candidates = namesInAnswer.length > 0 ? namesInAnswer : projectNames;
+    candidates.slice(0, 2).forEach((name) => {
+      out.push(`${name}有哪些接口？`, `${name}最近改了什么？`);
+    });
+  }
 
   out.push(...(PAGE_FOLLOWUPS[pageLabel] ?? PAGE_FOLLOWUPS['项目概览']));
   const q = question.trim();
