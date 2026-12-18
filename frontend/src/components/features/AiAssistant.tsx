@@ -1546,9 +1546,9 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
                     <Sparkles className="h-3 w-3 text-primary" /> 你可以这样问
                     <button
                       type="button"
-                      onClick={() => setQuickBatch((b) => b + 1)}
+                      onClick={() => setQuickBatch((b) => b + 4)}
                       disabled={quickPool.length <= 4 || thinking}
-                      title={quickPool.length <= 4 ? '当前项目可生成的示例问题不足 4 条' : '换一批示例问题'}
+                      title={quickPool.length <= 4 ? '暂无可换的示例问题' : '换一批示例问题'}
                       className="ml-auto inline-flex items-center gap-1 rounded-md border bg-card px-2 py-0.5 text-[10.5px] font-normal text-muted-foreground transition-colors hover:border-primary/40 hover:text-primary disabled:opacity-40"
                     >
                       <Shuffle className="h-3 w-3" /> 换一批

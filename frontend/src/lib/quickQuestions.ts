@@ -1,10 +1,10 @@
 /**
  * 首屏推荐问题池：
- * - 结合当前页面与当前项目的真实档案（接口名、变更编号、业务链路、模块、源码主题）生成问题池；
- * - 首屏只展示一批（默认 4 条），点「换一批」按批次轮换，全部问题都来自真实项目数据，避免泛问。
+ * - 优先结合当前页面与当前项目的真实档案（具体接口名称、变更摘要、业务链路、模块、运维手册、术语、架构决策、源码主题、数据表）生成精确问题；
+ * - 不再使用「它 / 这条变更 / 这些接口」这类没有主语的泛问；
+ * - 首屏展示一批（默认 4 条），点「换一批」整批切换，问题池尽量覆盖全部真实档案。
  */
 import { getAllProjects, getProjectScope } from '@/lib/project';
-import { isAdmin } from '@/lib/auth';
 
 export interface QuickQuestionCtx {
   projectCode: string | null;
@@ -12,19 +12,11 @@ export interface QuickQuestionCtx {
   projectName: string | null;
 }
 
-/** 按页面类型的通用问题 */
-const PAGE_BASE: Record<string, string[]> = {
-  接口档案: ['当前页面的接口谁改过？', '这些接口关联哪些业务链路？', '打开最近一次变更', '有哪些接口是破坏性变更？'],
-  变更记录: ['这条变更为什么改？', '它影响了哪些接口？', '对比最近两条变更的差异', '打开运维手册'],
-  业务链路: ['这条链路经过哪些接口？', '最近一次变更是什么？', '打开接口档案', '项目有哪些核心业务链路？'],
-  运维手册: ['回滚怎么做？', '生产发布流程是什么？', '巡检一下档案缺口', '有哪些高危运维手册？'],
-  系统架构: ['这个项目分几层？', '有哪些核心模块？', '打开业务链路', '有哪些架构决策（ADR）？'],
-  术语表: ['这个术语在哪些接口出现？', '打开 8 步导读', '项目有哪些核心术语？'],
-  本地启动: ['本地怎么跑起来？', '依赖和账号有哪些？', '启动步骤有哪些？'],
-  '8步导读': ['这个项目怎么上手？', '先看哪几块？', '最近改了什么？'],
-  源码线索: ['项目是否涉及国密或加密？', '鉴权是怎么做的？', '用到了哪些中间件？', '外部集成了哪些系统？'],
-  default: ['这个项目是做什么的？', '核心业务链路怎么跑？', '最近改了什么？', '有哪些接口？', '巡检一下档案缺口'],
-};
+/** 截断过长名称，保留可读主语 */
+function cut(text: string, max = 18): string {
+  const t = String(text || '').replace(/\s+/g, ' ').trim();
+  return t.length > max ? `${t.slice(0, max)}…` : t;
+}
 
 /** 去重并保持顺序 */
 function uniq(list: string[]): string[] {
@@ -40,19 +32,19 @@ function uniq(list: string[]): string[] {
 }
 
 /**
- * 生成首屏推荐问题池（12~20 条左右）：
- * - 项目内：页面通用问题 + 基于真实接口 / 变更 / 业务链路 / 模块 / 源码主题的问题；
- * - 项目列表页：基于真实项目名的问题。
+ * 生成首屏推荐问题池：页面相关问题优先，再补充其它真实档案问题，保证「换一批」每次都是不同且具体的问题。
  */
 export function buildQuickQuestionPool(ctx: QuickQuestionCtx): string[] {
-  const base = [...(PAGE_BASE[ctx.pageLabel] ?? PAGE_BASE.default)].filter((q) => isAdmin() || !q.includes('巡检'));
-  const p = ctx.projectName ? `「${ctx.projectName}」` : '这个项目';
-  const out: string[] = [...base];
+  const out: string[] = [];
+  const push = (q?: string) => {
+    if (q && q.trim()) out.push(q.trim());
+  };
 
   if (!ctx.projectCode) {
     const projects = getAllProjects().slice(0, 6);
-    projects.forEach((proj) => {
-      out.push(`「${proj.projectName}」是做什么的？`);
+    projects.forEach((p) => {
+      push(`「${cut(p.projectName, 18)}」是做什么的？`);
+      push(`「${cut(p.projectName, 18)}」有哪些核心模块？`);
     });
     return uniq(out);
   }
@@ -60,41 +52,75 @@ export function buildQuickQuestionPool(ctx: QuickQuestionCtx): string[] {
   const scope = getProjectScope(ctx.projectCode);
   if (!scope) return uniq(out);
 
-  // 1) 接口：取前 3 个接口名生成真实问题（不直接展示用户看不懂的编号）
-  scope.interfaces.slice(0, 3).forEach((a) => {
-    const name = (a.name || '').trim();
-    if (name) out.push(`接口「${name}」的业务规则和字段是什么？`);
-  });
-  if (scope.interfaces.length > 0) out.push('有哪些接口是破坏性变更？');
+  const { project, interfaces, changes, runbooks, flows, tables } = scope;
+  const projectLabel = ctx.projectName ? `「${cut(ctx.projectName, 18)}」` : '这个项目';
+  const modules = (project.modules ?? []).filter((m) => (m.name || '').trim());
+  const glossary = (project.glossary ?? []).filter((g) => (g.term || '').trim());
+  const adrs = (project.adrs ?? []).filter((a) => (a.title || '').trim());
+  const topics = Array.from(new Set((project.codeEvidence ?? []).map((e) => e.topic))).filter(Boolean);
+  const recentChanges = [...changes].sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+  const namedInterfaces = interfaces.filter((a) => (a.name || '').trim());
 
-  // 2) 变更：最近 2 条变更编号
-  const recentChanges = [...scope.changes].sort((x, y) => (y.createdAt || '').localeCompare(x.createdAt || ''));
-  recentChanges.slice(0, 2).forEach((c) => {
-    const label = (c.summary || '').replace(/\s+/g, ' ').trim();
-    if (label) out.push(`「${label.length > 18 ? `${label.slice(0, 18)}…` : label}」为什么改？`);
-  });
+  const changeQs = (n = 3): string[] => {
+    const arr: string[] = [];
+    recentChanges.slice(0, n).forEach((c) => {
+      const label = cut(c.summary, 18);
+      if (!label) return;
+      arr.push(`「${label}」为什么改？`);
+      arr.push(c.affectedApis?.length ? `「${label}」影响了哪些接口？` : `「${label}」的代码改了什么？`);
+    });
+    if (changes.some((c) => c.breaking)) arr.push('项目里有哪些破坏性变更？');
+    return arr;
+  };
+  const ifaceQs = (n = 3): string[] => {
+    const arr: string[] = [];
+    namedInterfaces.slice(0, n).forEach((a) => {
+      const name = cut(a.name, 16);
+      arr.push(`接口「${name}」的业务规则是什么？`);
+      arr.push(`接口「${name}」被哪些页面调用？`);
+    });
+    return arr;
+  };
+  const flowQs = (n = 2): string[] => flows.filter((f) => f.name).slice(0, n).map((f) => `「${cut(f.name, 16)}」链路经过哪些接口？`);
+  const moduleQs = (n = 2): string[] => modules.slice(0, n).map((m) => `模块「${cut(m.name, 14)}」有哪些接口？`);
+  const runbookQs = (n = 2): string[] => runbooks.filter((r) => r.title).slice(0, n).map((r) => `「${cut(r.title, 18)}」怎么处理？`);
+  const glossaryQs = (n = 2): string[] => glossary.slice(0, n).map((g) => `「${cut(g.term, 14)}」是什么意思？`);
+  const adrQs = (n = 2): string[] => adrs.slice(0, n).map((a) => `「${cut(a.title, 18)}」为什么这么决策？`);
+  const codeQs = (n = 2): string[] => topics.slice(0, n).map((t) => `「${t}」相关源码在哪些文件？`);
+  const tableQs = (n = 2): string[] => tables.filter((t) => t.name).slice(0, n).map((t) => `数据表「${cut(t.name, 16)}」有哪些字段？`);
 
-  // 3) 业务链路：前 2 条链路名
-  scope.flows.slice(0, 2).forEach((f) => {
-    if (f.name) out.push(`「${f.name}」这条链路经过哪些接口？`);
-  });
+  /** 各页面优先展示的精确问题类型 */
+  const PAGE_ORDER: Record<string, Array<() => string[]>> = {
+    接口档案: [() => ifaceQs(4), () => changeQs(2), () => moduleQs(2), () => flowQs(1), () => tableQs(1)],
+    变更记录: [() => changeQs(4), () => ifaceQs(2), () => flowQs(1), () => moduleQs(1)],
+    业务链路: [() => flowQs(3), () => ifaceQs(2), () => changeQs(2), () => moduleQs(1)],
+    运维手册: [() => runbookQs(4), () => changeQs(2), () => ifaceQs(1)],
+    系统架构: [() => moduleQs(3), () => adrQs(3), () => flowQs(1), () => ifaceQs(1)],
+    术语表: [() => glossaryQs(4), () => ifaceQs(2), () => moduleQs(1)],
+    本地启动: [() => ['启动步骤有哪些？', '依赖和账号有哪些？', '访问入口是什么？'], () => moduleQs(1), () => ifaceQs(1)],
+    '8步导读': [() => [`${projectLabel}是做什么的？`], () => flowQs(2), () => changeQs(2), () => ifaceQs(2)],
+    源码线索: [() => codeQs(4), () => ifaceQs(2), () => tableQs(1)],
+    项目概览: [() => [`${projectLabel}是做什么的？`], () => moduleQs(2), () => flowQs(2), () => changeQs(2), () => ifaceQs(2)],
+    default: [() => [`${projectLabel}是做什么的？`], () => moduleQs(2), () => ifaceQs(2), () => changeQs(2), () => flowQs(2)],
+  };
 
-  // 4) 模块：前 2 个模块
-  (scope.project.modules ?? []).slice(0, 2).forEach((m) => {
-    if (m.name) out.push(`模块「${m.name}」有哪些接口？`);
-  });
+  const builders = PAGE_ORDER[ctx.pageLabel] ?? PAGE_ORDER.default;
+  builders.forEach((b) => b().forEach(push));
+  // 补充其它真实档案问题，保证「换一批」每次都有新问题
+  [ifaceQs, changeQs, flowQs, moduleQs, runbookQs, glossaryQs, adrQs, codeQs, tableQs].forEach((b) => b().forEach(push));
 
-  // 5) 源码线索主题（去重取前 2 个）
-  const topics = Array.from(new Set((scope.project.codeEvidence ?? []).map((e) => e.topic))).slice(0, 2);
-  topics.forEach((t) => out.push(`源码线索「${t}」命中了哪些文件？`));
-
-  // 6) 兜底：项目名问题
-  out.push(`${p}是做什么的？`);
+  // 档案数据很少时的兜底（仍避免无主语泛问）
+  if (out.length < 8) {
+    push(`${projectLabel}是做什么的？`);
+    if (modules.length > 0) push('项目有哪些核心模块？');
+    if (interfaces.length > 0) push('项目有哪些接口？');
+    if (changes.length > 0) push('项目最近改了什么？');
+  }
 
   return uniq(out);
 }
 
-/** 按批次从问题池取一批（每批 count 条，循环轮换） */
+/** 按批次从问题池取一批（每批 count 条，整批轮换不重叠） */
 export function pickQuickQuestions(pool: string[], batch: number, count = 4): string[] {
   if (pool.length === 0) return [];
   if (pool.length <= count) return pool;
