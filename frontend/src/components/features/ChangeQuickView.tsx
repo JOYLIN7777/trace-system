@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useLocation } from 'react-router-dom';
 import { ChangeDetail } from '@/components/features/ChangeDetail';
 import { getProjectScope } from '@/lib/project';
 import { OPEN_CHANGE_EVENT, type ChangeDialogDetail } from '@/lib/changeDialog';
@@ -9,8 +10,10 @@ import { toast } from 'sonner';
  * 挂载在 AppShell，变更记录页自身的 ?open= 行为不受影响。
  */
 export function ChangeQuickView() {
+  const location = useLocation();
   const [target, setTarget] = useState<ChangeDialogDetail | null>(null);
   const [nonce, setNonce] = useState(0);
+  const locKeyRef = useRef(`${location.pathname}${location.search}`);
 
   useEffect(() => {
     const onOpen = (e: Event) => {
@@ -20,6 +23,15 @@ export function ChangeQuickView() {
     window.addEventListener(OPEN_CHANGE_EVENT, onOpen);
     return () => window.removeEventListener(OPEN_CHANGE_EVENT, onOpen);
   }, []);
+
+  // 页面发生跳转时关闭当前弹框，避免旧弹框留在新页面上
+  useEffect(() => {
+    const key = `${location.pathname}${location.search}`;
+    if (locKeyRef.current !== key) {
+      locKeyRef.current = key;
+      setTarget(null);
+    }
+  }, [location.pathname, location.search]);
 
   const record = useMemo(() => {
     if (!target) return null;

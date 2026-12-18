@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useLocation } from 'react-router-dom';
 import { InterfaceDetail } from '@/components/features/InterfaceDetail';
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription,
@@ -11,8 +12,10 @@ import { OPEN_INTERFACE_EVENT, type InterfaceDialogDetail } from '@/lib/interfac
  * 挂载在 AppShell，接口档案页自身的 ?open= 行为不受影响。
  */
 export function InterfaceQuickView() {
+  const location = useLocation();
   const [target, setTarget] = useState<InterfaceDialogDetail | null>(null);
   const [nonce, setNonce] = useState(0);
+  const locKeyRef = useRef(`${location.pathname}${location.search}`);
 
   useEffect(() => {
     const onOpen = (e: Event) => {
@@ -22,6 +25,15 @@ export function InterfaceQuickView() {
     window.addEventListener(OPEN_INTERFACE_EVENT, onOpen);
     return () => window.removeEventListener(OPEN_INTERFACE_EVENT, onOpen);
   }, []);
+
+  // 页面发生跳转（如点击助手「参考出处」）时关闭当前弹框，避免旧弹框留在新页面上
+  useEffect(() => {
+    const key = `${location.pathname}${location.search}`;
+    if (locKeyRef.current !== key) {
+      locKeyRef.current = key;
+      setTarget(null);
+    }
+  }, [location.pathname, location.search]);
 
   const record = useMemo(() => {
     if (!target) return null;

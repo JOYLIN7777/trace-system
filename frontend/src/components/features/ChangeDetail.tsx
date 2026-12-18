@@ -145,6 +145,7 @@ export function ChangeDetail({
   const [editNotes, setEditNotes] = useState('');
   const [editApis, setEditApis] = useState('');
   const [editSaving, setEditSaving] = useState(false);
+  const [localTab, setLocalTab] = useState('trace');
   useEffect(() => {
     setLocalDiff(record?.diff ?? '');
     setPasteOpen(false);
@@ -240,9 +241,13 @@ export function ChangeDetail({
   /** 从接口档案等页面跳转过来时带上的返回标签（location.state.backLabel）；全局弹框只认显式传入 */
   const backLabel = backLabelProp ?? (!isolated ? (location.state as { backLabel?: string } | null)?.backLabel : undefined);
   /** 当前页签写入 URL（?tab=impact 等）：跳到受影响接口后点返回，可回到原来的页签 */
-  const tabParam = searchParams.get('tab') ?? '';
+  const tabParam = isolated ? localTab : (searchParams.get('tab') ?? '');
   const activeTab = CHANGE_TABS.includes(tabParam) ? tabParam : 'trace';
   const changeTab = (v: string) => {
+    if (isolated) {
+      setLocalTab(v);
+      return;
+    }
     setSearchParams(
       (prev) => {
         const next = new URLSearchParams(prev);
