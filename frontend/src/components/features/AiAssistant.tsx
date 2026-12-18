@@ -1050,6 +1050,7 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
   return (
     <>
       <aside
+        data-assistant-panel
         className={cn('relative flex h-full shrink-0 flex-col overflow-hidden border-l bg-card', !aiOpen && 'hidden')}
         style={{ width }}
       >

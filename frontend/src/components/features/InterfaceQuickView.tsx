@@ -19,7 +19,10 @@ export function InterfaceQuickView() {
 
   useEffect(() => {
     const onOpen = (e: Event) => {
-      setTarget((e as CustomEvent<InterfaceDialogDetail>).detail);
+      const detail = (e as CustomEvent<InterfaceDialogDetail>).detail;
+      setTarget((prev) => (
+        prev && prev.code === detail.code && prev.interfaceId === detail.interfaceId ? null : detail
+      ));
       setNonce((n) => n + 1);
     };
     window.addEventListener(OPEN_INTERFACE_EVENT, onOpen);

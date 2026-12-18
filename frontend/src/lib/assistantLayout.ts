@@ -28,11 +28,10 @@ export function assistantDialogGeometry(width = assistantPanelWidth()): { left: 
   };
 }
 
-/** 遮罩只盖住左侧内容区并做背景模糊，右侧聊天面板保持可点击可滚动 */
+/** 遮罩盖住左侧内容区并做背景模糊：左侧页面不可操作，点击遮罩关闭弹框；右侧聊天面板保持可点击可滚动 */
 export function assistantOverlayStyle(width = assistantPanelWidth()) {
   return {
     right: `${width}px`,
-    pointerEvents: 'none' as const,
     background: 'rgba(2, 6, 23, 0.28)',
     backdropFilter: 'blur(4px)',
     WebkitBackdropFilter: 'blur(4px)',

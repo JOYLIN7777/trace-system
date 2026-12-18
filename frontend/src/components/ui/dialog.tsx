@@ -74,8 +74,9 @@ const DialogContent = React.forwardRef<
         )}
         style={{ ...(style ?? {}), ...(geo ?? {}), ...(safeMaxWidth ? { maxWidth: safeMaxWidth } : {}), zIndex: layer }}
         onInteractOutside={(e) => {
-          // 助手发起的弹框：点击聊天面板或页面不关闭，只由关闭按钮 / 返回按钮关闭
-          if (safe) e.preventDefault();
+          // 助手发起的弹框：点击右侧聊天面板不关闭（可继续操作聊天），点击左侧遮罩/其它区域正常关闭
+          const target = e.target as Element | null;
+          if (safe && target?.closest?.('[data-assistant-panel]')) e.preventDefault();
           props.onInteractOutside?.(e);
         }}
         {...props}

@@ -17,7 +17,10 @@ export function ChangeQuickView() {
 
   useEffect(() => {
     const onOpen = (e: Event) => {
-      setTarget((e as CustomEvent<ChangeDialogDetail>).detail);
+      const detail = (e as CustomEvent<ChangeDialogDetail>).detail;
+      setTarget((prev) => (
+        prev && prev.code === detail.code && prev.changeNo === detail.changeNo ? null : detail
+      ));
       setNonce((n) => n + 1);
     };
     window.addEventListener(OPEN_CHANGE_EVENT, onOpen);
