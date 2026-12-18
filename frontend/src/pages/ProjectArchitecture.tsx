@@ -42,6 +42,7 @@ export default function ProjectArchitecture() {
   // 架构图三层默认只展示前若干个，点「展开全部」后展示完整清单
   const [showAllPages, setShowAllPages] = useState(false);
   const [showAllModules, setShowAllModules] = useState(false);
+  const [moduleDialog, setModuleDialog] = useState<string | null>(null);
   const [showAllTables, setShowAllTables] = useState(false);
   const PAGE_PREVIEW = 12;
   const MODULE_PREVIEW = 12;
@@ -274,6 +275,7 @@ export default function ProjectArchitecture() {
   };
 
   return (
+    <>
     <WikiPage
       eyebrow="架构"
       title="系统架构"
@@ -368,7 +370,7 @@ export default function ProjectArchitecture() {
                   {moduleGroups.slice(0, showAllModules ? moduleGroups.length : MODULE_PREVIEW).map(([mod, count]) => (
                     <button
                       key={mod}
-                      onClick={() => navigate(`${base}/interfaces?module=${encodeURIComponent(mod)}`)}
+                      onClick={() => setModuleDialog(mod)}
                       className="flex items-center justify-between gap-2 rounded-lg border bg-card px-3 py-2 text-left transition-colors hover:border-primary/40 hover:bg-primary/5"
                     >
                       <span className="truncate text-[12.5px] font-medium">{mod}</span>
@@ -953,5 +955,32 @@ export default function ProjectArchitecture() {
         )}
       </WikiSection>
     </WikiPage>
+
+    <Dialog open={!!moduleDialog} onOpenChange={(v) => !v && setModuleDialog(null)}>
+      <DialogContent className="max-h-[75vh] overflow-y-auto sm:max-w-lg">
+        <DialogHeader>
+          <DialogTitle className="text-base">{moduleDialog} 的接口</DialogTitle>
+          <DialogDescription className="text-xs">点任意接口直接查看详情，当前页面不会跳转。</DialogDescription>
+        </DialogHeader>
+        <div className="mt-2 space-y-1.5">
+          {(interfaces.filter((a) => (a.module || '未分组') === moduleDialog)).map((a) => (
+            <button
+              key={a.interfaceId}
+              onClick={() => {
+                const mod = moduleDialog;
+                setModuleDialog(null);
+                if (code && mod) openInterfaceDialog(code, a.interfaceId);
+              }}
+              className="flex w-full items-center gap-2 rounded-lg border px-3 py-2 text-left transition-colors hover:border-primary/40 hover:bg-primary/5"
+            >
+              <span className="font-mono text-[11px] text-primary">{a.interfaceId}</span>
+              <span className="min-w-0 flex-1 truncate text-[12px]">{a.name}</span>
+              <span className="shrink-0 font-mono text-[10px] text-muted-foreground">{a.method} {a.path}</span>
+            </button>
+          ))}
+        </div>
+      </DialogContent>
+    </Dialog>
+    </>
   );
 }
