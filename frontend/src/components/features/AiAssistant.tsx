@@ -579,10 +579,11 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
   function goLink(link: { label: string; to: string }) {
     const detail = parseInterfaceLink(link.to);
     if (detail) {
-      openInterfaceDialog(detail.code, detail.interfaceId);
+      openInterfaceDialog(detail.code, detail.interfaceId, undefined, undefined, true);
       return;
     }
-    navigate(link.to);
+    const to = link.to.includes('?') ? `${link.to}&fromAssistant=1` : `${link.to}?fromAssistant=1`;
+    navigate(to);
     toast.success(`已打开：${link.label}`, { description: '助手面板保持打开，可继续追问' });
   }
 

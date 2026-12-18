@@ -67,6 +67,7 @@ export function InterfaceDetail({
   syncTabToUrl = true,
   backLabel: backLabelProp,
   onBack,
+  assistantSafe = false,
 }: {
   record: InterfaceArchive | null;
   fieldDict: FieldDictItem[];
@@ -77,6 +78,7 @@ export function InterfaceDetail({
   syncTabToUrl?: boolean;
   backLabel?: string;
   onBack?: () => void;
+  assistantSafe?: boolean;
 }) {
   const [localTab, setLocalTab] = useState('business');
   const navigate = useNavigate();
@@ -124,8 +126,8 @@ export function InterfaceDetail({
     : [];
 
   return (
-    <Dialog open={open} onOpenChange={handleOpenChange}>
-      <DialogContent className="flex max-h-[88vh] w-[94vw] max-w-4xl flex-col gap-0 overflow-hidden rounded-2xl p-0">
+    <Dialog open={open} onOpenChange={handleOpenChange} modal={!assistantSafe}>
+      <DialogContent assistantSafe={assistantSafe} className="flex max-h-[88vh] w-[94vw] max-w-4xl flex-col gap-0 overflow-hidden rounded-2xl p-0">
         <DialogHeader className="shrink-0 border-b p-6 pb-4">
           {backLabel && (
             <button

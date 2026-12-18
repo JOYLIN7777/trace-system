@@ -7,7 +7,6 @@ import { WikiPage, WikiSection, WikiEmpty } from '@/components/wiki/WikiPage';
 import { getProjectScope } from '@/lib/project';
 import { openInterfaceDialog } from '@/lib/interfaceDialog';
 import { DATA_TABLES_CHANGED, openTableDialog } from '@/lib/dataTableDialog';
-import { maskDbUrl } from '@/lib/dbInspect';
 import { cn } from '@/lib/utils';
 import type { FrontendPageArchive } from '@/types';
 
@@ -20,6 +19,7 @@ export default function ProjectArchitecture() {
   const scope = useMemo(() => getProjectScope(code), [code, refreshTick]);
   /** 从助手/链接带 ?open=ADR-004 或 ?open=PAGE-%2Fxxx 进入时，滚动定位并短暂高亮对应条目 */
   const open = searchParams.get('open') ?? '';
+  const fromAssistant = searchParams.get('fromAssistant') === '1';
   const [focusId, setFocusId] = useState<string | null>(null);
   // 数据表编辑/同步已收敛到全局弹框，页面只监听数据变化刷新
   useEffect(() => {
@@ -142,11 +142,8 @@ export default function ProjectArchitecture() {
     { id: 'layers', label: '技术分层' },
     { id: 'adrs', label: '架构决策' },
     { id: 'modules', label: '模块导航' },
-    { id: 'tables', label: '数据表' },
     { id: 'code', label: '源码线索' },
   ];
-
-  const dbConfig = project.dbConfig;
 
   return (
     <>
@@ -480,7 +477,7 @@ export default function ProjectArchitecture() {
                           e.stopPropagation();
                           const mod = m.name;
                           setModuleDialog(null);
-                          if (code) openInterfaceDialog(code, a.interfaceId, `返回 ${mod} 模块`, () => setModuleDialog(mod));
+                          if (code) openInterfaceDialog(code, a.interfaceId, `返回 ${mod} 模块`, () => setModuleDialog(mod), fromAssistant);
                         }}
                         className="inline-flex max-w-[160px] items-center gap-1 rounded-md border border-sky-500/30 bg-sky-500/5 px-1.5 py-0.5 font-mono text-[10px] text-sky-700 transition-colors hover:bg-sky-500/10"
                       >
@@ -495,104 +492,6 @@ export default function ProjectArchitecture() {
               </div>
             ))}
           </div>
-        )}
-      </WikiSection>
-
-      {/* 数据表 */}
-      <WikiSection
-        id="tables"
-        title="数据表"
-        hint={`${tables.length} 张表 · 优先连接代码数据库读取，连接失败回退源码实体 / SQL 识别`}
-      >
-        {(dbConfig?.note || dbConfig?.url) && (
-          <p className="mb-3 rounded-md border bg-muted/30 px-3 py-2 text-[12px] leading-5 text-muted-foreground">
-            {dbConfig.note || '已解析到数据源配置'}
-            {dbConfig.url ? (
-              <span className="ml-1 font-mono text-[11px]">
-                · {maskDbUrl(dbConfig.url)}
-                {dbConfig.sourceFile ? `（${dbConfig.sourceFile}）` : ''}
-              </span>
-            ) : null}
-          </p>
-        )}
-        {tables.length === 0 ? (
-          <WikiEmpty
-            title="还没有登记数据表"
-            hint="导入项目时会优先解析 application*.yml / properties 中的数据源并连接数据库读取真实表；连接失败时回退按源码里的 @TableName 注解、Entity 类或 CREATE TABLE 语句识别。也可以点右上角「从数据库同步」手动填写连接信息。"
-          />
-        ) : (
-        <Card className="overflow-x-auto p-0">
-          <table className="w-full min-w-[640px] text-left">
-            <thead className="border-b bg-muted/40 text-[11px] text-muted-foreground">
-              <tr>
-                <th className="px-5 py-2.5 font-medium">表名</th>
-                <th className="px-4 py-2.5 font-medium">说明</th>
-                <th className="px-4 py-2.5 font-medium">来源</th>
-                <th className="px-4 py-2.5 font-medium">所属模块</th>
-                <th className="px-4 py-2.5 font-medium">关联接口</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y">
-              {tables.map((t) => {
-                const related = interfaces.filter((a) => a.relatedTables.includes(t.name));
-                const srcLabel =
-                  t.source === 'db' ? '数据库' : t.source === 'sql' ? 'SQL 建表' : t.source === 'entity' ? '源码实体' : '人工登记';
-                return (
-                  <tr
-                    key={t.name}
-                    id={`table-${t.name}`}
-                    className={cn(
-                      'align-top transition-colors hover:bg-muted/20',
-                      focusId === `table-${t.name}` && 'bg-primary/5 ring-2 ring-inset ring-primary/40',
-                    )}
-                  >
-                    <td className="whitespace-nowrap px-5 py-3">
-                      <button
-                        onClick={() => openTableDialog(t.name)}
-                        className="inline-flex items-center gap-1.5 rounded font-mono text-[12px] font-medium text-foreground transition-colors hover:text-primary hover:underline"
-                        title="查看字段、类型、描述"
-                      >
-                        <Database className="h-3 w-3 text-warning" /> {t.name}
-                      </button>
-                    </td>
-                    <td className="px-4 py-3 text-[13px] leading-6 text-muted-foreground">
-                      {t.desc}
-                      {typeof t.columns === 'number' && t.columns > 0 && (
-                        <span className="ml-1 text-[11px] text-muted-foreground/70">（{t.columns} 个字段）</span>
-                      )}
-                    </td>
-                    <td className="whitespace-nowrap px-4 py-3">
-                      <span
-                        className={cn(
-                          'inline-flex rounded px-1.5 py-0.5 text-[10px] font-medium',
-                          t.source === 'db'
-                            ? 'bg-emerald-500/10 text-emerald-700'
-                            : 'bg-muted text-muted-foreground',
-                        )}
-                      >
-                        {srcLabel}
-                      </span>
-                    </td>
-                    <td className="whitespace-nowrap px-4 py-3 text-[12px]">{t.module || '—'}</td>
-                    <td className="px-4 py-3">
-                      <div className="flex flex-wrap gap-1.5">
-                        {related.map((a) => (
-                          <button
-                            key={a.interfaceId}
-                            onClick={() => code && openInterfaceDialog(code, a.interfaceId)}
-                            className="inline-flex items-center gap-1 rounded-md border border-sky-500/30 bg-sky-500/5 px-1.5 py-0.5 font-mono text-[10px] font-medium text-sky-700 transition-colors hover:bg-sky-500/10"
-                          >
-                            {a.interfaceId}
-                          </button>
-                        ))}
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </Card>
         )}
       </WikiSection>
 
@@ -650,8 +549,8 @@ export default function ProjectArchitecture() {
       </WikiSection>
     </WikiPage>
 
-    <Dialog open={!!moduleDialog} onOpenChange={(v) => !v && setModuleDialog(null)}>
-      <DialogContent className="max-h-[75vh] overflow-y-auto sm:max-w-lg">
+    <Dialog open={!!moduleDialog} onOpenChange={(v) => !v && setModuleDialog(null)} modal={!fromAssistant}>
+      <DialogContent assistantSafe={fromAssistant} className="max-h-[75vh] overflow-y-auto sm:max-w-lg">
         <DialogHeader>
           <DialogTitle className="text-base">{moduleDialog} 的接口</DialogTitle>
           <DialogDescription className="text-xs">点任意接口直接查看详情，当前页面不会跳转。</DialogDescription>
@@ -675,7 +574,7 @@ export default function ProjectArchitecture() {
               onClick={() => {
                 const mod = moduleDialog ?? '未分组';
                 setModuleDialog(null);
-                if (code) openInterfaceDialog(code, a.interfaceId, `返回 ${mod} 模块`, () => setModuleDialog(mod));
+                if (code) openInterfaceDialog(code, a.interfaceId, `返回 ${mod} 模块`, () => setModuleDialog(mod), fromAssistant);
               }}
               className="flex w-full items-center gap-2 rounded-lg border px-3 py-2 text-left transition-colors hover:border-primary/40 hover:bg-primary/5"
             >
@@ -688,8 +587,8 @@ export default function ProjectArchitecture() {
       </DialogContent>
     </Dialog>
 
-    <Dialog open={!!pageDialog} onOpenChange={(v) => !v && setPageDialog(null)}>
-      <DialogContent className="max-h-[75vh] overflow-y-auto sm:max-w-2xl">
+    <Dialog open={!!pageDialog} onOpenChange={(v) => !v && setPageDialog(null)} modal={!fromAssistant}>
+      <DialogContent assistantSafe={fromAssistant} className="max-h-[75vh] overflow-y-auto sm:max-w-2xl">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 text-base">
             <Globe className="h-4 w-4 text-teal-600" /> {pageDialog?.name} 调用的 API
@@ -702,17 +601,22 @@ export default function ProjectArchitecture() {
           <p className="py-6 text-center text-xs text-muted-foreground">该页面没有解析到 API 调用</p>
         ) : (
           <div className="mt-2 space-y-1.5">
-            {pageDialog.apis.map((a, i) => (
+            {pageDialog.apis.map((a, i) => {
+              const linked = interfaces.find((x) => x.interfaceId === a.interfaceId);
+              const description = linked?.summary || linked?.name || a.name;
+              return (
               <div key={`${a.method}-${a.path}-${i}`} className="flex flex-wrap items-center gap-2 rounded-lg border px-3 py-2 text-[11px]">
                 <span className="rounded bg-muted px-1.5 py-0.5 font-mono font-semibold">{a.method}</span>
-                <span className="break-all font-mono text-foreground/80">{a.path}</span>
-                <span className="text-muted-foreground">{a.name}</span>
+                <div className="min-w-0 flex-1">
+                  <div className="break-all font-mono text-foreground/80">{a.path}</div>
+                  {description && <div className="mt-0.5 truncate text-[11px] text-muted-foreground">{description}</div>}
+                </div>
                 {a.interfaceId ? (
                   <button
                     onClick={() => {
                       const pg = pageDialog;
                       setPageDialog(null);
-                      if (code) openInterfaceDialog(code, a.interfaceId!, `返回 ${pg.name}`, () => setPageDialog(pg));
+                      if (code) openInterfaceDialog(code, a.interfaceId!, `返回 ${pg.name}`, () => setPageDialog(pg), fromAssistant);
                     }}
                     className="ml-auto shrink-0 rounded border border-sky-500/30 bg-sky-500/5 px-1.5 py-0.5 font-mono text-[10px] text-sky-700 transition-colors hover:bg-sky-500/10"
                   >
@@ -722,7 +626,8 @@ export default function ProjectArchitecture() {
                   <span className="ml-auto shrink-0 text-[10px] text-muted-foreground">未匹配接口</span>
                 )}
               </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </DialogContent>

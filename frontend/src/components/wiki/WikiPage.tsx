@@ -8,7 +8,7 @@ export interface TocItem {
 }
 
 /** 滚动监听：返回当前视口内的小节 id（用于右侧"本页目录"高亮） */
-function useActiveSection(ids: string[]): string {
+function useActiveSection(ids: string[], forcedId: string): string {
   const [active, setActive] = useState(ids[0] ?? '');
   useEffect(() => {
     if (ids.length === 0) return;
@@ -27,7 +27,7 @@ function useActiveSection(ids: string[]): string {
     document.addEventListener('scroll', onScroll, { capture: true, passive: true });
     return () => document.removeEventListener('scroll', onScroll, { capture: true });
   }, [ids.join(',')]);
-  return active;
+  return forcedId || active;
 }
 
 /**
@@ -49,7 +49,14 @@ export function WikiPage({
   toc?: TocItem[];
   children: ReactNode;
 }) {
-  const active = useActiveSection(toc.map((t) => t.id));
+  // 点击目录时先锁定高亮，等平滑滚动结束后再交回滚动监听，避免停在上一节
+  const [manualActive, setManualActive] = useState('');
+  useEffect(() => {
+    if (!manualActive) return;
+    const timer = window.setTimeout(() => setManualActive(''), 900);
+    return () => window.clearTimeout(timer);
+  }, [manualActive]);
+  const active = useActiveSection(toc.map((t) => t.id), manualActive);
   /** 助手打开时主内容区变窄：收紧目录列宽与间距，避免右侧大片空白 */
   const aiOpen = useUIStore((s) => s.aiOpen);
 
@@ -77,6 +84,7 @@ export function WikiPage({
                     href={`#${t.id}`}
                     onClick={(e) => {
                       e.preventDefault();
+                      setManualActive(t.id);
                       document.getElementById(t.id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
                       history.replaceState(null, '', `#${t.id}`);
                     }}

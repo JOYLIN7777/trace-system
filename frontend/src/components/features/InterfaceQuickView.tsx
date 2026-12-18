@@ -33,8 +33,8 @@ export function InterfaceQuickView() {
 
   if (!record) {
     return (
-      <Dialog open onOpenChange={(v) => !v && close()}>
-        <DialogContent className="max-w-md">
+      <Dialog open onOpenChange={(v) => !v && close()} modal={!target.fromAssistant}>
+        <DialogContent assistantSafe={!!target.fromAssistant} className="max-w-md">
           <DialogHeader>
             <DialogTitle className="text-base">没有找到接口 {target.interfaceId}</DialogTitle>
             <DialogDescription className="text-xs">这条引用可能来自旧档案，重新导入项目后可刷新接口清单。</DialogDescription>
@@ -53,6 +53,7 @@ export function InterfaceQuickView() {
       syncTabToUrl={false}
       backLabel={target.backLabel}
       onBack={close}
+      assistantSafe={!!target.fromAssistant}
     />
   );
 }

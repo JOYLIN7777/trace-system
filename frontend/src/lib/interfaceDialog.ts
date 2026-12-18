@@ -10,11 +10,13 @@ export interface InterfaceDialogDetail {
   backLabel?: string;
   /** 关闭弹框后要回到的上一层（如模块接口列表） */
   onClose?: () => void;
+  /** 由智能助手发起：弹框左移、非模态，不遮挡聊天面板 */
+  fromAssistant?: boolean;
 }
 
-export function openInterfaceDialog(code: string, interfaceId: string, backLabel?: string, onClose?: () => void) {
+export function openInterfaceDialog(code: string, interfaceId: string, backLabel?: string, onClose?: () => void, fromAssistant = false) {
   window.dispatchEvent(new CustomEvent<InterfaceDialogDetail>(OPEN_INTERFACE_EVENT, {
-    detail: { code, interfaceId, backLabel, onClose },
+    detail: { code, interfaceId, backLabel, onClose, fromAssistant },
   }));
 }
 

@@ -12,7 +12,7 @@ import { flushNow } from '@/lib/sync';
 import { isAdmin } from '@/lib/auth';
 import { dataTablesFromInspect, inspectDatabase } from '@/lib/dbInspect';
 import {
-  DATA_TABLES_CHANGED, OPEN_DB_SYNC_DIALOG, OPEN_TABLE_DIALOG,
+  DATA_TABLES_CHANGED, OPEN_DB_SYNC_DIALOG, OPEN_TABLE_DIALOG, openDbSyncDialog,
 } from '@/lib/dataTableDialog';
 import type { DataTableArchive, TableFieldArchive } from '@/types';
 
@@ -177,7 +177,9 @@ export function DataTableManager({ code }: { code: string | null }) {
               <Database className="h-4 w-4 text-primary" /> {editingTable ? `${editingTable.name} · 字段档案` : '新增数据表'}
             </DialogTitle>
             <DialogDescription className="text-xs leading-5">
-              {isAdmin() ? '管理员可直接在表格里修改字段，保存后写入服务端数据库。' : '只读查看表结构与字段说明；如需修改请联系管理员。'}
+              {isAdmin()
+                ? '这里修改的是系统内的字段档案，不会改动业务数据库的真实表结构；要按真实表刷新字段，请用「从数据库同步」。'
+                : '只读查看表结构与字段说明；如需修改请联系管理员。'}
             </DialogDescription>
           </DialogHeader>
           <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain px-6 py-4">
@@ -246,9 +248,14 @@ export function DataTableManager({ code }: { code: string | null }) {
           <div className="flex items-center justify-end gap-2 border-t px-6 py-3">
             <Button variant="outline" size="sm" onClick={() => setTableOpen(false)}>关闭</Button>
             {isAdmin() && (
+              <Button variant="outline" size="sm" onClick={() => { setTableOpen(false); openDbSyncDialog(); }}>
+                <RefreshCw className="mr-1 h-3.5 w-3.5" /> 从数据库同步
+              </Button>
+            )}
+            {isAdmin() && (
               <Button size="sm" disabled={tableBusy} onClick={() => void saveTable()}>
                 {tableBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
-                保存到数据库
+                保存字段档案
               </Button>
             )}
           </div>
