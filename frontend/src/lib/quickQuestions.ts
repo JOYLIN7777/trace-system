@@ -60,9 +60,9 @@ export function buildQuickQuestionPool(ctx: QuickQuestionCtx): string[] {
   const scope = getProjectScope(ctx.projectCode);
   if (!scope) return uniq(out);
 
-  // 1) 接口：取前 3 个接口名生成真实问题
+  // 1) 接口：取前 3 个接口名生成真实问题（不直接展示用户看不懂的编号）
   scope.interfaces.slice(0, 3).forEach((a) => {
-    const name = (a.name || a.interfaceId || '').trim();
+    const name = (a.name || '').trim();
     if (name) out.push(`接口「${name}」的业务规则和字段是什么？`);
   });
   if (scope.interfaces.length > 0) out.push('有哪些接口是破坏性变更？');
@@ -70,7 +70,8 @@ export function buildQuickQuestionPool(ctx: QuickQuestionCtx): string[] {
   // 2) 变更：最近 2 条变更编号
   const recentChanges = [...scope.changes].sort((x, y) => (y.createdAt || '').localeCompare(x.createdAt || ''));
   recentChanges.slice(0, 2).forEach((c) => {
-    if (c.changeNo) out.push(`变更 ${c.changeNo} 为什么改？`);
+    const label = (c.summary || '').replace(/\s+/g, ' ').trim();
+    if (label) out.push(`「${label.length > 18 ? `${label.slice(0, 18)}…` : label}」为什么改？`);
   });
 
   // 3) 业务链路：前 2 条链路名

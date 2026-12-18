@@ -33,7 +33,7 @@ import { openInterfaceDialog, parseInterfaceLink } from '@/lib/interfaceDialog';
 import { markAssistantNavigation } from '@/lib/assistantLayout';
 import { linkifySourceRefs, buildSourceRoute, sourceRefLabel, type SourceCitation } from '@/lib/sourceRefs';
 import { buildQuickQuestionPool, pickQuickQuestions } from '@/lib/quickQuestions';
-import { suggestFollowUps, isFollowUpQuestion, stripFollowUpBlock, parseFollowUps } from '@/lib/followUps';
+import { suggestFollowUps, isFollowUpQuestion, stripFollowUpBlock, parseFollowUps, humanizeFollowUpText } from '@/lib/followUps';
 import { needsContext, lastUserTopic } from '@/lib/contextResolver';
 import { DEFAULT_PROJECT_CODE, getAllProjects, getProject } from '@/lib/project';
 import { MarkdownLite } from '@/components/features/MarkdownLite';
@@ -833,6 +833,7 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
           answer: result.answer,
           steps: [],
           pageLabel: pageLabelOf(pathname, projectCode),
+          projectCode: projectCode ?? undefined,
           projectNames: allProjectNames(),
         });
         setMessages((m) => [
@@ -954,7 +955,7 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
       }
       // 推荐追问：优先用模型标记块（【推荐追问】…），没有则用规则兜底；正文剥离标记块
       const rawText = result.text || streamTextRef.current;
-      const modelFollowUps = parseFollowUps(rawText);
+      const modelFollowUps = parseFollowUps(rawText).map((s) => humanizeFollowUpText(s, projectCode ?? undefined));
       const cleanText = stripFollowUpBlock(rawText);
       const finalFollowUps = modelFollowUps.length > 0
         ? modelFollowUps
@@ -963,6 +964,7 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
           answer: cleanText,
           steps: result.steps,
           pageLabel: pageLabelOf(pathname, projectCode),
+          projectCode: projectCode ?? undefined,
           projectNames: allProjectNames(),
         });
       // 推理过程：优先取模型 reasoning_content，其次取正文里拆出的过程句（避免回答结束后推理区消失）

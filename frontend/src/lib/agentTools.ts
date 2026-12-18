@@ -38,6 +38,44 @@ export interface ToolExecutionResult {
   ok: boolean;
 }
 
+/** 截断过长名称，保持链接/摘要可读 */
+function shortLabel(text: string, max = 16): string {
+  const t = String(text || '').replace(/\s+/g, ' ').trim();
+  return t.length > max ? `${t.slice(0, max)}…` : t;
+}
+
+/** 把 open 参数里的编号换成用户看得懂的变更摘要 / 接口名称 / 手册标题 / 链路名 / 决策标题 */
+function readableLocator(code: string, pageKey: string, locator: string): string {
+  if (!locator) return '';
+  const scope = getProjectScope(code);
+  if (!scope) return locator;
+  if (pageKey === 'changes' || /^CHG-/i.test(locator)) {
+    const c = scope.changes.find((x) => x.changeNo.toLowerCase() === locator.toLowerCase());
+    if (c?.summary) return shortLabel(c.summary);
+  }
+  if (pageKey === 'interfaces' || /^API-/i.test(locator) || /^FE-/i.test(locator)) {
+    const a = scope.interfaces.find((x) => x.interfaceId.toLowerCase() === locator.toLowerCase());
+    if (a?.name) return shortLabel(a.name);
+  }
+  if (pageKey === 'ops') {
+    const r = scope.runbooks.find((x) => String(x.id) === locator);
+    if (r?.title) return shortLabel(r.title);
+  }
+  if (pageKey === 'flows') {
+    const f = scope.flows.find((x) => x.id === locator);
+    if (f?.name) return shortLabel(f.name);
+  }
+  if (pageKey === 'architecture' && /^ADR-/i.test(locator)) {
+    const adr = (scope.project.adrs ?? []).find((x) => x.code.toLowerCase() === locator.toLowerCase());
+    if (adr?.title) return shortLabel(adr.title);
+  }
+  if (pageKey === 'architecture') {
+    const pg = (scope.project.frontendPages ?? []).find((x) => x.path === locator);
+    if (pg?.name) return shortLabel(pg.name);
+  }
+  return locator;
+}
+
 /** 把 sourceFile 拆成 文件 + 行号（兼容 "src/X.java:42" 写法） */
 function splitFileLine(raw: string): { file: string; line?: number } {
   const m = raw.trim().match(/^(.+?):(\d+)$/);
@@ -532,13 +570,14 @@ export async function executeTool(name: string, rawArgs: Record<string, unknown>
 
       if (ctx.autoNavigate) ctx.navigate(to);
       const locator = args.open ? String(args.open) : topic;
+      const locatorLabel = locator ? readableLocator(code, page.key, locator) : '';
       return {
         ok: true,
         // 明确告诉模型是否真的跳转了：autoNavigate 关闭时只生成链接，禁止说"已打开"
         summary: ctx.autoNavigate
-          ? `已在主内容区真实打开页面：${page.label}${locator ? ` · ${locator}` : ''}`
-          : `仅生成了页面链接，未自动跳转（用户当前关闭了自动跳转）：${page.label}${locator ? ` · ${locator}` : ''}。回答里只能说"可打开此链接"，不得说"已打开"。`,
-        link: { label: `${page.label}${locator ? ` ${locator}` : ''}`, to },
+          ? `已在主内容区真实打开页面：${page.label}${locatorLabel ? ` · ${locatorLabel}` : ''}`
+          : `仅生成了页面链接，未自动跳转（用户当前关闭了自动跳转）：${page.label}${locatorLabel ? ` · ${locatorLabel}` : ''}。回答里只能说"可打开此链接"，不得说"已打开"。`,
+        link: { label: `${page.label}${locatorLabel ? `：${locatorLabel}` : ''}`, to },
         content: JSON.stringify({
           opened: to,
           autoNavigated: ctx.autoNavigate,
@@ -586,7 +625,7 @@ export async function executeTool(name: string, rawArgs: Record<string, unknown>
           hits: items,
         }),
         link: hits[0] && hits[0].type === 'interface'
-          ? { label: `查看接口 ${hits[0].code}`, to: hits[0].route }
+          ? { label: `查看接口：${shortLabel(hits[0].title || hits[0].code)}`, to: hits[0].route }
           : undefined,
       };
     }
@@ -723,8 +762,8 @@ export async function executeTool(name: string, rawArgs: Record<string, unknown>
       const sources = collectSources(code, [{ file: a.sourceFile }], 4);
       return {
         ok: true,
-        summary: `读取接口 ${a.interfaceId} ${a.name}`,
-        link: { label: `查看接口 ${a.interfaceId}`, to },
+        summary: `读取接口 ${a.name || a.interfaceId}`,
+        link: { label: `查看接口：${shortLabel(a.name || a.interfaceId)}`, to },
         sources,
         content: JSON.stringify({
           projectCode: code,
@@ -764,8 +803,8 @@ export async function executeTool(name: string, rawArgs: Record<string, unknown>
       const to = `/projects/${code}/changes?open=${encodeURIComponent(c.changeNo)}`;
       return {
         ok: true,
-        summary: `读取变更 ${c.changeNo}`,
-        link: { label: `查看变更 ${c.changeNo}`, to },
+        summary: `读取变更「${shortLabel(c.summary, 20)}」`,
+        link: { label: `查看变更：${shortLabel(c.summary, 20) || c.changeNo}`, to },
         content: JSON.stringify({
           projectCode: code,
           changeNo: c.changeNo,
@@ -919,7 +958,7 @@ export async function executeTool(name: string, rawArgs: Record<string, unknown>
           })),
         }),
         link: r.latestChange
-          ? { label: `查看变更 ${r.latestChange.changeNo}`, to: `/projects/${r.latestChange.projectCode ?? project ?? ''}/changes?open=${encodeURIComponent(r.latestChange.changeNo)}` }
+          ? { label: `查看变更：${shortLabel(r.latestChange.summary || '', 20) || r.latestChange.changeNo}`, to: `/projects/${r.latestChange.projectCode ?? project ?? ''}/changes?open=${encodeURIComponent(r.latestChange.changeNo)}` }
           : undefined,
       };
     }
@@ -1108,7 +1147,7 @@ export async function executeTool(name: string, rawArgs: Record<string, unknown>
           diffHighlights: diffs.length > 0 ? diffs : ['两条变更的影响范围与关键属性基本一致'],
           note: '逐行 diff 见各变更的代码对比视图；此处为结构化摘要。',
         }),
-        link: { label: `查看 ${b.changeNo}`, to: `/projects/${code}/changes?open=${encodeURIComponent(b.changeNo)}` },
+        link: { label: `查看变更：${shortLabel(b.summary || '', 20) || b.changeNo}`, to: `/projects/${code}/changes?open=${encodeURIComponent(b.changeNo)}` },
       };
     }
 
@@ -1151,7 +1190,7 @@ export async function executeTool(name: string, rawArgs: Record<string, unknown>
           hint: '按时间正序排列；破坏性变更需重点关注兼容性。',
         }),
         link: items.length > 0
-          ? { label: `查看最近变更 ${items[items.length - 1].changeNo}`, to: items[items.length - 1].openUrl }
+          ? { label: `查看最近变更：${shortLabel(items[items.length - 1].summary || '', 20) || items[items.length - 1].changeNo}`, to: items[items.length - 1].openUrl }
           : undefined,
       };
     }
@@ -1194,7 +1233,7 @@ export async function executeTool(name: string, rawArgs: Record<string, unknown>
           note: '页面引用基于导入时扫描的 API 调用；如代码已更新请重新导入以刷新。',
           openUrl: `/projects/${code}/interfaces?open=${encodeURIComponent(key)}`,
         }),
-        link: { label: `查看接口 ${key}`, to: `/projects/${code}/interfaces?open=${encodeURIComponent(key)}` },
+        link: { label: `查看接口：${shortLabel(iface.name || key)}`, to: `/projects/${code}/interfaces?open=${encodeURIComponent(key)}` },
       };
     }
 
@@ -1231,7 +1270,7 @@ export async function executeTool(name: string, rawArgs: Record<string, unknown>
           interfaces: hits, runbooks,
           hint: ok ? '结合接口业务规则与运维手册排查；未命中说明档案未收录该错误码。' : '档案中未收录该错误码，建议查看源码线索或联系接口负责人。',
         }),
-        link: hits.length > 0 ? { label: `查看 ${hits[0].interfaceId}`, to: hits[0].openUrl } : undefined,
+        link: hits.length > 0 ? { label: `查看接口：${shortLabel(hits[0].name || hits[0].interfaceId)}`, to: hits[0].openUrl } : undefined,
       };
     }
 

@@ -4,6 +4,7 @@
  */
 import type { ToolStep } from '@/lib/agent';
 import { isAdmin } from '@/lib/auth';
+import { getProjectScope } from '@/lib/project';
 
 /** 推荐追问专用标记（与提示词保持一致） */
 export const FOLLOWUP_BEGIN = '【推荐追问】';
@@ -55,8 +56,35 @@ export interface FollowUpInput {
   answer: string;
   steps: ToolStep[];
   pageLabel: string;
+  /** 当前项目编码：用于把 CHG-/API- 编号替换成用户看得懂的变更摘要 / 接口名称 */
+  projectCode?: string;
   /** 当前上下文里真实存在的项目名（用于生成具体可点的追问，避免"某个"这种泛指） */
   projectNames?: string[];
+}
+
+function shortenLabel(text: string, max = 18): string {
+  const t = String(text || '').replace(/\s+/g, ' ').trim();
+  return t.length > max ? `${t.slice(0, max)}…` : t;
+}
+
+/** 把追问文本里的 CHG-/API-/ADR- 编号替换成可读的变更摘要 / 接口名称 / 决策标题 */
+export function humanizeFollowUpText(text: string, projectCode?: string): string {
+  const scope = projectCode ? getProjectScope(projectCode) : null;
+  if (!scope) return text;
+  let out = String(text || '');
+  out = out.replace(/CHG-[A-Za-z0-9-]+/g, (no) => {
+    const c = scope.changes.find((x) => x.changeNo.toLowerCase() === no.toLowerCase());
+    return c ? `「${shortenLabel(c.summary)}」` : '这次变更';
+  });
+  out = out.replace(/API-[A-Za-z0-9-]+/g, (id) => {
+    const a = scope.interfaces.find((x) => x.interfaceId.toLowerCase() === id.toLowerCase());
+    return a ? `「${shortenLabel(a.name || '这个接口')}」` : '这个接口';
+  });
+  out = out.replace(/ADR-\d+/gi, (code) => {
+    const adr = (scope.project.adrs ?? []).find((x) => x.code.toLowerCase() === code.toLowerCase());
+    return adr ? `「${shortenLabel(adr.title)}」` : '这条架构决策';
+  });
+  return out.replace(/「「/g, '「').replace(/」」/g, '」');
 }
 
 const PAGE_FOLLOWUPS: Record<string, string[]> = {
@@ -108,17 +136,41 @@ function findIds(answer: string) {
  * 生成推荐追问（最多 3 条）。优先基于本轮真实查到的对象，其次基于工具类型，最后回退到当前页面通用问题。
  */
 export function suggestFollowUps(input: FollowUpInput): string[] {
-  const { question, answer, steps, pageLabel, projectNames = [] } = input;
+  const { question, answer, steps, pageLabel, projectCode, projectNames = [] } = input;
+  const scope = projectCode ? getProjectScope(projectCode) : null;
+  const changeLabel = (no: string): string => {
+    const c = scope?.changes.find((x) => x.changeNo.toLowerCase() === no.toLowerCase());
+    return c?.summary ? shortenLabel(c.summary) : '';
+  };
+  const interfaceLabel = (id: string): string => {
+    const a = scope?.interfaces.find((x) => x.interfaceId.toLowerCase() === id.toLowerCase());
+    return a?.name ? shortenLabel(a.name, 16) : '';
+  };
+  const adrLabel = (code: string): string => {
+    const adr = (scope?.project.adrs ?? []).find((x) => x.code.toLowerCase() === code.toLowerCase());
+    return adr?.title ? shortenLabel(adr.title, 16) : '';
+  };
   // 回答里已经列了示例问题（欢迎语 / 首次引导）时不再叠一层推荐追问
   if (/请直接告诉我|你可以随时问我|你可以这样问/.test(answer)) return [];
   const names = new Set(steps.filter((s) => s.status === 'done').map((s) => s.name));
   const ids = findIds(answer);
   const out: string[] = [];
 
-  if (ids.chg) out.push(`${ids.chg}影响了哪些接口？`, `${ids.chg}的代码改了什么？`);
-  if (ids.api) out.push(`${ids.api}的业务规则是什么？`, `${ids.api}谁改过？`);
-  if (ids.adr) out.push(`${ids.adr}当时为什么这么决策？`);
-  if (ids.fe) out.push(`${ids.fe}调用了哪些后端接口？`);
+  if (ids.chg) {
+    const label = changeLabel(ids.chg);
+    if (label) out.push(`「${label}」改了什么？`, `「${label}」影响了哪些接口？`);
+    else out.push('这次变更改了什么？', '这次变更影响了哪些接口？');
+  }
+  if (ids.api) {
+    const label = interfaceLabel(ids.api);
+    if (label) out.push(`「${label}」的业务规则是什么？`, `「${label}」谁改过？`);
+    else out.push('这个接口的业务规则是什么？', '这个接口谁改过？');
+  }
+  if (ids.adr) {
+    const label = adrLabel(ids.adr);
+    out.push(label ? `「${label}」当时为什么这么决策？` : '这条架构决策当时为什么这么定？');
+  }
+  if (ids.fe) out.push('这个页面调用了哪些后端接口？');
 
   if (names.has('save_project_analysis')) out.push('还有哪些档案需要补全？', ...(isAdmin() ? ['巡检一下档案缺口'] : []));
   if (names.has('inspect_archive')) out.push('缺口最多的模块是哪个？', '帮我补全缺失的档案');
