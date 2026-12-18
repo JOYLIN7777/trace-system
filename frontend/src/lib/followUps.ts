@@ -137,5 +137,5 @@ export function suggestFollowUps(input: FollowUpInput): string[] {
 
   out.push(...(PAGE_FOLLOWUPS[pageLabel] ?? PAGE_FOLLOWUPS['项目概览']));
   const q = question.trim();
-  return unique(out).filter((s) => s !== q && !q.includes(s)).slice(0, 3);
+  return unique(out).filter((s) => s !== q && !q.includes(s)).slice(0, 2);
 }

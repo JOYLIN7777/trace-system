@@ -1,10 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { Check, ChevronDown, Code2, Copy, Database, FileCode2, Link2, Search, X } from 'lucide-react';
+import { Check, ChevronDown, Code2, Copy, Database, FileCode2, Link2, RefreshCw, Search, X } from 'lucide-react';
+import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { WikiPage, WikiSection, WikiEmpty } from '@/components/wiki/WikiPage';
 import { getProjectScope } from '@/lib/project';
 import { openInterfaceDialog } from '@/lib/interfaceDialog';
+import { DATA_TABLES_CHANGED, openDbSyncDialog, openTableDialog } from '@/lib/dataTableDialog';
+import { isAdmin } from '@/lib/auth';
 import { cn } from '@/lib/utils';
 import type { InterfaceArchive, ModuleItem } from '@/types';
 
@@ -40,7 +43,13 @@ export default function ProjectCode() {
   const { code } = useParams<{ code: string }>();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
-  const scope = useMemo(() => getProjectScope(code), [code]);
+  const [refreshTick, setRefreshTick] = useState(0);
+  useEffect(() => {
+    const refresh = () => setRefreshTick((v) => v + 1);
+    window.addEventListener(DATA_TABLES_CHANGED, refresh);
+    return () => window.removeEventListener(DATA_TABLES_CHANGED, refresh);
+  }, []);
+  const scope = useMemo(() => getProjectScope(code), [code, refreshTick]);
 
   const evidence = scope?.project.codeEvidence ?? [];
   const dataTables = scope?.tables ?? [];
@@ -405,6 +414,18 @@ export default function ProjectCode() {
             ? `${dataTables.length} 张表 · ${dataTables.some((t) => t.source === 'db') ? '已连接代码数据库读取' : '由 Entity 注解 / 类名 / SQL 建表语句识别'}`
             : '暂未识别到数据表'
         }
+        extra={
+          <div className="flex flex-wrap gap-1.5">
+            {isAdmin() && (
+              <Button variant="outline" size="sm" className="h-7 gap-1 px-2 text-[11px]" onClick={() => openTableDialog()}>
+                <Database className="h-3 w-3" /> 新增数据表
+              </Button>
+            )}
+            <Button variant="outline" size="sm" className="h-7 gap-1 px-2 text-[11px]" onClick={openDbSyncDialog}>
+              <RefreshCw className="h-3 w-3" /> 从数据库同步
+            </Button>
+          </div>
+        }
       >
         {dataTables.length === 0 ? (
           <WikiEmpty
@@ -426,9 +447,12 @@ export default function ProjectCode() {
                 {dataTables.map((t) => (
                   <tr key={t.name} className="align-top transition-colors hover:bg-muted/20">
                     <td className="whitespace-nowrap px-5 py-3">
-                      <span className="inline-flex items-center gap-1.5 font-mono text-[12px] font-medium text-foreground">
+                      <button
+                        onClick={() => openTableDialog(t.name)}
+                        className="inline-flex items-center gap-1.5 font-mono text-[12px] font-medium text-primary transition-colors hover:underline"
+                      >
                         <Database className="h-3 w-3 text-warning" /> {t.name}
-                      </span>
+                      </button>
                     </td>
                     <td className="px-4 py-3 text-[13px] leading-6 text-muted-foreground">{t.desc || '—'}</td>
                     <td className="whitespace-nowrap px-4 py-3 text-[11px] text-muted-foreground">
