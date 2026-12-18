@@ -112,7 +112,7 @@ export default function ProjectInspect() {
     <WikiPage
       eyebrow="运维"
       title="档案巡检"
-      lead="按确定性规则体检当前项目档案（不依赖大模型）：接口有没有变更记录、变更有没有评审人与注意事项、字段字典覆盖、业务链路、术语表、启动步骤、自测题等缺口。每条缺口都能直达对应页面处理，管理员可一键补齐能由档案数据自动生成的草稿。"
+      lead="检查接口、变更、字段字典、业务链路、术语、启动步骤与自测题的完整度，点击缺口直达对应页面处理。"
       meta={
         <>
           <span>项目：{project.projectName}</span>
@@ -269,7 +269,7 @@ export default function ProjectInspect() {
       <WikiSection
         id="fix"
         title="一键补齐"
-        hint="只基于档案里已有的真实数据生成草稿（模块/接口/数据表/技术栈/变更），不编造业务事实；写入前可逐项预览"
+        hint="根据现有档案生成草稿，写入前可逐项预览"
       >
         {!admin ? (
           <div className="flex items-start gap-2.5 rounded-xl border border-dashed bg-muted/20 p-4 text-[12px] leading-6 text-muted-foreground">
@@ -279,13 +279,13 @@ export default function ProjectInspect() {
             </span>
           </div>
         ) : fixablePlan.length === 0 ? (
-          <WikiEmpty title="当前没有可自动补齐的缺口" hint="项目描述、架构说明、术语表、启动步骤、业务链路、运维手册与自测题都已齐全，或缺少可用的基础数据。" />
+          <WikiEmpty title="当前没有可自动补齐的缺口" />
         ) : (
           <div className="space-y-4" key={tick}>
             <div className="flex items-start gap-2 rounded-lg border border-primary/20 bg-primary/5 px-3 py-2.5 text-[11px] leading-5 text-muted-foreground">
               <Sparkles className="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary" />
               <span>
-                生成的草稿都会带「自动生成，请人工确认」标记；补齐后会立即写入服务端数据库并回读校验，所有端口与用户共享。
+                生成的草稿都会带「自动生成，请人工确认」标记，补齐后立即生效。
                 不会覆盖已有的同类数据（只在对应缺口为空时写入）。
               </span>
             </div>

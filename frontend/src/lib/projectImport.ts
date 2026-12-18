@@ -8,7 +8,7 @@
 import { getAllProjects } from '@/lib/projectStore';
 import {
   buildDbConfig, dataTablesFromInspect, inspectDatabase, isDatasourceConfigPath,
-  maskDbUrl, parseDatasourceConfig,
+  maskDbUrl, parseDatasourceEnvs,
 } from '@/lib/dbInspect';
 import type {
   AdrItem, ArchitectureChain, BusinessFlow, BusinessFlowStep, ChangeRecord, ChangeType, CodeEvidence,
@@ -1380,8 +1380,8 @@ function deriveChains(opts: {
       id: 'chain-auto-1',
       name: opts.hasFrontend && opts.hasBackend ? '前后端调用链路' : opts.hasBackend ? '后端请求处理链路' : '前端页面调用链路',
       desc: pages.length > 0
-        ? '依据真实可见页面及其前后端 API 调用自动生成，已排除隐藏/弃用页面。'
-        : '由导入解析自动生成的架构链路，可按需补充细节。',
+        ? '从页面操作到后端接口再到数据存储的完整调用路径。'
+        : '从请求入口到数据存储的完整调用路径。',
       steps,
     },
   ];
@@ -2011,22 +2011,31 @@ export async function analyzeSource(paths: string[], rawReadFile: (rel: string) 
     const dsContents = await Promise.all(
       dsFiles.map(async (p) => ({ path: p, content: await readFile(p).catch(() => '') })),
     );
-    const parsed = parseDatasourceConfig(dsContents.filter((f) => f.content));
+    const envs = parseDatasourceEnvs(dsContents.filter((f) => f.content));
+    const parsed = envs[0];
+    const envList = envs.map((e) => ({
+      name: e.name,
+      url: e.url,
+      username: e.username,
+      password: e.password,
+      sourceFile: e.sourceFile,
+    }));
     if (parsed) {
       const resp = await inspectDatabase(parsed);
+      const envPrefix = parsed.name && parsed.name !== '默认' ? `${parsed.name} 环境` : '';
       if (resp.ok) {
         const dbTables = dataTablesFromInspect(resp, meta.owner ?? '');
         if (dbTables.length > 0) {
           dataTables = dbTables;
-          dbNote = `已连接代码数据库 ${resp.dbName}（${resp.dbType}，${maskDbUrl(parsed.url)}）读取 ${dbTables.length} 张真实表`;
+          dbNote = `已连接${envPrefix}数据库 ${resp.dbName}（${resp.dbType}，${maskDbUrl(parsed.url)}）读取 ${dbTables.length} 张真实表`;
         } else {
-          dbNote = `已连接代码数据库 ${resp.dbName}，但库中未读取到表，已按源码实体 / SQL 推断 ${sourceTables.length} 张表`;
+          dbNote = `已连接${envPrefix}数据库 ${resp.dbName}，但库中未读取到表，已按源码实体 / SQL 推断 ${sourceTables.length} 张表`;
         }
-        dbConfig = buildDbConfig(parsed, resp, dbNote);
+        dbConfig = { ...buildDbConfig(parsed, resp, dbNote), envs: envList, activeEnv: parsed.name };
       } else {
         const reason = resp.error || '连接失败';
-        dbNote = `数据库连接失败（${reason}），已回退为按源码实体 / SQL 推断 ${sourceTables.length} 张表`;
-        dbConfig = buildDbConfig(parsed, undefined, dbNote);
+        dbNote = `${envPrefix}数据库连接失败（${reason}），已回退为按源码实体 / SQL 推断 ${sourceTables.length} 张表`;
+        dbConfig = { ...buildDbConfig(parsed, undefined, dbNote), envs: envList, activeEnv: parsed.name };
       }
     } else {
       dbNote = sourceTables.length > 0

@@ -2,6 +2,8 @@
  * 项目仓库：只保存用户新建/导入的真实项目（localStorage 离线缓存，服务端 user_data_store 持久化）。
  * 系统不提供任何内置样例项目。
  */
+import { getStoredUser } from '@/lib/auth';
+import { canAccessProject } from '@/lib/projectAccess';
 import type {
   ProjectArchive, ArchiveStatus, ModuleItem, AdrItem, ArchitectureChain, FrontendPageArchive,
   InterfaceArchive, ChangeRecord, OpsRunbook, BusinessFlow, CodeEvidence, DataTableArchive, ProjectDbConfig,
@@ -38,7 +40,7 @@ export function validateProjectCode(code: string): string | null {
   const c = code.trim();
   if (!c) return '项目编码不能为空';
   if (!/^[a-z0-9][a-z0-9-]{1,39}$/.test(c)) return '项目编码只能用小写字母、数字、短横线，2-40位，且以字母或数字开头';
-  if (getAllProjects().some((p) => p.projectCode === c)) return `项目编码「${c}」已存在，换一个`;
+  if (readStore().some((p) => p.projectCode === c)) return `项目编码「${c}」已存在，换一个`;
   return null;
 }
 
@@ -88,14 +90,22 @@ export function restoreBuiltinProjects() {
   // 无操作
 }
 
-/** 用户自建/导入的项目（按创建时间倒序） */
+/** 当前账号可访问的项目（按创建时间倒序） */
 export function getUserProjects(): ProjectArchive[] {
-  return readStore().sort((a, b) => (b.createdAt ?? '').localeCompare(a.createdAt ?? ''));
+  return readStore()
+    .filter((p) => canAccessProject(p))
+    .sort((a, b) => (b.createdAt ?? '').localeCompare(a.createdAt ?? ''));
 }
 
-/** 全部项目：只返回用户新建/导入的真实项目 */
+/** 全部可访问项目 */
 export function getAllProjects(): ProjectArchive[] {
   return getUserProjects();
+}
+
+/** 按编码读取项目原始记录（不做权限过滤，用于判断「无权限」还是「不存在」） */
+export function findProjectRaw(code: string | undefined): ProjectArchive | null {
+  if (!code) return null;
+  return readStore().find((p) => p.projectCode === code) ?? null;
 }
 
 export function isUserProject(code: string): boolean {
@@ -129,6 +139,7 @@ export function createProject(input: CreateProjectInput): ProjectArchive {
     dbConfig: input.dbConfig,
     sourceType: input.sourceType ?? 'manual',
     sourceUrl: input.sourceUrl,
+    createdBy: getStoredUser()?.username,
   };
   const list = readStore();
   list.push(project);

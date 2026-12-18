@@ -86,7 +86,7 @@ export default function ProjectGlossary() {
     <WikiPage
       eyebrow="开始"
       title="术语表"
-      lead="项目里会反复出现的黑话与专有名词，先把它们扫清，再看接口和变更会顺畅很多。点卡片右上角的「问助手」可以直接查它在项目里的所有出现位置。"
+      lead="项目里会反复出现的黑话与专有名词，先扫清它们，再看接口和变更会顺畅很多。"
       meta={<span>{glossary.length} 条术语</span>}
     >
       {canEdit() && (
@@ -100,7 +100,7 @@ export default function ProjectGlossary() {
       {glossary.length === 0 ? (
         <WikiEmpty
           title="还没有登记术语"
-          hint="新建项目时可按「术语 | 含义」逐行填写，或导入 JSON 的 glossary 字段补充；管理员也可点上方「新增术语」。"
+          hint="还没有登记术语。"
         />
       ) : (
       <div className="grid gap-3 sm:grid-cols-2">

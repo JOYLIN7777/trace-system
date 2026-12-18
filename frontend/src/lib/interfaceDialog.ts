@@ -26,7 +26,8 @@ export function openInterfaceDialog(code: string, interfaceId: string, backLabel
 export function parseInterfaceLink(to: string): InterfaceDialogDetail | null {
   const m = /^\/projects\/([^/?]+)\/interfaces\?([^#]*)/.exec(to);
   if (!m) return null;
-  const id = new URLSearchParams(m[2]).get('open');
+  const params = new URLSearchParams(m[2]);
+  const id = params.get('open');
   if (!id) return null;
-  return { code: decodeURIComponent(m[1]), interfaceId: id };
+  return { code: decodeURIComponent(m[1]), interfaceId: id, fromAssistant: params.get('fromAssistant') === '1' };
 }

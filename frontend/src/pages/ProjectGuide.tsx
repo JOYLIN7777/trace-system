@@ -102,7 +102,7 @@ export default function ProjectGuide() {
   const go = (to: string) => {
     const detail = parseInterfaceLink(to);
     if (detail) {
-      openInterfaceDialog(detail.code, detail.interfaceId);
+      openInterfaceDialog(detail.code, detail.interfaceId, undefined, undefined, !!detail.fromAssistant);
       return;
     }
     navigate(to);
@@ -241,7 +241,7 @@ export default function ProjectGuide() {
         {selfChecks.length === 0 ? (
           <WikiEmpty
             title="该项目还没有自测题"
-            hint="管理员可点右上角「编辑自检项」新增题目（附答案与依据编号），或在「档案巡检 → 一键补齐」按真实档案自动生成。"
+            hint="还没有自测题。"
           />
         ) : (
           <ol className="space-y-4">

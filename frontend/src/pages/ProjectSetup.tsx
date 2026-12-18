@@ -100,7 +100,7 @@ export default function ProjectSetup() {
         {steps.length === 0 ? (
           <WikiEmpty
             title="还没有填写本地启动步骤"
-            hint="新建项目时可在表单里按「每行一步」填写，或导入 JSON 的 setupSteps 字段补充；导入代码项目时会自动从 README / 构建文件推断。管理员也可点上方按钮填写。"
+            hint="还没有登记启动步骤。"
           />
         ) : (
           <ol className="space-y-3">
@@ -120,7 +120,7 @@ export default function ProjectSetup() {
         {deps.length === 0 ? (
           <WikiEmpty
             title="还没有登记外部依赖"
-            hint="新建项目时可按「每行一项」填写依赖与账号，或导入 JSON 的 dependencies 字段补充。管理员也可点上方按钮填写。"
+            hint="还没有登记外部依赖。"
           />
         ) : (
           <div className="space-y-2.5">
@@ -142,7 +142,7 @@ export default function ProjectSetup() {
             <KeyRound className="h-3.5 w-3.5" />
           </span>
           <p className="min-w-0 flex-1 text-[14px] leading-7">
-            {accessEntry || '还没有登记访问入口与账号信息，可在新建项目时填写，或导入 JSON 的 accessEntry 字段补充。'}
+            {accessEntry || '还没有登记访问入口与账号信息。'}
           </p>
         </div>
 

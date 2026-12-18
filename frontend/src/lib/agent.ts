@@ -61,6 +61,8 @@ export type AgentEvent =
   | { type: 'tool_end'; step: ToolStep }
   /** 模型流式返回的文字片段（工具轮次一般为空，只有最终回答会逐字到达） */
   | { type: 'assistant_delta'; text: string }
+  /** 推理模型返回的思考片段（reasoning_content） */
+  | { type: 'assistant_reasoning'; text: string }
   | { type: 'assistant_text'; text: string };
 
 /** 工具名 → 中文名（展示在步骤条上） */
@@ -124,6 +126,7 @@ function describeHttpError(status: number, body: string): string {
 /** 模型返回的单轮结果（流式与非流式统一成这个形状） */
 interface ChatChoiceResult {
   content: string | null;
+  reasoning?: string;
   tool_calls?: AgentToolCallMsg[];
   usage?: { promptTokens: number; completionTokens: number; totalTokens: number };
   model?: string;
@@ -140,12 +143,13 @@ async function requestChatCompletion(opts: {
   messages: AgentChatMessage[];
   signal?: AbortSignal;
   onDelta?: (text: string) => void;
+  onReasoningDelta?: (text: string) => void;
   /** 是否携带工具定义（默认携带；导入档案的 JSON 补全等单轮场景不携带） */
   withTools?: boolean;
   /** 当前项目编码（用于服务端按项目统计 token 用量） */
   projectCode?: string;
 }): Promise<ChatChoiceResult> {
-  const { modelId, messages, signal, onDelta, withTools = true, projectCode } = opts;
+  const { modelId, messages, signal, onDelta, onReasoningDelta, withTools = true, projectCode } = opts;
   // 工具权限注册表：只把当前角色有权限的工具定义发给模型（后端代理还会再过滤一次兜底）
   const tools = withTools ? filterToolsByRole(AGENT_TOOLS, currentAgentRole()) : [];
   let res: Response;
@@ -187,15 +191,18 @@ async function requestChatCompletion(opts: {
     if (data && data.code !== undefined && data.code !== 200) {
       throw new Error(String(data.message || '模型请求失败'));
     }
-    const msg = data?.choices?.[0]?.message as ChatChoiceResult | undefined;
+    const msg = data?.choices?.[0]?.message as (ChatChoiceResult & { reasoning_content?: string; reasoning?: string }) | undefined;
     if (!msg) throw new Error('模型返回为空，请检查模型配置是否正确');
-    return { content: msg.content ?? null, tool_calls: msg.tool_calls, model: respModel };
+    const nonStreamReasoning = msg.reasoning_content ?? msg.reasoning ?? undefined;
+    if (nonStreamReasoning) onReasoningDelta?.(nonStreamReasoning);
+    return { content: msg.content ?? null, reasoning: nonStreamReasoning, tool_calls: msg.tool_calls, model: respModel };
   }
 
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
   let buffer = '';
   let content = '';
+  let reasoning = '';
   let finished = false;
   let usage: ChatChoiceResult['usage'];
   const calls = new Map<number, AgentToolCallMsg>();
@@ -233,7 +240,7 @@ async function requestChatCompletion(opts: {
         let evt: {
           error?: { message?: string; status?: number };
           usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number };
-          choices?: Array<{ delta?: { content?: string; tool_calls?: Array<{ index?: number; id?: string; type?: string; function?: { name?: string; arguments?: string } }> } }>;
+          choices?: Array<{ delta?: { content?: string; reasoning_content?: string; reasoning?: string; tool_calls?: Array<{ index?: number; id?: string; type?: string; function?: { name?: string; arguments?: string } }> } }>;
         } | null = null;
         try {
           evt = JSON.parse(payload);
@@ -253,6 +260,15 @@ async function requestChatCompletion(opts: {
         }
         const delta = evt?.choices?.[0]?.delta;
         if (!delta) continue;
+        const rChunk = typeof delta.reasoning_content === 'string' && delta.reasoning_content
+          ? delta.reasoning_content
+          : typeof delta.reasoning === 'string' && delta.reasoning
+            ? delta.reasoning
+            : '';
+        if (rChunk) {
+          reasoning += rChunk;
+          onReasoningDelta?.(rChunk);
+        }
         if (typeof delta.content === 'string' && delta.content.length > 0) {
           content += delta.content;
           onDelta?.(delta.content);
@@ -273,6 +289,7 @@ async function requestChatCompletion(opts: {
 
   return {
     content: content || null,
+    reasoning: reasoning || undefined,
     tool_calls: calls.size > 0
       ? [...calls.entries()].sort((a, b) => a[0] - b[0]).map(([, v]) => v)
       : undefined,
@@ -325,6 +342,8 @@ export interface AgentUsage {
 
 export interface RunAgentResult {
   text: string;
+  /** 推理模型的思考过程（流式累计） */
+  reasoning?: string;
   steps: ToolStep[];
   links: Array<{ label: string; to: string }>;
   /** 本轮回答引用到的源码出处（去重后，供回答里「文件:行号」可点击跳转） */
@@ -344,6 +363,7 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
   let promptTokens = 0;
   let completionTokens = 0;
   let totalTokens = 0;
+  let reasoningAll = '';
   let modelName: string | undefined;
 
   // 图片提问：user content 转为 OpenAI 多模态数组（文本 + image_url）
@@ -383,6 +403,7 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
     if (Date.now() - startedAt > MAX_AGENT_DURATION_MS) {
       return {
         text: `本轮已连续取证约 ${Math.round(MAX_AGENT_DURATION_MS / 60000)} 分钟，为避免长时间无结果已停止。已取得的 ${steps.length} 步结果见下方，可以把问题拆小一点再问。`,
+        reasoning: reasoningAll || undefined,
         steps, links, sources, usage: buildUsage(),
       };
     }
@@ -395,6 +416,10 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
       projectCode,
       signal,
       onDelta: (text) => onEvent?.({ type: 'assistant_delta', text }),
+      onReasoningDelta: (text) => {
+        reasoningAll += text;
+        onEvent?.({ type: 'assistant_reasoning', text });
+      },
     });
     if (choice.usage) {
       promptTokens += choice.usage.promptTokens;
@@ -467,6 +492,7 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
       if (repeated >= REPEAT_STOP) {
         return {
           text: `检测到连续 ${REPEAT_STOP} 轮工具调用与返回内容完全相同，判断为重复循环，已停止以避免无意义消耗。已取得的 ${steps.length} 步结果见下方，可以把问题拆小或换个说法再问。`,
+          reasoning: reasoningAll || undefined,
           steps, links, sources, usage: buildUsage(),
         };
       }
@@ -477,7 +503,7 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
     const text = (choice.content ?? '').trim() || '（模型没有返回文字内容）';
     messages.push({ role: 'assistant', content: text });
     onEvent?.({ type: 'assistant_text', text });
-    return { text, steps, links, sources, usage: buildUsage() };
+    return { text, reasoning: reasoningAll || undefined, steps, links, sources, usage: buildUsage() };
   }
 
 }

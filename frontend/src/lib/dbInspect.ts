@@ -221,6 +221,139 @@ export function parseDatasourceConfig(files: DatasourceConfigFile[]): ParsedData
   };
 }
 
+
+export interface ParsedDatasourceEnv extends ParsedDatasource {
+  /** 环境名：dev / prod / 默认 / 动态数据源名 */
+  name: string;
+}
+
+function extractOne(
+  merged: Record<string, string>,
+  sourceOf: Record<string, string>,
+  dynPrefix: string,
+): ParsedDatasource | null {
+  const pick = (keys: string[]): { value: string; file: string } | null => {
+    for (const k of keys) {
+      if (!k) continue;
+      if (merged[k] !== undefined && merged[k] !== '') {
+        return { value: resolvePlaceholders(merged[k]), file: sourceOf[k] ?? '' };
+      }
+    }
+    return null;
+  };
+  const urlHit = pick([
+    'spring.datasource.url',
+    'spring.datasource.druid.url',
+    'spring.datasource.master.url',
+    dynPrefix ? `${dynPrefix}url` : '',
+  ]);
+  if (!urlHit) return null;
+  const url = urlHit.value.trim();
+  if (!/^jdbc:(postgresql|mysql):/i.test(url)) return null;
+  const userHit = pick([
+    'spring.datasource.username',
+    'spring.datasource.druid.username',
+    'spring.datasource.master.username',
+    dynPrefix ? `${dynPrefix}username` : '',
+  ]);
+  const passHit = pick([
+    'spring.datasource.password',
+    'spring.datasource.druid.password',
+    'spring.datasource.master.password',
+    dynPrefix ? `${dynPrefix}password` : '',
+  ]);
+  return {
+    url,
+    username: userHit?.value ?? '',
+    password: passHit?.value ?? '',
+    sourceFile: urlHit.file,
+  };
+}
+
+/**
+ * 解析全部数据库环境：按 application*.yml 的 profile（dev / prod / local ...）以及
+ * dynamic-datasource 的命名数据源分组，每个环境一条配置，导入时可供选择。
+ */
+export function parseDatasourceEnvs(files: DatasourceConfigFile[]): ParsedDatasourceEnv[] {
+  const candidates = files
+    .filter((f) => isDatasourceConfigPath(f.path))
+    .slice(0, 20)
+    .map((f) => ({
+      path: f.path,
+      profile: profileOf(f.path),
+      flat: isPropertiesFile(f.path) ? flattenProperties(f.content) : flattenYaml(f.content),
+    }))
+    .filter((c) => c.profile !== 'test');
+  if (candidates.length === 0) return [];
+
+  const base = candidates.filter((c) => !c.profile);
+  const profiles = Array.from(new Set(candidates.filter((c) => c.profile).map((c) => c.profile)));
+  let activeProfile = '';
+  for (const c of base) {
+    const act = c.flat['spring.profiles.active'];
+    if (act) {
+      activeProfile = act.split(',')[0].trim().toLowerCase();
+      break;
+    }
+  }
+
+  const ordered = activeProfile
+    ? [activeProfile, ...profiles.filter((p) => p !== activeProfile), '']
+    : ['', ...profiles];
+
+  const out: ParsedDatasourceEnv[] = [];
+  const seen = new Set<string>();
+  for (const p of ordered) {
+    if (p !== '' && !profiles.includes(p)) continue;
+    const merged: Record<string, string> = {};
+    const sourceOf: Record<string, string> = {};
+    for (const c of base) {
+      for (const [k, v] of Object.entries(c.flat)) {
+        merged[k] = v;
+        sourceOf[k] = c.path;
+      }
+    }
+    if (p) {
+      for (const c of candidates.filter((x) => x.profile === p)) {
+        for (const [k, v] of Object.entries(c.flat)) {
+          merged[k] = v;
+          sourceOf[k] = c.path;
+        }
+      }
+    }
+    const dynPrefixes: string[] = [];
+    for (const k of Object.keys(merged)) {
+      const m = /^spring\.datasource\.dynamic\.datasource\.([^.]+)\.url$/.exec(k);
+      if (m && merged[k]) dynPrefixes.push(`spring.datasource.dynamic.datasource.${m[1]}.`);
+    }
+    const label = p || '默认';
+    if (dynPrefixes.length > 0) {
+      const primary = (merged['spring.datasource.dynamic.primary'] ?? '').trim();
+      const sorted = [...dynPrefixes].sort((a, b) => {
+        const am = a.includes(`.${primary}.`) ? 0 : 1;
+        const bm = b.includes(`.${primary}.`) ? 0 : 1;
+        return am - bm;
+      });
+      for (const dp of sorted) {
+        const dsName = dp.split('.')[4] ?? 'ds';
+        const envName = p ? `${label}-${dsName}` : dsName;
+        const hit = extractOne(merged, sourceOf, dp);
+        if (hit && !seen.has(`${envName}|${hit.url}`)) {
+          seen.add(`${envName}|${hit.url}`);
+          out.push({ ...hit, name: envName });
+        }
+      }
+    } else {
+      const hit = extractOne(merged, sourceOf, '');
+      if (hit && !seen.has(`${label}|${hit.url}`)) {
+        seen.add(`${label}|${hit.url}`);
+        out.push({ ...hit, name: label });
+      }
+    }
+  }
+  return out;
+}
+
 /** 掩码展示连接串中的密码 */
 export function maskDbUrl(url: string): string {
   return url

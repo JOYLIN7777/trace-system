@@ -210,7 +210,7 @@ export default function ProjectCode() {
     <WikiPage
       eyebrow="源码"
       title="源码线索"
-      lead="想知道项目用了哪些技术、实现落在哪些文件，或者要核对助手回答的依据，看这里。每条命中都能展开相邻代码、复制文件位置，并关联到相关接口。"
+      lead="查看项目涉及的技术主题、命中的源码位置，以及对应的接口。"
       meta={
         <>
           <span>{evidence.length} 条源码线索</span>
@@ -277,7 +277,7 @@ export default function ProjectCode() {
         {evidence.length === 0 ? (
           <WikiEmpty
             title="还没有源码线索"
-            hint="重新导入项目（本地文件夹或 GitHub 地址）时会自动扫描源码关键词；若项目确实不涉及这些主题，这里为空是正常的。"
+            hint="当前主题下暂未扫描到源码线索。"
           />
         ) : (
           <>
@@ -328,7 +328,7 @@ export default function ProjectCode() {
                   </span>
                 ) : (
                   <span className="min-w-0 flex-1">
-                    回答引用的 <span className="font-mono text-[11.5px]">{fileParam}{lineParam ? `:${lineParam}` : ''}</span> 不在当前线索里，重新导入项目后可刷新。
+                    回答引用的 <span className="font-mono text-[11.5px]">{fileParam}{lineParam ? `:${lineParam}` : ''}</span> 不在当前源码线索中。
                   </span>
                 )}
                 <button
@@ -492,7 +492,7 @@ export default function ProjectCode() {
         {dataTables.length === 0 ? (
           <WikiEmpty
             title="还没有识别到数据表"
-            hint="导入项目时会优先连接代码配置的数据库读取真实表；连接失败时回退按 @TableName 注解、Entity 类或 CREATE TABLE 语句识别。"
+            hint="当前项目还没有识别到数据表。"
           />
         ) : (
           <Card className="overflow-x-auto p-0">

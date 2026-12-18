@@ -542,7 +542,7 @@ export async function executeTool(name: string, rawArgs: Record<string, unknown>
         content: JSON.stringify({
           opened: to,
           autoNavigated: ctx.autoNavigate,
-          message: ctx.autoNavigate ? '主内容区已切换到该页面，助手面板保持打开，用户能同时看到页面与你的回答。' : '未开启自动跳转，请在回答里给出链接让用户自己点。',
+          message: ctx.autoNavigate ? '主内容区已切换到该页面，助手面板保持打开，用户能同时看到页面与你的回答。请在回答正文里完整回答用户的问题（如介绍项目内容），不要只写“已打开页面”。' : '未开启自动跳转，请在回答里给出链接让用户自己点。',
         }),
       };
     }

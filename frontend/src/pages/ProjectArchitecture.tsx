@@ -249,7 +249,7 @@ export default function ProjectArchitecture() {
     <WikiPage
       eyebrow="架构"
       title="系统架构"
-      lead="先看核心链路怎么跑，再看技术分层、架构决策、前端页面、模块分工和数据表归属。每一块都能顺着链接点到具体的接口档案。"
+      lead="从核心链路、技术分层到模块分工与架构决策，快速了解系统怎么搭建、请求怎么流转。"
       meta={
         <>
           <span>{chains.length} 条核心链路</span>
@@ -263,11 +263,11 @@ export default function ProjectArchitecture() {
       toc={toc}
     >
       {/* 架构图：前端页面 → API 调用 → 后端接口（按模块）→ 数据表 */}
-      <WikiSection id="diagram" title="架构图" hint="由前端页面、接口档案、模块与数据表自动生成，点模块可直达接口档案">
+      <WikiSection id="diagram" title="架构图" hint="点模块查看该模块的全部接口">
         {!hasDiagram ? (
           <WikiEmpty
             title="还没有足够的数据生成架构图"
-            hint="导入包含前端与后端源码的项目后，会自动解析前端页面、接口与数据表并绘制这张分层调用图。"
+            hint="当前项目还没有可展示的架构信息。"
           />
         ) : (
           <div className="rounded-2xl border bg-gradient-to-b from-muted/30 to-card p-4 sm:p-5">
@@ -418,9 +418,6 @@ export default function ProjectArchitecture() {
               )}
             </div>
 
-            <p className="mt-3 text-center text-[11px] text-muted-foreground">
-              数据来源：导入解析出的前端路由与 API 调用、后端接口档案、模块清单与数据表；重新导入项目后自动更新。
-            </p>
           </div>
         )}
       </WikiSection>
@@ -430,26 +427,28 @@ export default function ProjectArchitecture() {
         {chains.length === 0 ? (
           <WikiEmpty
             title="还没有登记核心链路"
-            hint="导入项目时会按源码与 README 自动归纳核心链路；也可以在业务链路页查看已登记的流程。"
+            hint="暂未登记核心链路，可在业务链路页补充。"
           />
         ) : (
         <div className="grid gap-4 lg:grid-cols-2">
           {chains.map((chain) => (
-            <div key={chain.id} className="rounded-2xl border bg-card p-5">
+            <div key={chain.id} className="flex h-full min-w-0 flex-col rounded-2xl border bg-card p-5">
               <div className="flex items-center gap-2">
                 <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-primary/10 text-primary">
                   <GitBranch className="h-3.5 w-3.5" />
                 </span>
                 <h3 className="text-[15px] font-semibold">{chain.name}</h3>
               </div>
-              <p className="mt-1.5 text-xs leading-5 text-muted-foreground">{chain.desc}</p>
+              {chain.desc && !/自动生成|已排除隐藏|自动归纳/.test(chain.desc) && (
+                <p className="mt-1.5 break-words text-xs leading-5 text-muted-foreground">{chain.desc}</p>
+              )}
               <ol className="mt-4 space-y-3">
                 {chain.steps.map((s, i) => (
                   <li key={i} className="flex gap-3">
                     <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-primary/10 text-[11px] font-semibold text-primary">
                       {i + 1}
                     </span>
-                    <span className="text-[13px] leading-6">{s}</span>
+                    <span className="min-w-0 flex-1 break-words text-[13px] leading-6">{s}</span>
                   </li>
                 ))}
               </ol>
@@ -487,7 +486,7 @@ export default function ProjectArchitecture() {
         {adrs.length === 0 ? (
           <WikiEmpty
             title="还没有登记架构决策"
-            hint="导入项目时会尝试从 README 与源码推断关键决策；也可以打开知识助手让它分析补全档案。"
+            hint="还没有登记架构决策。"
           />
         ) : (
           <div className="space-y-3">
@@ -570,7 +569,7 @@ export default function ProjectArchitecture() {
         {modules.length === 0 ? (
           <WikiEmpty
             title="还没有登记模块"
-            hint="导入项目时会自动识别模块，也可以在源头文件里维护 modules。"
+            hint="当前项目还没有模块信息。"
           />
         ) : moduleCards.length === 0 ? (
           <WikiEmpty title="没有匹配的模块" hint="换个关键词试试。" />
@@ -661,7 +660,7 @@ export default function ProjectArchitecture() {
         {codeEvidence.length === 0 ? (
           <WikiEmpty
             title="还没有源码线索"
-            hint="导入项目时会按主题（国密 / 加密与签名 / 鉴权与安全 / 数据与中间件 / 外部集成）扫描源码关键词，重新导入后自动生成。"
+            hint="当前项目暂未扫描到源码线索。"
           />
         ) : (
           <div className="grid gap-3 sm:grid-cols-2">
@@ -722,8 +721,7 @@ export default function ProjectArchitecture() {
               key={a.interfaceId}
               onClick={() => {
                 const mod = moduleDialog ?? '未分组';
-                setModuleDialog(null);
-                if (code) openInterfaceDialog(code, a.interfaceId, `返回 ${mod} 模块`, () => setModuleDialog(mod), fromAssistant);
+                if (code) openInterfaceDialog(code, a.interfaceId, `返回 ${mod} 模块`, undefined, fromAssistant);
               }}
               className="flex w-full items-center gap-2 rounded-lg border px-3 py-2 text-left transition-colors hover:border-primary/40 hover:bg-primary/5"
             >
@@ -765,8 +763,7 @@ export default function ProjectArchitecture() {
                   onClick={() => {
                     if (!canOpen) return;
                     const pg = pageDialog;
-                    setPageDialog(null);
-                    openInterfaceDialog(code!, a.interfaceId!, `返回 ${pg.name}`, () => setPageDialog(pg), fromAssistant);
+                    openInterfaceDialog(code!, a.interfaceId!, `返回 ${pg.name}`, undefined, fromAssistant);
                   }}
                   className={cn(
                     'group flex w-full items-start gap-3 rounded-lg border px-3 py-2.5 text-left transition-colors',

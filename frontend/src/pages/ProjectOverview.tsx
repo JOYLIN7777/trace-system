@@ -17,6 +17,7 @@ import { getProjectScope } from '@/lib/project';
 import { canEdit, editProject } from '@/lib/archiveEdit';
 import { PROJECTS_CHANGED_EVENT } from '@/lib/projectStore';
 import { cn, formatDateTime } from '@/lib/utils';
+import { isAdmin, listUsers, type AuthUser } from '@/lib/auth';
 import type { ArchiveStatus, ChangeStatus, ChangeType } from '@/types';
 
 const statusVariant: Record<ArchiveStatus, 'success' | 'secondary' | 'warning'> = {
@@ -41,8 +42,9 @@ export default function ProjectOverview() {
   const scope = useMemo(() => getProjectScope(code), [code, version]);
   const [editingInfo, setEditingInfo] = useState(false);
   const [infoDraft, setInfoDraft] = useState({
-    description: '', owner: '', status: '使用中' as ArchiveStatus, architecture: '',
+    description: '', owner: '', status: '使用中' as ArchiveStatus, architecture: '', members: [] as string[],
   });
+  const [userOptions, setUserOptions] = useState<AuthUser[]>([]);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -58,8 +60,14 @@ export default function ProjectOverview() {
       owner: scope.project.owner,
       status: scope.project.status,
       architecture: scope.project.architecture ?? '',
+      members: [...(scope.project.members ?? [])],
     });
     setEditingInfo(true);
+    if (isAdmin()) {
+      listUsers()
+        .then((list) => setUserOptions(list.filter((u) => u.role !== 'admin')))
+        .catch(() => setUserOptions([]));
+    }
   }
 
   async function saveInfo() {
@@ -71,6 +79,7 @@ export default function ProjectOverview() {
         owner: infoDraft.owner,
         status: infoDraft.status,
         architecture: infoDraft.architecture,
+        members: infoDraft.members,
       }), '项目信息已保存');
       setEditingInfo(false);
     } finally {
@@ -346,6 +355,34 @@ export default function ProjectOverview() {
                 className="w-full rounded-md border bg-background px-2.5 py-2 text-xs leading-6"
               />
             </div>
+            {isAdmin() && (
+              <div>
+                <label className="mb-1 block text-xs font-medium">可访问用户</label>
+                <p className="mb-1.5 text-[11px] text-muted-foreground">管理员始终可见；勾选的用户可以查看该项目。</p>
+                <div className="max-h-36 space-y-1 overflow-y-auto rounded-md border p-2">
+                  {userOptions.length === 0 ? (
+                    <div className="py-2 text-center text-[11px] text-muted-foreground">暂无可分配的普通用户</div>
+                  ) : (
+                    userOptions.map((u) => (
+                      <label key={u.id} className="flex cursor-pointer items-center gap-2 rounded px-1.5 py-1 text-xs hover:bg-muted/50">
+                        <input
+                          type="checkbox"
+                          checked={infoDraft.members.includes(u.username)}
+                          onChange={(e) => setInfoDraft((prev) => ({
+                            ...prev,
+                            members: e.target.checked
+                              ? [...prev.members, u.username]
+                              : prev.members.filter((m) => m !== u.username),
+                          }))}
+                        />
+                        <span>{u.displayName || u.username}</span>
+                        <span className="font-mono text-[11px] text-muted-foreground">{u.username}</span>
+                      </label>
+                    ))
+                  )}
+                </div>
+              </div>
+            )}
           </div>
           <div className="flex justify-end gap-2 border-t pt-3">
             <Button variant="outline" size="sm" onClick={() => setEditingInfo(false)}>取消</Button>

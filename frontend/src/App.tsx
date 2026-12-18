@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { BrowserRouter, Navigate, Route, Routes, useNavigate } from 'react-router-dom';
+import { BrowserRouter, Navigate, Route, Routes, useNavigate, useParams } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Toaster } from 'sonner';
 import { ImportTaskToast } from '@/components/features/ImportTaskToast';
@@ -18,6 +18,10 @@ import ProjectSetup from '@/pages/ProjectSetup';
 import ProjectOps from '@/pages/ProjectOps';
 import ProjectInspect from '@/pages/ProjectInspect';
 import { getToken } from '@/lib/auth';
+import { canAccessProject } from '@/lib/projectAccess';
+import { findProjectRaw } from '@/lib/projectStore';
+import { Card } from '@/components/ui/card';
+import { Button } from '@/components/ui/button';
 
 // 统一查询客户端：失败重试1次，不自动在窗口聚焦时刷新
 const queryClient = new QueryClient({
@@ -41,6 +45,23 @@ function RequireAuth({ children }: { children: ReactNode }) {
   }, [navigate]);
 
   if (!authed) return <Navigate to="/login" replace />;
+  return <>{children}</>;
+}
+
+/** 项目访问守卫：没有权限的用户看不到项目内容 */
+function RequireProject({ children }: { children: ReactNode }) {
+  const { code } = useParams<{ code: string }>();
+  const navigate = useNavigate();
+  const raw = findProjectRaw(code);
+  if (raw && !canAccessProject(raw)) {
+    return (
+      <Card className="mx-auto mt-10 flex max-w-md flex-col items-center justify-center gap-3 p-10 text-center">
+        <div className="text-base font-semibold">没有访问权限</div>
+        <p className="text-sm text-muted-foreground">当前账号未被授权查看该项目，请联系管理员开通。</p>
+        <Button variant="outline" size="sm" onClick={() => navigate('/')}>返回项目列表</Button>
+      </Card>
+    );
+  }
   return <>{children}</>;
 }
 
@@ -79,17 +100,17 @@ export default function App() {
             }
           >
             <Route index element={<ProjectList />} />
-            <Route path="projects/:code" element={<ProjectOverview />} />
-            <Route path="projects/:code/guide" element={<ProjectGuide />} />
-            <Route path="projects/:code/glossary" element={<ProjectGlossary />} />
-            <Route path="projects/:code/flows" element={<ProjectFlows />} />
-            <Route path="projects/:code/interfaces" element={<ProjectInterfaces />} />
-            <Route path="projects/:code/changes" element={<ProjectChanges />} />
-            <Route path="projects/:code/architecture" element={<ProjectArchitecture />} />
-            <Route path="projects/:code/code" element={<ProjectCode />} />
-            <Route path="projects/:code/setup" element={<ProjectSetup />} />
-            <Route path="projects/:code/ops" element={<ProjectOps />} />
-            <Route path="projects/:code/inspect" element={<ProjectInspect />} />
+            <Route path="projects/:code" element={<RequireProject><ProjectOverview /></RequireProject>} />
+            <Route path="projects/:code/guide" element={<RequireProject><ProjectGuide /></RequireProject>} />
+            <Route path="projects/:code/glossary" element={<RequireProject><ProjectGlossary /></RequireProject>} />
+            <Route path="projects/:code/flows" element={<RequireProject><ProjectFlows /></RequireProject>} />
+            <Route path="projects/:code/interfaces" element={<RequireProject><ProjectInterfaces /></RequireProject>} />
+            <Route path="projects/:code/changes" element={<RequireProject><ProjectChanges /></RequireProject>} />
+            <Route path="projects/:code/architecture" element={<RequireProject><ProjectArchitecture /></RequireProject>} />
+            <Route path="projects/:code/code" element={<RequireProject><ProjectCode /></RequireProject>} />
+            <Route path="projects/:code/setup" element={<RequireProject><ProjectSetup /></RequireProject>} />
+            <Route path="projects/:code/ops" element={<RequireProject><ProjectOps /></RequireProject>} />
+            <Route path="projects/:code/inspect" element={<RequireProject><ProjectInspect /></RequireProject>} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Route>
         </Routes>

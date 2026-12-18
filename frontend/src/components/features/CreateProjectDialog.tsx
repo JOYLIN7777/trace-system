@@ -21,11 +21,12 @@ import {
 import { apiRequest } from '@/lib/auth';
 import { analyzeProjectWithAgent } from '@/lib/archiveEnrich';
 import { isAgentConfigured, loadAgentConfig } from '@/lib/agent';
+import { dataTablesFromInspect, inspectDatabase } from '@/lib/dbInspect';
 import { invalidateKnowledgeIndex } from '@/lib/knowledge';
 import { resolveEmbeddingConfig, syncProjectRag } from '@/lib/rag';
 import { flushNow } from '@/lib/sync';
 import { useImportTaskStore } from '@/stores/importTask';
-import type { ArchiveStatus } from '@/types';
+import type { ArchiveStatus, ProjectDbEnv } from '@/types';
 import { cn } from '@/lib/utils';
 
 const TEXTAREA_CLS =
@@ -148,7 +149,14 @@ function mergeFlows(base: ImportPreview['flows'], extra?: ImportPreview['flows']
   return merged.slice(0, 16);
 }
 
-function ImportPreviewCard({ preview, enriched }: { preview: ImportPreview; enriched?: boolean }) {
+function ImportPreviewCard({
+  preview, enriched, onPickEnv, envBusy,
+}: {
+  preview: ImportPreview;
+  enriched?: boolean;
+  onPickEnv?: (env: ProjectDbEnv) => void;
+  envBusy?: boolean;
+}) {
   const metrics: Array<{ label: string; value: number }> = [
     { label: '后端接口', value: preview.interfaces.length },
     { label: '前端路由', value: Math.max(preview.frontendPages.length, preview.stats?.routes ?? 0) },
@@ -232,6 +240,31 @@ function ImportPreviewCard({ preview, enriched }: { preview: ImportPreview; enri
               数据表：{preview.dbNote}
             </p>
           )}
+          {preview.dbConfig?.envs && preview.dbConfig.envs.length > 1 && (
+            <div className="rounded-md border px-2.5 py-2">
+              <div className="text-[11px] font-medium">数据库环境</div>
+              <div className="mt-1.5 flex flex-wrap gap-1.5">
+                {preview.dbConfig.envs.map((env) => {
+                  const active = preview.dbConfig?.activeEnv === env.name;
+                  return (
+                    <button
+                      key={env.name}
+                      type="button"
+                      disabled={envBusy}
+                      onClick={() => onPickEnv?.(env)}
+                      className={cn(
+                        'inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] transition-colors',
+                        active ? 'border-primary bg-primary/10 font-medium text-primary' : 'bg-card hover:border-primary/40',
+                      )}
+                    >
+                      {envBusy && active && <Loader2 className="h-3 w-3 animate-spin" />}
+                      {env.name}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </div>
       )}
 
@@ -285,17 +318,19 @@ function ImportPreviewCard({ preview, enriched }: { preview: ImportPreview; enri
 
 /** 预览 + AI 补全操作（GitHub / 本地文件夹共用） */
 function ImportPreviewPanel({
-  preview, enriching, enriched, onEnrich, onBackground,
+  preview, enriching, enriched, onEnrich, onBackground, onPickEnv, envBusy,
 }: {
   preview: ImportPreview;
   enriching: boolean;
   enriched: boolean;
   onEnrich: () => void;
   onBackground: () => void;
+  onPickEnv?: (env: ProjectDbEnv) => void;
+  envBusy?: boolean;
 }) {
   return (
     <>
-      <ImportPreviewCard preview={preview} enriched={enriched} />
+      <ImportPreviewCard preview={preview} enriched={enriched} onPickEnv={onPickEnv} envBusy={envBusy} />
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <Button variant="outline" size="sm" onClick={onEnrich} disabled={enriching} className="gap-1.5">
@@ -363,6 +398,7 @@ export function CreateProjectDialog({
   const [preview, setPreview] = useState<ImportPreview | null>(null);
   const [enriching, setEnriching] = useState(false);
   const [enriched, setEnriched] = useState(false);
+  const [envBusy, setEnvBusy] = useState(false);
   /** 正在把导入结果写入服务端数据库（防止重复点击） */
   const [saving, setSaving] = useState(false);
   const enrichAbortRef = useRef<AbortController | null>(null);
@@ -404,6 +440,48 @@ export function CreateProjectDialog({
       return;
     }
     setCodeError(validateProjectCode(v));
+  }
+
+  /** 切换数据库环境：重新连接该环境读取真实表，更新预览中的表清单与当前环境 */
+  async function pickDbEnv(env: ProjectDbEnv) {
+    if (envBusy || !preview?.dbConfig) return;
+    if (preview.dbConfig.activeEnv === env.name) return;
+    setEnvBusy(true);
+    try {
+      const resp = await inspectDatabase(env);
+      const note = resp.ok
+        ? `已连接 ${env.name} 环境数据库 ${resp.dbName}（${resp.dbType}）读取 ${resp.tables.length} 张真实表`
+        : `${env.name} 环境数据库连接失败（${resp.error || '连接失败'}）`;
+      setPreview((prev) => {
+        if (!prev?.dbConfig) return prev;
+        const now = new Date().toISOString();
+        const envs = (prev.dbConfig.envs ?? []).map((e) => (
+          e.name === env.name
+            ? { ...e, dbName: resp.ok ? resp.dbName : e.dbName, dbType: resp.ok ? resp.dbType : e.dbType, note, syncedAt: now }
+            : e
+        ));
+        const tables = resp.ok && resp.tables.length > 0 ? dataTablesFromInspect(resp, prev.owner ?? '') : prev.dataTables;
+        return {
+          ...prev,
+          dataTables: tables,
+          dbNote: note,
+          dbConfig: {
+            ...prev.dbConfig,
+            ...env,
+            dbName: resp.ok ? resp.dbName : env.dbName,
+            dbType: resp.ok ? resp.dbType : env.dbType,
+            note,
+            syncedAt: now,
+            activeEnv: env.name,
+            envs,
+          },
+        };
+      });
+      if (resp.ok) toast.success(note);
+      else toast.error(note);
+    } finally {
+      setEnvBusy(false);
+    }
   }
 
   /** 统一落库：创建项目 + 写入导入的全部档案 + 立即写入服务端数据库并等待结果 */
@@ -830,12 +908,14 @@ export function CreateProjectDialog({
                 enriched={enriched}
                 onEnrich={() => void enrichPreview()}
                 onBackground={() => preview && void persistImport(preview, true)}
+                onPickEnv={(env) => void pickDbEnv(env)}
+                envBusy={envBusy}
               />
             )}
 
             <div className="flex items-center justify-end gap-2 border-t pt-4">
               <Button variant="outline" onClick={() => onOpenChange(false)}>取消</Button>
-              <Button variant="outline" disabled={!preview || saving} onClick={() => preview && void persistImport(preview, true)} title="关闭弹框后在后台导入，完成后右下角提示">
+              <Button variant="outline" disabled={!preview || saving} onClick={() => preview && void persistImport(preview, true)} title="后台导入，完成后提示">
                 后台导入
               </Button>
               <Button disabled={!preview || saving} onClick={() => preview && void persistImport(preview)}>
@@ -888,12 +968,14 @@ export function CreateProjectDialog({
                 enriched={enriched}
                 onEnrich={() => void enrichPreview()}
                 onBackground={() => preview && void persistImport(preview, true)}
+                onPickEnv={(env) => void pickDbEnv(env)}
+                envBusy={envBusy}
               />
             )}
 
             <div className="flex items-center justify-end gap-2 border-t pt-4">
               <Button variant="outline" onClick={() => onOpenChange(false)}>取消</Button>
-              <Button variant="outline" disabled={!preview || saving} onClick={() => preview && void persistImport(preview, true)} title="关闭弹框后在后台导入，完成后右下角提示">
+              <Button variant="outline" disabled={!preview || saving} onClick={() => preview && void persistImport(preview, true)} title="后台导入，完成后提示">
                 后台导入
               </Button>
               <Button disabled={!preview || saving} onClick={() => preview && void persistImport(preview)}>
@@ -986,12 +1068,14 @@ export function CreateProjectDialog({
                 enriched={enriched}
                 onEnrich={() => void enrichPreview()}
                 onBackground={() => preview && void persistImport(preview, true)}
+                onPickEnv={(env) => void pickDbEnv(env)}
+                envBusy={envBusy}
               />
             )}
 
             <div className="flex items-center justify-end gap-2 border-t pt-4">
               <Button variant="outline" onClick={() => onOpenChange(false)}>取消</Button>
-              <Button variant="outline" disabled={!preview || saving} onClick={() => preview && void persistImport(preview, true)} title="关闭弹框后在后台导入，完成后右下角提示">
+              <Button variant="outline" disabled={!preview || saving} onClick={() => preview && void persistImport(preview, true)} title="后台导入，完成后提示">
                 后台导入
               </Button>
               <Button disabled={!preview || saving} onClick={() => preview && void persistImport(preview)}>

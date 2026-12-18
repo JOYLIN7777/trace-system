@@ -138,7 +138,7 @@ export default function ProjectInterfaces() {
     <WikiPage
       eyebrow="业务"
       title="接口档案"
-      lead="每个接口记录：干什么、业务规则、调用了谁/被谁调用、关联数据表、字段字典。点任意一条打开详情抽屉。"
+      lead="每个接口记录：干什么、业务规则、调用了谁/被谁调用、关联数据表、字段字典。点任意一条查看详情。"
       meta={
         <>
           <span>共 {scope.interfaces.length} 个接口</span>
@@ -254,6 +254,7 @@ export default function ProjectInterfaces() {
         projectCode={code}
         fieldDict={target?.fields ?? []}
         open={!!target}
+        assistantSafe={searchParams.get('fromAssistant') === '1'}
         onOpenChange={(v) => {
           if (!v) {
             setSearchParams((prev) => {

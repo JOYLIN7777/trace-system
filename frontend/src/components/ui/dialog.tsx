@@ -49,6 +49,11 @@ const DialogContent = React.forwardRef<
           className,
         )}
         style={geo ? { ...style, left: geo.left, maxWidth: geo.maxWidth } : style}
+        onInteractOutside={(e) => {
+          // 助手发起的弹框：点击聊天面板或页面不关闭，只由关闭按钮 / 返回按钮关闭
+          if (safe) e.preventDefault();
+          props.onInteractOutside?.(e);
+        }}
         {...props}
       >
         {children}

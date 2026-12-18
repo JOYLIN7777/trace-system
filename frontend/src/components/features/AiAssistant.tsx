@@ -45,6 +45,8 @@ interface UiMessage {
   text: string;
   bullets?: string[];
   citations?: AnswerCitation[];
+  /** 模型推理过程（reasoning_content，或从正文拆出的过程句） */
+  reasoning?: string;
   /** 智能体本轮调用过的工具步骤 */
   steps?: ToolStep[];
   /** 本轮落地页（open_page / 检索命中的详情页） */
@@ -126,20 +128,10 @@ async function compressImageToDataUrl(file: File): Promise<AgentMessageAttachmen
 }
 
 const CHAT_KEY = 'trace-ai-chat-v1';
-/** 助手面板宽度（可拖动左边框调节，持久化） */
-const AI_WIDTH_KEY = 'trace-ai-width';
+/** 助手面板宽度（可拖动左边框调节，每次进入默认宽度） */
 const AI_MIN_WIDTH = 320;
 const AI_MAX_WIDTH = 860;
 const AI_DEFAULT_WIDTH = 420;
-function loadAiWidth(): number {
-  try {
-    const n = Number(localStorage.getItem(AI_WIDTH_KEY));
-    if (Number.isFinite(n) && n >= AI_MIN_WIDTH) return Math.min(Math.round(n), AI_MAX_WIDTH);
-  } catch {
-    // ignore
-  }
-  return AI_DEFAULT_WIDTH;
-}
 
 /** 每个项目对话的滚动位置：默认贴底显示最新消息；用户手动滚动过则记住上次位置 */
 const AI_SCROLL_KEY = 'trace-ai-scroll';
@@ -421,7 +413,7 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
   const listRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   /** 助手宽度（拖动左边框调整） */
-  const [width, setWidth] = useState(loadAiWidth);
+  const [width, setWidth] = useState(AI_DEFAULT_WIDTH);
   /** 是否贴底跟随最新消息：新消息到达时仅在贴底状态下自动滚动，用户上翻阅读历史时不打扰 */
   const stickBottomRef = useRef(true);
   const scrollSaveTimerRef = useRef<number | null>(null);
@@ -429,6 +421,7 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
   const lastSendRef = useRef<{ q: string; sid: number | null; at: number } | null>(null);
   /** 流式输出累积（供停止/异常时保存已生成部分与 rAF 节流刷新） */
   const streamTextRef = useRef('');
+  const streamReasoningRef = useRef('');
   const streamStepsRef = useRef<ToolStep[]>([]);
   const rafRef = useRef<number | null>(null);
 
@@ -535,7 +528,7 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
     }, 180);
   }
 
-  /** 拖动助手左边框调整宽度（持久化到 localStorage，双击恢复默认宽度） */
+  /** 拖动助手左边框调整宽度（双击恢复默认宽度） */
   function startResize(e: React.MouseEvent) {
     e.preventDefault();
     const startX = e.clientX;
@@ -552,14 +545,6 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
       document.body.style.userSelect = '';
       window.removeEventListener('mousemove', onMove);
       window.removeEventListener('mouseup', onUp);
-      setWidth((w) => {
-        try {
-          localStorage.setItem(AI_WIDTH_KEY, String(w));
-        } catch {
-          // ignore
-        }
-        return w;
-      });
     };
     window.addEventListener('mousemove', onMove);
     window.addEventListener('mouseup', onUp);
@@ -889,6 +874,7 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
 
     const assistantId = `a-${Date.now()}`;
     streamTextRef.current = '';
+    streamReasoningRef.current = '';
     streamStepsRef.current = [];
     setMessages((m) => [
       ...m,
@@ -922,6 +908,11 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
         },
         signal: controller.signal,
         onEvent: (e) => {
+          if (e.type === 'assistant_reasoning') {
+            streamReasoningRef.current += e.text;
+            setMessages((m) => m.map((msg) => (msg.id === assistantId ? { ...msg, reasoning: streamReasoningRef.current } : msg)));
+            return;
+          }
           if (e.type === 'assistant_delta') {
             streamTextRef.current += e.text;
             if (typeof requestAnimationFrame === 'function') {
@@ -962,8 +953,12 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
           pageLabel: pageLabelOf(pathname, projectCode),
           projectNames: allProjectNames(),
         });
+      // 推理过程：优先取模型 reasoning_content，其次取正文里拆出的过程句（避免回答结束后推理区消失）
+      const streamThinking = splitAssistantText(stripFollowUpBlock(streamTextRef.current || '')).thinking;
+      const finalReasoning = result.reasoning || streamReasoningRef.current || streamThinking || undefined;
       updateMessage(assistantId, {
         text: cleanText,
+        reasoning: finalReasoning,
         steps: result.steps.map((s) => ({ ...s })),
         links: result.links,
         sourceRefs: result.sources,
@@ -1047,14 +1042,7 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
         {/* 左边框拖动调宽（双击恢复默认） */}
         <div
           onMouseDown={startResize}
-          onDoubleClick={() => {
-            setWidth(AI_DEFAULT_WIDTH);
-            try {
-              localStorage.setItem(AI_WIDTH_KEY, String(AI_DEFAULT_WIDTH));
-            } catch {
-              // ignore
-            }
-          }}
+          onDoubleClick={() => setWidth(AI_DEFAULT_WIDTH)}
           title="拖动调整宽度，双击恢复默认"
           className="group absolute inset-y-0 left-0 z-20 w-2 cursor-col-resize"
         >
@@ -1275,6 +1263,7 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
                 const parts = m.role === 'assistant'
                   ? splitAssistantText(stripFollowUpBlock(m.text))
                   : { thinking: '', answer: m.text };
+                const reasoningText = m.role === 'assistant' ? (m.reasoning || parts.thinking) : '';
                 // 引用归因：把回答里命中的「文件:行号」渲染成可点击的源码链接
                 const linkedAnswer = m.role === 'assistant' && m.sourceRefs && m.sourceRefs.length > 0
                   ? linkifySourceRefs(parts.answer, m.sourceRefs, projectCode)
@@ -1292,7 +1281,7 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
                     </div>
                     <div className={cn('min-w-0 flex-1', m.role === 'user' && 'flex flex-col items-end')}>
                       {/* 推理过程默认不展示：只在用户主动点开时可见，正文里已全部剔除 */}
-                      {m.role === 'assistant' && parts.thinking && (
+                      {m.role === 'assistant' && reasoningText && (
                         <div className="mb-2">
                           <button
                             onClick={() => setExpandedReasoning((prev) => ({ ...prev, [m.id]: !prev[m.id] }))}
@@ -1304,7 +1293,7 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
                           </button>
                           {expandedReasoning[m.id] && (
                             <div className="mt-1 rounded-lg border border-dashed border-muted-foreground/30 bg-muted/60 px-3 py-2.5">
-                              <span className="whitespace-pre-wrap text-[11px] leading-5 text-muted-foreground/90">{parts.thinking}</span>
+                              <span className="whitespace-pre-wrap text-[11px] leading-5 text-muted-foreground/90">{reasoningText}</span>
                             </div>
                           )}
                         </div>

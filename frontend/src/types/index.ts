@@ -91,6 +91,27 @@ export interface DataTableArchive {
   fields?: TableFieldArchive[];
 }
 
+/** 一个数据库环境（application-dev.yml / application-prod.yml 或命名数据源） */
+export interface ProjectDbEnv {
+  /** 环境名：dev / prod / 默认 / 数据源名 */
+  name: string;
+  /** JDBC 连接串（已展开占位符默认值） */
+  url: string;
+  username: string;
+  password?: string;
+  /** 指定 schema（可选） */
+  schema?: string;
+  /** 解析到的配置文件相对路径 */
+  sourceFile?: string;
+  /** 最近一次连接成功时的数据库名与类型 */
+  dbName?: string;
+  dbType?: string;
+  /** 最近一次同步结果说明 */
+  note?: string;
+  /** 最近一次同步时间 */
+  syncedAt?: string;
+}
+
 /** 项目数据库配置（从 application*.yml / properties 解析得到，用于连接数据库读取真实表清单） */
 export interface ProjectDbConfig {
   /** JDBC 连接串（已展开占位符默认值） */
@@ -108,6 +129,10 @@ export interface ProjectDbConfig {
   note?: string;
   /** 最近一次同步时间 */
   syncedAt?: string;
+  /** 导入时识别到的全部数据库环境 */
+  envs?: ProjectDbEnv[];
+  /** 当前选用的环境名 */
+  activeEnv?: string;
 }
 
 /** 架构链路：把项目架构拆成有序步骤，便于新人顺着读 */
@@ -213,6 +238,10 @@ export interface ProjectArchive {
   sourceType?: 'manual' | 'local' | 'github' | 'svn';
   /** 来源地址（GitHub 仓库地址或本地文件夹名） */
   sourceUrl?: string;
+  /** 创建人用户名（普通用户默认可访问自己创建的项目） */
+  createdBy?: string;
+  /** 允许访问该项目的用户名列表（管理员在项目信息里维护） */
+  members?: string[];
 }
 
 /** 运维手册条目 */

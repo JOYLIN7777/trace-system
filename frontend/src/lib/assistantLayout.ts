@@ -1,14 +1,7 @@
-/** 助手展开时，详情弹框左移并让出右侧聊天区；宽度与助手面板保持一致 */
-const WIDTH_KEY = 'trace-ai-width';
+/** 助手展开时，详情弹框左移并让出右侧聊天区；助手每次进入都是默认宽度 420 */
 const DEFAULT_WIDTH = 420;
 
 export function assistantPanelWidth(): number {
-  try {
-    const n = Number(localStorage.getItem(WIDTH_KEY));
-    if (n >= 280 && n <= 800) return n;
-  } catch {
-    // ignore
-  }
   return DEFAULT_WIDTH;
 }
 

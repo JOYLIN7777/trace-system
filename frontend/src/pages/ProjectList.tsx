@@ -113,7 +113,7 @@ export default function ProjectList() {
       <WikiPage
         eyebrow="项目"
         title="在册项目"
-        lead="每个项目都是一本结构化 wiki：8 步导读、业务链路、接口档案、变更记录、系统架构、源码线索与运维手册。点任意一行进入项目；项目变多时用下方搜索与筛选快速定位。"
+        lead="每个项目包含 8 步导读、业务链路、接口档案、变更记录、系统架构、源码线索与运维手册。点任意一行进入项目。"
         meta={
           <>
             <span className="inline-flex items-center gap-1.5 font-medium text-foreground">

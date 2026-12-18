@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 import { Database, Loader2, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import {
@@ -10,11 +10,11 @@ import { getProjectScope } from '@/lib/project';
 import { updateProject } from '@/lib/projectStore';
 import { flushNow } from '@/lib/sync';
 import { isAdmin } from '@/lib/auth';
-import { dataTablesFromInspect, inspectDatabase } from '@/lib/dbInspect';
+import { dataTablesFromInspect, inspectDatabase, maskDbUrl } from '@/lib/dbInspect';
 import {
   DATA_TABLES_CHANGED, OPEN_DB_SYNC_DIALOG, OPEN_TABLE_DIALOG,
 } from '@/lib/dataTableDialog';
-import type { DataTableArchive, TableFieldArchive } from '@/types';
+import type { DataTableArchive, ProjectDbEnv, TableFieldArchive } from '@/types';
 
 /** 数据表档案的全局编辑/同步弹框：架构图与数据表档案页共用，不跳页面 */
 export function DataTableManager({ code }: { code: string | null }) {
@@ -22,6 +22,14 @@ export function DataTableManager({ code }: { code: string | null }) {
   const project = scope?.project;
   const tables = scope?.tables ?? [];
   const dbConfig = project?.dbConfig;
+  /** 导入时识别到的数据库环境；旧项目只有单份配置时按一个环境处理 */
+  const dbEnvs: ProjectDbEnv[] = useMemo(() => (
+    dbConfig?.envs?.length
+      ? dbConfig.envs
+      : dbConfig
+        ? [{ name: dbConfig.activeEnv || '默认', url: dbConfig.url, username: dbConfig.username, password: dbConfig.password, schema: dbConfig.schema, sourceFile: dbConfig.sourceFile, dbName: dbConfig.dbName, dbType: dbConfig.dbType, note: dbConfig.note, syncedAt: dbConfig.syncedAt }]
+        : []
+  ), [dbConfig]);
 
   const [tableOpen, setTableOpen] = useState(false);
   const [editingTable, setEditingTable] = useState<DataTableArchive | null>(null);
@@ -31,10 +39,7 @@ export function DataTableManager({ code }: { code: string | null }) {
   const [tableBusy, setTableBusy] = useState(false);
 
   const [dbOpen, setDbOpen] = useState(false);
-  const [dbUrl, setDbUrl] = useState('');
-  const [dbUser, setDbUser] = useState('');
-  const [dbPass, setDbPass] = useState('');
-  const [dbSchema, setDbSchema] = useState('');
+  const [dbEnvName, setDbEnvName] = useState('');
   const [dbBusy, setDbBusy] = useState(false);
   const [dbError, setDbError] = useState<string | null>(null);
 
@@ -55,10 +60,7 @@ export function DataTableManager({ code }: { code: string | null }) {
       setTableOpen(true);
     };
     const onDb = () => {
-      setDbUrl(dbConfig?.url ?? '');
-      setDbUser(dbConfig?.username ?? '');
-      setDbPass(dbConfig?.password ?? '');
-      setDbSchema(dbConfig?.schema ?? '');
+      setDbEnvName(dbConfig?.activeEnv ?? dbEnvs[0]?.name ?? '');
       setDbError(null);
       setDbOpen(true);
     };
@@ -68,7 +70,7 @@ export function DataTableManager({ code }: { code: string | null }) {
       window.removeEventListener(OPEN_TABLE_DIALOG, onTable);
       window.removeEventListener(OPEN_DB_SYNC_DIALOG, onDb);
     };
-  }, [tables, dbConfig, project?.owner]);
+  }, [tables, dbConfig, dbEnvs, project?.owner]);
 
   function updateField(idx: number, patch: Partial<TableFieldArchive>) {
     setTableDraft((prev) => ({
@@ -111,22 +113,18 @@ export function DataTableManager({ code }: { code: string | null }) {
   }
 
   async function runDbSync() {
-    const url = dbUrl.trim();
-    if (!url) {
-      setDbError('请填写 JDBC 连接串');
-      return;
-    }
-    if (!/^jdbc:(postgresql|mysql):/i.test(url)) {
-      setDbError('仅支持 jdbc:postgresql: 或 jdbc:mysql: 开头的连接串');
+    const env = dbEnvs.find((e) => e.name === dbEnvName) ?? dbEnvs[0];
+    if (!env) {
+      setDbError('当前项目还没有数据库环境配置，请重新导入项目。');
       return;
     }
     setDbBusy(true);
     setDbError(null);
     const resp = await inspectDatabase({
-      url,
-      username: dbUser.trim(),
-      password: dbPass,
-      schema: dbSchema.trim() || undefined,
+      url: env.url,
+      username: env.username,
+      password: env.password,
+      schema: env.schema,
     });
     setDbBusy(false);
     if (!resp.ok) {
@@ -144,19 +142,32 @@ export function DataTableManager({ code }: { code: string | null }) {
       const generic = !t.desc || t.desc.startsWith('数据库表（');
       return { ...t, desc: generic && old.desc ? old.desc : t.desc, module: old.module || t.module, owner: old.owner || t.owner };
     });
-    const note = `已连接代码数据库 ${resp.dbName}（${resp.dbType}）读取 ${merged.length} 张真实表`;
+    const envLabel = env.name && env.name !== '默认' ? `${env.name} 环境` : '';
+    const note = `已连接${envLabel}数据库 ${resp.dbName}（${resp.dbType}）读取 ${merged.length} 张真实表`;
+    const now = new Date().toISOString();
+    const baseEnv: ProjectDbEnv = {
+      name: env.name,
+      url: env.url,
+      username: env.username,
+      password: env.password,
+      schema: env.schema,
+      sourceFile: env.sourceFile,
+    };
+    const nextEnvs: ProjectDbEnv[] = dbEnvs.map((e) => (
+      e.name === env.name
+        ? { ...baseEnv, dbName: resp.dbName, dbType: resp.dbType, note, syncedAt: now }
+        : e
+    ));
     const saved = updateProject(code!, {
       dataTables: merged,
       dbConfig: {
-        url,
-        username: dbUser.trim(),
-        password: dbPass,
-        schema: dbSchema.trim() || undefined,
-        sourceFile: dbConfig?.sourceFile,
+        ...baseEnv,
         dbName: resp.dbName,
         dbType: resp.dbType,
         note,
-        syncedAt: new Date().toISOString(),
+        syncedAt: now,
+        activeEnv: env.name,
+        envs: nextEnvs,
       },
     });
     if (!saved) {
@@ -264,33 +275,44 @@ export function DataTableManager({ code }: { code: string | null }) {
               <Database className="h-4 w-4 text-primary" /> 从数据库同步数据表
             </DialogTitle>
             <DialogDescription className="text-xs leading-5">
-              连接代码配置的数据库，读取真实表清单与表注释。仅支持 PostgreSQL / MySQL，只执行只读查询。
+              按导入时识别的数据库环境读取真实表清单与表注释。
             </DialogDescription>
           </DialogHeader>
           <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain px-6 py-4">
-            <div>
-              <label className="mb-1 block text-xs font-medium">JDBC 连接串</label>
-              <Input value={dbUrl} onChange={(e) => setDbUrl(e.target.value)} placeholder="jdbc:postgresql://localhost:5432/db" className="font-mono text-[11px]" />
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="mb-1 block text-xs font-medium">用户名</label>
-                <Input value={dbUser} onChange={(e) => setDbUser(e.target.value)} />
+            {dbEnvs.length === 0 ? (
+              <p className="rounded-md border bg-muted/30 px-3 py-4 text-center text-xs text-muted-foreground">
+                当前项目还没有数据库环境配置，请重新导入项目。
+              </p>
+            ) : (
+              <div className="space-y-1.5">
+                <div className="text-xs font-medium">数据库环境</div>
+                {dbEnvs.map((env) => {
+                  const active = (dbEnvName || dbEnvs[0]?.name) === env.name;
+                  return (
+                    <button
+                      key={env.name}
+                      type="button"
+                      disabled={dbBusy}
+                      onClick={() => { setDbEnvName(env.name); setDbError(null); }}
+                      className={`flex w-full items-center gap-2.5 rounded-lg border px-3 py-2.5 text-left transition-colors ${active ? 'border-primary bg-primary/5' : 'hover:border-primary/40'}`}
+                    >
+                      <span className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-full border ${active ? 'border-primary' : 'border-muted-foreground/40'}`}>
+                        {active && <span className="h-2 w-2 rounded-full bg-primary" />}
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block text-[13px] font-medium">{env.name}</span>
+                        <span className="mt-0.5 block truncate font-mono text-[11px] text-muted-foreground">{maskDbUrl(env.url)}</span>
+                      </span>
+                    </button>
+                  );
+                })}
               </div>
-              <div>
-                <label className="mb-1 block text-xs font-medium">密码</label>
-                <Input type="password" value={dbPass} onChange={(e) => setDbPass(e.target.value)} />
-              </div>
-            </div>
-            <div>
-              <label className="mb-1 block text-xs font-medium">Schema（可选）</label>
-              <Input value={dbSchema} onChange={(e) => setDbSchema(e.target.value)} placeholder="public" />
-            </div>
+            )}
             {dbError && <p className="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-[11px] text-destructive">{dbError}</p>}
           </div>
           <div className="flex items-center justify-end gap-2 border-t px-6 py-3">
             <Button variant="outline" size="sm" onClick={() => setDbOpen(false)}>取消</Button>
-            <Button size="sm" disabled={dbBusy} onClick={() => void runDbSync()}>
+            <Button size="sm" disabled={dbBusy || dbEnvs.length === 0} onClick={() => void runDbSync()}>
               {dbBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="mr-1 h-3.5 w-3.5" />}
               同步
             </Button>
