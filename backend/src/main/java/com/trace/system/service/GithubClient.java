@@ -87,15 +87,21 @@ public class GithubClient {
                 .header("Accept", "application/vnd.github+json")
                 .header("User-Agent", "trace-system-github-sync")
                 .header("X-GitHub-Api-Version", "2022-11-28")
+                .header("Cache-Control", "no-cache")
                 .GET();
         if (StringUtils.hasText(token)) builder.header("Authorization", "Bearer " + token);
         if (cached != null && StringUtils.hasText(cached.etag)) builder.header("If-None-Match", cached.etag);
         try {
             HttpResponse<String> res = httpClient.send(builder.build(), HttpResponse.BodyHandlers.ofString());
-            if (res.statusCode() == 304 && cached != null) return cached.body;
+            if (res.statusCode() == 304 && cached != null) {
+                log.info("GitHub commits {} 304 未变化（沿用缓存）", cacheKey);
+                return cached.body;
+            }
             if (res.statusCode() == 200) {
                 JsonNode node = objectMapper.readTree(res.body());
                 String etag = res.headers().firstValue("ETag").orElse("");
+                String firstSha = node.isArray() && node.size() > 0 ? node.get(0).path("sha").asText("").substring(0, Math.min(7, node.get(0).path("sha").asText("").length())) : "-";
+                log.info("GitHub commits {} 200 最新={} etag={}", cacheKey, firstSha, etag);
                 if (StringUtils.hasText(etag)) commitCache.put(cacheKey, new CachedResponse(etag, node));
                 return node;
             }
@@ -133,6 +139,7 @@ public class GithubClient {
                 .header("Accept", "application/vnd.github+json")
                 .header("User-Agent", "trace-system-github-sync")
                 .header("X-GitHub-Api-Version", "2022-11-28")
+                .header("Cache-Control", "no-cache")
                 .GET();
         if (StringUtils.hasText(token)) {
             builder.header("Authorization", "Bearer " + token);
