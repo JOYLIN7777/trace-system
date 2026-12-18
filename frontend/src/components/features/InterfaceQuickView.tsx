@@ -26,9 +26,14 @@ export function InterfaceQuickView() {
   }, [target]);
 
   if (!target) return null;
+  const close = () => {
+    target?.onClose?.();
+    setTarget(null);
+  };
+
   if (!record) {
     return (
-      <Dialog open onOpenChange={(v) => !v && setTarget(null)}>
+      <Dialog open onOpenChange={(v) => !v && close()}>
         <DialogContent className="max-w-md">
           <DialogHeader>
             <DialogTitle className="text-base">没有找到接口 {target.interfaceId}</DialogTitle>
@@ -43,9 +48,11 @@ export function InterfaceQuickView() {
       record={record}
       fieldDict={[]}
       open
-      onOpenChange={(v) => !v && setTarget(null)}
+      onOpenChange={(v) => !v && close()}
       projectCode={target.code}
       syncTabToUrl={false}
+      backLabel={target.backLabel}
+      onBack={close}
     />
   );
 }

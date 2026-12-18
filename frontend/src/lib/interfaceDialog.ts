@@ -8,11 +8,13 @@ export interface InterfaceDialogDetail {
   code: string;
   interfaceId: string;
   backLabel?: string;
+  /** 关闭弹框后要回到的上一层（如模块接口列表） */
+  onClose?: () => void;
 }
 
-export function openInterfaceDialog(code: string, interfaceId: string, backLabel?: string) {
+export function openInterfaceDialog(code: string, interfaceId: string, backLabel?: string, onClose?: () => void) {
   window.dispatchEvent(new CustomEvent<InterfaceDialogDetail>(OPEN_INTERFACE_EVENT, {
-    detail: { code, interfaceId, backLabel },
+    detail: { code, interfaceId, backLabel, onClose },
   }));
 }
 

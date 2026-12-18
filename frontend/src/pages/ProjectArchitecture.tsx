@@ -967,9 +967,9 @@ export default function ProjectArchitecture() {
             <button
               key={a.interfaceId}
               onClick={() => {
-                const mod = moduleDialog;
+                const mod = moduleDialog ?? '未分组';
                 setModuleDialog(null);
-                if (code && mod) openInterfaceDialog(code, a.interfaceId);
+                if (code) openInterfaceDialog(code, a.interfaceId, `返回 ${mod} 模块`, () => setModuleDialog(mod));
               }}
               className="flex w-full items-center gap-2 rounded-lg border px-3 py-2 text-left transition-colors hover:border-primary/40 hover:bg-primary/5"
             >

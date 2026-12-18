@@ -65,6 +65,8 @@ export function InterfaceDetail({
   onOpenChange,
   projectCode,
   syncTabToUrl = true,
+  backLabel: backLabelProp,
+  onBack,
 }: {
   record: InterfaceArchive | null;
   fieldDict: FieldDictItem[];
@@ -73,6 +75,8 @@ export function InterfaceDetail({
   projectCode?: string;
   /** 全局弹框模式不把页签写进当前页 URL，避免污染其他页面 */
   syncTabToUrl?: boolean;
+  backLabel?: string;
+  onBack?: () => void;
 }) {
   const [localTab, setLocalTab] = useState('business');
   const navigate = useNavigate();
@@ -81,7 +85,7 @@ export function InterfaceDetail({
   const [showAllChanges, setShowAllChanges] = useState(false);
   if (!record) return null;
   /** 从变更记录等页面跳转过来时带上的返回标签（location.state.backLabel） */
-  const backLabel = (location.state as { backLabel?: string } | null)?.backLabel;
+  const backLabel = backLabelProp ?? (location.state as { backLabel?: string } | null)?.backLabel;
   /** 从业务链路等页面跳过来时，关闭弹框直接回原页面，而不是停在目标列表页 */
   const backOnClose = (location.state as { backOnClose?: boolean } | null)?.backOnClose === true;
   const handleOpenChange = (v: boolean) => {
@@ -125,7 +129,7 @@ export function InterfaceDetail({
         <DialogHeader className="shrink-0 border-b p-6 pb-4">
           {backLabel && (
             <button
-              onClick={() => navigate(-1)}
+              onClick={() => (onBack ? onBack() : navigate(-1))}
               className="mb-3 inline-flex w-fit items-center gap-1.5 rounded-lg border bg-card px-2.5 py-1 text-xs font-medium text-primary transition-colors hover:border-primary/40 hover:bg-primary/5"
             >
               <ArrowLeft className="h-3.5 w-3.5" /> {backLabel}

@@ -631,7 +631,8 @@ cd backend && mvn -DskipTests compile   # 已通过
 - 新增全局 `InterfaceQuickView` 与 `openInterfaceDialog` 事件（`lib/interfaceDialog.ts`），挂在 AppShell；接口档案页自身的 `?open=` 定位行为不变。
 - 架构页、业务链路、变更详情、源码线索、8步导读、档案巡检、助手回答里的接口链接，现在统一就地弹框显示接口详情，不再把当前页面切到接口档案页；弹框里的页签切换不写当前页 URL（`InterfaceDetail.syncTabToUrl=false`）。
 - 架构图「后端接口」按模块分组的卡片原本会跳到接口档案页，改为就地弹框列出该模块的接口，点其中一条再弹接口详情；当前页面始终不变。
-- 验证：`smoke26` 9/9（含全仓扫描确认除接口档案页外没有直接 navigate 到 `interfaces?open=` 或 `interfaces?module=`）、`smoke25` 10/10、`smoke24` 14/14；前端构建通过，重建容器后 8088 返回 `index-D4Wgx7qM.js`。未操作浏览器。
+- 接口详情弹框支持返回上一层：从模块接口列表点进去时，详情里显示「返回 XX 模块 模块」，点它或关闭详情都会回到模块列表，而不是直接退回架构图；其他入口关闭即结束。
+- 验证：`smoke26` 11/11（含全仓扫描确认除接口档案页外没有直接 navigate 到 `interfaces?open=` 或 `interfaces?module=`）、`smoke25` 10/10、`smoke24` 14/14；前端构建通过，重建容器后 8088 返回 `index-Bm7YtoXt.js`。未操作浏览器。
 
 ## 已清理的旧文件
 
