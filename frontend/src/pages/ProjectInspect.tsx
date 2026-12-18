@@ -53,6 +53,18 @@ export default function ProjectInspect() {
     };
   }, [reload]);
 
+  if (!admin) {
+    return (
+      <Card className="mx-auto mt-10 flex max-w-md flex-col items-center justify-center gap-3 p-10 text-center">
+        <div className="text-base font-semibold">档案巡检仅管理员可用</div>
+        <p className="text-sm text-muted-foreground">当前账号为普通用户，如需体检档案请联系管理员。</p>
+        <Button variant="outline" size="sm" className="gap-1" onClick={() => navigate(code ? `/projects/${code}` : '/')}>
+          <ArrowRight className="h-3.5 w-3.5" /> 返回项目概览
+        </Button>
+      </Card>
+    );
+  }
+
   if (!scope || !code) {
     return (
       <Card className="flex flex-col items-center justify-center gap-3 p-12 text-center">

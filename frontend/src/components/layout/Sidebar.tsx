@@ -11,6 +11,7 @@ import { getProjectScope, listProjectSummaries } from '@/lib/project';
 import { runInspection } from '@/lib/knowledge';
 import { PROJECTS_CHANGED_EVENT } from '@/lib/projectStore';
 import { cn } from '@/lib/utils';
+import { isAdmin } from '@/lib/auth';
 
 interface NavItem {
   /** 相对项目根路径的追加段，空串代表项目概览 */
@@ -19,6 +20,8 @@ interface NavItem {
   icon: LucideIcon;
   /** 右侧数量角标来源 */
   count?: 'interfaces' | 'changes' | 'runbooks' | 'glossary' | 'code' | 'inspect';
+  /** 仅管理员可见 */
+  adminOnly?: boolean;
 }
 
 const NAV_GROUPS: Array<{ label: string; items: NavItem[] }> = [
@@ -53,7 +56,7 @@ const NAV_GROUPS: Array<{ label: string; items: NavItem[] }> = [
     label: '运维',
     items: [
       { suffix: '/ops', label: '运维手册', icon: BookOpenText, count: 'runbooks' },
-      { suffix: '/inspect', label: '档案巡检', icon: ScanSearch, count: 'inspect' },
+      { suffix: '/inspect', label: '档案巡检', icon: ScanSearch, count: 'inspect', adminOnly: true },
     ],
   },
 ];
@@ -87,6 +90,7 @@ export function Sidebar({ code }: { code: string | null }) {
   }, [code]);
 
   const scope = code ? getProjectScope(code) : null;
+  const admin = isAdmin();
   const [summaries, setSummaries] = useState(() => listProjectSummaries());
   // 项目新增/删除/导入后刷新左侧项目树，避免删除后仍显示旧项目
   useEffect(() => {
@@ -245,7 +249,7 @@ export function Sidebar({ code }: { code: string | null }) {
                 )}
                 {collapsed && gi > 0 && <div className="mx-auto mb-2 h-px w-6 bg-border" />}
                 <div className="space-y-1">
-                  {group.items.map((item) => {
+                  {group.items.filter((item) => !item.adminOnly || admin).map((item) => {
                     const Icon = item.icon;
                     const count = countOf(item.count);
                     return (

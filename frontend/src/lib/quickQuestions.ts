@@ -4,6 +4,7 @@
  * - 首屏只展示一批（默认 4 条），点「换一批」按批次轮换，全部问题都来自真实项目数据，避免泛问。
  */
 import { getAllProjects, getProjectScope } from '@/lib/project';
+import { isAdmin } from '@/lib/auth';
 
 export interface QuickQuestionCtx {
   projectCode: string | null;
@@ -44,7 +45,7 @@ function uniq(list: string[]): string[] {
  * - 项目列表页：基于真实项目名的问题。
  */
 export function buildQuickQuestionPool(ctx: QuickQuestionCtx): string[] {
-  const base = [...(PAGE_BASE[ctx.pageLabel] ?? PAGE_BASE.default)];
+  const base = [...(PAGE_BASE[ctx.pageLabel] ?? PAGE_BASE.default)].filter((q) => isAdmin() || !q.includes('巡检'));
   const p = ctx.projectName ? `「${ctx.projectName}」` : '这个项目';
   const out: string[] = [...base];
 

@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { ArrowRight, ChevronRight, GitCommitHorizontal, Network, Workflow, Plus, Pencil, Trash2, Loader2 } from 'lucide-react';
+import { ArrowRight, ChevronRight, GitCommitHorizontal, Network, Plus, Pencil, Trash2, Loader2 } from 'lucide-react';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { WikiPage, WikiEmpty } from '@/components/wiki/WikiPage';
 import { getProjectScope } from '@/lib/project';
 import { canEdit, editBucket } from '@/lib/archiveEdit';
@@ -49,7 +49,7 @@ export default function ProjectFlows() {
   const [searchParams] = useSearchParams();
   const [version, setVersion] = useState(0);
   const scope = useMemo(() => getProjectScope(code), [code, version]);
-  const [active, setActive] = useState<string | null>(null);
+  const [activeStep, setActiveStep] = useState<{ flow: BusinessFlow; index: number } | null>(null);
   const [editing, setEditing] = useState<BusinessFlow | 'new' | null>(null);
   const [saving, setSaving] = useState(false);
   const [draft, setDraft] = useState({
@@ -123,7 +123,7 @@ export default function ProjectFlows() {
     setSaving(true);
     try {
       await editBucket(code, 'flows', (arr) => (arr as BusinessFlow[]).filter((f) => f.id !== id), '业务链路已删除');
-      setActive(null);
+      setActiveStep(null);
       setEditing(null);
     } finally {
       setSaving(false);
@@ -242,11 +242,11 @@ export default function ProjectFlows() {
                         <div className="mt-2 grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
                           {group.items.map(({ step, index }) => {
                             const key = `${flow.id}-${index}`;
-                            const isActive = active === key;
+                            const isActive = activeStep?.flow.id === flow.id && activeStep?.index === index;
                             return (
                               <button
                                 key={key}
-                                onClick={() => setActive(isActive ? null : key)}
+                                onClick={() => setActiveStep({ flow, index })}
                                 className={cn(
                                   'rounded-xl border p-3 text-left transition-colors',
                                   isActive
@@ -286,55 +286,6 @@ export default function ProjectFlows() {
                   </div>
                 </div>
 
-                {/* 下钻层：默认折叠，点节点才展开 */}
-                <div className="border-t px-5 py-3">
-                  {active && active.startsWith(`${flow.id}-`) ? (
-                    (() => {
-                      const index = Number(active.slice(flow.id.length + 1));
-                      const step = flow.steps[index];
-                      if (!step) return null;
-                      return (
-                        <div className="rounded-xl border bg-muted/30 p-4">
-                          <div className="flex flex-wrap items-baseline gap-2">
-                            <span className="font-mono text-[11px] font-semibold text-primary">环节 {index + 1} / {total}</span>
-                            <span className="text-[13px] font-medium">{step.label}</span>
-                            <button
-                              onClick={() => setActive(null)}
-                              className="ml-auto text-[11px] text-muted-foreground hover:text-foreground"
-                            >
-                              收起
-                            </button>
-                          </div>
-                          <p className="mt-2 whitespace-pre-wrap text-[13px] leading-6 text-muted-foreground">
-                            {step.desc || '该环节暂未登记详细说明。'}
-                          </p>
-                          <div className="mt-3 flex flex-wrap gap-2">
-                            {step.interfaceId && !step.interfaceId.startsWith('FE-') && (
-                              <button
-                                onClick={() => code && openInterfaceDialog(code, step.interfaceId!)}
-                                className="inline-flex items-center gap-1 rounded-md border border-sky-500/30 bg-sky-500/5 px-2 py-1 font-mono text-[11px] text-sky-700 transition-colors hover:bg-sky-500/10"
-                              >
-                                <Network className="h-3 w-3" /> 查看接口档案 {step.interfaceId}
-                              </button>
-                            )}
-                            {step.changeNo && (
-                              <button
-                                onClick={() => navigate(`${base}/changes?open=${encodeURIComponent(step.changeNo!)}`, { state: { backOnClose: true, backLabel: '返回业务链路' } })}
-                                className="inline-flex items-center gap-1 rounded-md border border-primary/30 bg-primary/5 px-2 py-1 font-mono text-[11px] text-primary transition-colors hover:bg-primary/10"
-                              >
-                                <GitCommitHorizontal className="h-3 w-3" /> 查看变更记录 {step.changeNo}
-                              </button>
-                            )}
-                          </div>
-                        </div>
-                      );
-                    })()
-                  ) : (
-                    <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
-                      <Workflow className="h-3.5 w-3.5" /> 点击上方任一环节，查看说明与关联档案
-                    </div>
-                  )}
-                </div>
               </section>
             );
           })}
@@ -350,6 +301,57 @@ export default function ProjectFlows() {
           打开接口档案 <ArrowRight className="h-3 w-3" />
         </button>
       </div>
+
+      {/* 环节详情弹框 */}
+      <Dialog open={!!activeStep} onOpenChange={(v) => !v && setActiveStep(null)}>
+        <DialogContent className="max-h-[82vh] overflow-y-auto sm:max-w-lg">
+          {activeStep && (() => {
+            const step = activeStep.flow.steps[activeStep.index];
+            if (!step) return null;
+            return (
+              <>
+                <DialogHeader>
+                  <div className="flex flex-wrap items-center gap-2 pr-6">
+                    <span className="rounded-md bg-primary/10 px-2 py-0.5 font-mono text-[11px] font-semibold text-primary">
+                      环节 {activeStep.index + 1} / {activeStep.flow.steps.length}
+                    </span>
+                    <span className="text-[11px] text-muted-foreground">{activeStep.flow.name}</span>
+                  </div>
+                  <DialogTitle className="text-base leading-snug">{step.label}</DialogTitle>
+                  <DialogDescription className="sr-only">环节详情</DialogDescription>
+                </DialogHeader>
+                <p className="mt-3 whitespace-pre-wrap text-[13px] leading-6 text-muted-foreground">
+                  {step.desc || '该环节暂未登记详细说明。'}
+                </p>
+                <div className="mt-4 flex flex-wrap gap-2">
+                  {step.interfaceId && !step.interfaceId.startsWith('FE-') && (
+                    <button
+                      onClick={() => {
+                        setActiveStep(null);
+                        if (code) openInterfaceDialog(code, step.interfaceId!);
+                      }}
+                      className="inline-flex items-center gap-1 rounded-md border border-sky-500/30 bg-sky-500/5 px-2 py-1 font-mono text-[11px] text-sky-700 transition-colors hover:bg-sky-500/10"
+                    >
+                      <Network className="h-3 w-3" /> 查看接口档案 {step.interfaceId}
+                    </button>
+                  )}
+                  {step.changeNo && (
+                    <button
+                      onClick={() => {
+                        setActiveStep(null);
+                        navigate(`${base}/changes?open=${encodeURIComponent(step.changeNo!)}`, { state: { backOnClose: true, backLabel: '返回业务链路' } });
+                      }}
+                      className="inline-flex items-center gap-1 rounded-md border border-primary/30 bg-primary/5 px-2 py-1 font-mono text-[11px] text-primary transition-colors hover:bg-primary/10"
+                    >
+                      <GitCommitHorizontal className="h-3 w-3" /> 查看变更记录 {step.changeNo}
+                    </button>
+                  )}
+                </div>
+              </>
+            );
+          })()}
+        </DialogContent>
+      </Dialog>
 
       {/* 新增/编辑链路弹框（管理员） */}
       <Dialog open={!!editing} onOpenChange={(v) => !v && setEditing(null)}>

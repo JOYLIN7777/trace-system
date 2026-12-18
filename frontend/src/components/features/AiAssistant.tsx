@@ -789,6 +789,18 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
     if (!isAgentConfigured(cfg)) {
       if (/巡检|缺口|待完善/.test(q)) {
         setThinking(false);
+        if (!isAdmin()) {
+          setMessages((m) => [
+            ...m,
+            {
+              id: `a-${Date.now()}`,
+              role: 'assistant',
+              text: '档案巡检仅管理员可用，当前账号为普通用户。',
+              createdAt: Date.now(),
+            },
+          ]);
+          return;
+        }
         navigate(projectCode ? `/projects/${projectCode}/inspect` : '/');
         toast.success('已打开「档案巡检」页面');
         return;

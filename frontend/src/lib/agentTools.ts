@@ -116,7 +116,7 @@ export const AGENT_TOOLS = [
         '在界面上打开指定项目的指定页面并自动跳转浏览器（用户不知道页面在哪时直接用这个带过去）。' +
         'page 取值：overview 项目概览 / guide 8步导读 / glossary 术语表 / flows 业务链路 / interfaces 接口档案 / changes 变更记录 / ' +
         'architecture 系统架构（含架构决策与前端页面）/ code 源码线索 / setup 本地启动（含依赖与账号）/ ops 运维手册。' +
-        '要直接打开某条详情：interfaces 页传 open=接口ID（如 API-CHAT-001 或 FE-001）；changes 页传 open=变更编号（如 CHG-20261214-002）；ops 页传 open=手册ID（如 1）；' +
+        '要直接打开某条详情：interfaces 页传 open=当前项目接口ID或 FE- 开头的前端调用编号；changes 页传 open=变更编号；ops 页传 open=手册ID；' +
         'code 源码线索页传 topic=主题（如 加密与签名 / 国密），直接定位到对应证据分组；flows 页传 open=链路ID，定位到该链路；architecture 页传 open=ADR编号或前端页面路径。' +
         '重要：从检索结果跳转时，务必带上 open 或 topic 定位到搜索命中的具体条目，不要只打开页面开头让用户自己找。',
       parameters: {
@@ -136,7 +136,7 @@ export const AGENT_TOOLS = [
     function: {
       name: 'search_knowledge',
       description:
-        '在项目知识库中检索（接口/变更/业务链路/前端页面/术语/模块/ADR/运维/字段/源码线索/数据表），三路混合检索：结构化精确命中（接口编号/路径、变更编号、文件名、代码标识符）+ 关键词 + 向量语义，支持按接口路径（如 /engineerScheduleRecord/list）、接口名、功能名、编号、文件名以及自然语言描述检索。' +
+        '在项目知识库中检索（接口/变更/业务链路/前端页面/术语/模块/ADR/运维/字段/源码线索/数据表），三路混合检索：结构化精确命中（接口编号/路径、变更编号、文件名、代码标识符）+ 关键词 + 向量语义，支持按接口路径、接口名、功能名、编号、文件名以及自然语言描述检索。' +
         '返回命中列表：类型、所属项目、编号、标题、摘要、可直接打开的页面地址。回答任何与项目业务相关的问题前，先用它查证据。严格限定当前项目，不会自动跨项目；用户明确点名其它项目时才可指定 projectCode。',
       parameters: {
         type: 'object',
@@ -198,7 +198,7 @@ export const AGENT_TOOLS = [
       parameters: {
         type: 'object',
         properties: {
-          interfaceId: { type: 'string', description: '接口编号（如 API-CHAT-001）、接口路径（如 /engineerScheduleRecord/list）或接口名称' },
+          interfaceId: { type: 'string', description: '当前项目里的接口编号、接口路径或接口名称' },
           projectCode: { type: 'string', description: '项目编码，不传则严格限定当前项目，禁止自动跨项目' },
         },
         required: ['interfaceId'],
@@ -381,7 +381,7 @@ export const AGENT_TOOLS = [
       parameters: {
         type: 'object',
         properties: {
-          target: { type: 'string', description: '接口ID（如 API-CHAT-001）、接口路径、页面ID或模块名；留空则列出整个项目的变更时间线' },
+          target: { type: 'string', description: '当前项目里的接口编号、接口路径、页面ID或模块名；留空则列出整个项目的变更时间线' },
           projectCode: { type: 'string', description: '项目编码，不传则用当前项目' },
         },
         required: [],

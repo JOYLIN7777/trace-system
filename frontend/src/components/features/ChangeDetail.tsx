@@ -14,6 +14,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { formatDateTime } from '@/lib/utils';
+import { canEdit } from '@/lib/archiveEdit';
 import { openInterfaceDialog } from '@/lib/interfaceDialog';
 import { saveUserArchive, getUserArchive } from '@/lib/projectStore';
 import { flushNow } from '@/lib/sync';
@@ -145,8 +146,8 @@ export function ChangeDetail({
     setEditReviewer(record?.reviewer ?? '');
     setEditNotes(record?.notes ?? '');
     setEditApis((record?.affectedApis ?? []).join('、'));
-    // 巡检深链带 edit=1 时自动展开编辑态
-    setEditOpen(forceEdit || searchParams.get('edit') === '1');
+    // 巡检深链带 edit=1 时自动展开编辑态（仅管理员）
+    setEditOpen(canEdit() && (forceEdit || searchParams.get('edit') === '1'));
   }, [record?.changeNo, record?.diff, record?.reviewer, record?.notes]);
   const backOnClose = (location.state as { backOnClose?: boolean } | null)?.backOnClose === true;
   const handleOpenChange = (v: boolean) => {
@@ -165,6 +166,10 @@ export function ChangeDetail({
 
   /** 把粘贴的 unified diff 写进该项目档案（服务端数据库自动同步），之后即可逐行查看 */
   async function savePastedDiff() {
+    if (!canEdit()) {
+      toast.error('仅管理员可编辑档案');
+      return;
+    }
     const text = diffDraft.trim();
     if (!text) {
       toast.error('请先粘贴 diff 内容');
@@ -200,6 +205,10 @@ export function ChangeDetail({
   /** 保存追溯信息（评审人 / 注意事项 / 受影响接口）到项目档案并同步服务端 */
   async function saveTraceInfo() {
     if (!projectCode || !record) return;
+    if (!canEdit()) {
+      toast.error('仅管理员可编辑档案');
+      return;
+    }
     setEditSaving(true);
     try {
       const apis = editApis.split(/[、,，\s]+/).map((s: string) => s.trim()).filter(Boolean);
@@ -258,6 +267,16 @@ export function ChangeDetail({
             <Badge variant={statusVariant[record.status]}>{record.status}</Badge>
             {record.breaking && <Badge variant="destructive">破坏性变更</Badge>}
             {isAutoCollected && <Badge variant="outline" className="text-[10px] font-normal">{isSvnChange ? 'SVN 自动采集' : 'git 自动采集'}</Badge>}
+            {projectCode && canEdit() && (
+              <Button
+                size="sm"
+                variant="outline"
+                className="ml-auto h-7 gap-1 px-2.5 text-[11px]"
+                onClick={() => setEditOpen((v) => !v)}
+              >
+                <Pencil className="h-3 w-3" /> {editOpen ? '收起编辑' : '编辑追溯信息'}
+              </Button>
+            )}
           </div>
           <DialogTitle className="text-lg leading-snug">{record.summary}</DialogTitle>
           <DialogDescription className="mt-1 flex items-center gap-1.5">
@@ -276,14 +295,7 @@ export function ChangeDetail({
 
             {/* 追溯信息 */}
             <TabsContent value="trace" className="mt-5 space-y-5">
-              {projectCode && (
-                <div className="flex justify-end">
-                  <Button size="sm" variant="outline" className="h-8 gap-1.5 text-[11px]" onClick={() => setEditOpen((v) => !v)}>
-                    <Pencil className="h-3 w-3" /> {editOpen ? '收起编辑' : '编辑追溯信息'}
-                  </Button>
-                </div>
-              )}
-              {editOpen && (
+              {canEdit() && editOpen && (
                 <section className="space-y-3 rounded-lg border border-primary/20 bg-primary/[0.03] p-3">
                   <div>
                     <label className="mb-1 block text-[11px] font-medium">评审人</label>
@@ -295,7 +307,7 @@ export function ChangeDetail({
                   </div>
                   <div>
                     <label className="mb-1 block text-[11px] font-medium">受影响接口（顿号/逗号分隔）</label>
-                    <Input value={editApis} onChange={(e) => setEditApis(e.target.value)} placeholder="API-CHAT-001、API-CHAT-002" className="h-8 font-mono text-xs" />
+                    <Input value={editApis} onChange={(e) => setEditApis(e.target.value)} placeholder="接口编号，顿号或逗号分隔" className="h-8 font-mono text-xs" />
                   </div>
                   <div className="flex justify-end">
                     <Button size="sm" disabled={editSaving} onClick={() => void saveTraceInfo()} className="h-8 text-[11px]">
@@ -405,15 +417,17 @@ export function ChangeDetail({
                     >
                       <Copy className="h-3 w-3" /> 复制命令
                     </button>
-                    <button
-                      onClick={() => setPasteOpen((v) => !v)}
-                      className="inline-flex shrink-0 items-center gap-1 rounded-md bg-primary px-2.5 py-1.5 text-[11px] text-primary-foreground transition-colors hover:bg-primary/90"
-                    >
-                      <Plus className="h-3 w-3" /> {pasteOpen ? '收起' : '粘贴 diff'}
-                    </button>
+                    {canEdit() && (
+                      <button
+                        onClick={() => setPasteOpen((v) => !v)}
+                        className="inline-flex shrink-0 items-center gap-1 rounded-md bg-primary px-2.5 py-1.5 text-[11px] text-primary-foreground transition-colors hover:bg-primary/90"
+                      >
+                        <Plus className="h-3 w-3" /> {pasteOpen ? '收起' : '粘贴 diff'}
+                      </button>
+                    )}
                   </div>
 
-                  {pasteOpen && (
+                  {canEdit() && pasteOpen && (
                     <div className="space-y-2 rounded-md border bg-card p-3">
                       <div className="text-[11px] text-muted-foreground">
                         粘贴 <code className="font-mono">svn diff -c {record.commitHash}</code> 或 <code className="font-mono">git show</code> 的完整输出，保存后写入服务端数据库并自动同步。

@@ -3,6 +3,7 @@
  * 生成 3 条可点击的后续问题。纯前端规则生成，不额外调用大模型（不增加延迟与费用）。
  */
 import type { ToolStep } from '@/lib/agent';
+import { isAdmin } from '@/lib/auth';
 
 /** 推荐追问专用标记（与提示词保持一致） */
 export const FOLLOWUP_BEGIN = '【推荐追问】';
@@ -119,7 +120,7 @@ export function suggestFollowUps(input: FollowUpInput): string[] {
   if (ids.adr) out.push(`${ids.adr}当时为什么这么决策？`);
   if (ids.fe) out.push(`${ids.fe}调用了哪些后端接口？`);
 
-  if (names.has('save_project_analysis')) out.push('还有哪些档案需要补全？', '巡检一下档案缺口');
+  if (names.has('save_project_analysis')) out.push('还有哪些档案需要补全？', ...(isAdmin() ? ['巡检一下档案缺口'] : []));
   if (names.has('inspect_archive')) out.push('缺口最多的模块是哪个？', '帮我补全缺失的档案');
   if (names.has('search_code')) out.push('相关源码在哪些文件？', '查一下加密与签名相关实现');
   if (names.has('trace_question') || names.has('get_change_detail')) out.push('这些变更有对应的运维手册吗？');
@@ -135,7 +136,8 @@ export function suggestFollowUps(input: FollowUpInput): string[] {
     });
   }
 
-  out.push(...(PAGE_FOLLOWUPS[pageLabel] ?? PAGE_FOLLOWUPS['项目概览']));
+  const pageQuestions = (PAGE_FOLLOWUPS[pageLabel] ?? PAGE_FOLLOWUPS['项目概览']).filter((q) => isAdmin() || !q.includes('巡检'));
+  out.push(...pageQuestions);
   const q = question.trim();
   return unique(out).filter((s) => s !== q && !q.includes(s)).slice(0, 2);
 }
