@@ -160,6 +160,8 @@ export interface CodeEvidence {
   line: number;
   /** 命中行上下文片段 */
   snippet: string;
+  /** 前后各 3 行源码（新导入生成；旧档案没有时由同文件相邻命中代替） */
+  context?: string;
 }
 
 /** 架构决策记录（ADR） */

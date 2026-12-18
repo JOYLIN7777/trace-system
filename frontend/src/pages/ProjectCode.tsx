@@ -1,10 +1,35 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { Code2, Database, FileCode2, Search, X } from 'lucide-react';
+import { Check, ChevronDown, Code2, Copy, Database, FileCode2, Link2, Search, X } from 'lucide-react';
 import { Card } from '@/components/ui/card';
 import { WikiPage, WikiSection, WikiEmpty } from '@/components/wiki/WikiPage';
 import { getProjectScope } from '@/lib/project';
 import { cn } from '@/lib/utils';
+import type { InterfaceArchive, ModuleItem } from '@/types';
+
+const normPath = (s: string) => s.replace(/\\/g, '/');
+
+/** 命中文件落在哪个模块（优先按项目登记模块名匹配，其次按常见目录判断） */
+function moduleOf(file: string, modules: ModuleItem[]): string {
+  const p = normPath(file).toLowerCase();
+  const hit = modules.find((m) => m.name.length >= 2 && p.includes(m.name.toLowerCase()));
+  if (hit) return hit.name;
+  if (p.includes('/security/') || p.includes('/auth')) return '安全模块';
+  if (p.includes('frontend') || p.includes('/src/api/')) return '前端模块';
+  if (p.includes('/src/main/java/')) return '后端模块';
+  return '其他';
+}
+
+/** 按文件名与路径关键词关联接口，给「这条代码证据支撑哪个接口」一个可核对的入口 */
+function interfacesOf(file: string, interfaces: InterfaceArchive[]): InterfaceArchive[] {
+  const p = normPath(file).toLowerCase();
+  const tokens = p.split(/[/.\\-]/).filter((t) => t.length >= 4 && !['java', 'main', 'src', 'com', 'frontend'].includes(t));
+  if (tokens.length === 0) return [];
+  return interfaces.filter((a) => {
+    const hay = `${a.path} ${a.name} ${a.module} ${a.summary}`.toLowerCase();
+    return tokens.some((t) => hay.includes(t));
+  }).slice(0, 3);
+}
 
 /**
  * 源码线索：导入项目时扫描源码得到的关键词命中证据（国密 / 加密与签名 / 鉴权与安全 / 数据与中间件 / 外部集成）。
@@ -29,6 +54,33 @@ export default function ProjectCode() {
     }
     return Array.from(map.entries()).map(([topic, items]) => ({ topic, items }));
   }, [evidence]);
+
+  const modules = scope?.project.modules ?? [];
+  const interfaces = scope?.interfaces ?? [];
+  const summary = useMemo(() => {
+    const files = new Set(evidence.map((e) => normPath(e.file)));
+    const moduleHits = new Map<string, number>();
+    const related = new Map<string, InterfaceArchive>();
+    for (const e of evidence) {
+      const m = moduleOf(e.file, modules);
+      moduleHits.set(m, (moduleHits.get(m) ?? 0) + 1);
+      for (const a of interfacesOf(e.file, interfaces)) related.set(a.interfaceId, a);
+    }
+    return {
+      topics: topicGroups.length,
+      files: files.size,
+      modules: Array.from(moduleHits.entries()).sort((a, b) => b[1] - a[1]),
+      interfaces: Array.from(related.values()).slice(0, 6),
+    };
+  }, [evidence, topicGroups, modules, interfaces]);
+
+  const [expandedContext, setExpandedContext] = useState<Record<string, boolean>>({});
+  const [copied, setCopied] = useState('');
+  function copyText(key: string, text: string) {
+    void navigator.clipboard?.writeText(text).catch(() => {});
+    setCopied(key);
+    window.setTimeout(() => setCopied((cur) => (cur === key ? '' : cur)), 1500);
+  }
 
   if (!scope || !code) {
     return (
@@ -90,6 +142,7 @@ export default function ProjectCode() {
   };
 
   const toc = [
+    { id: 'summary', label: '先看结论' },
     { id: 'evidence', label: '关键词命中' },
     { id: 'tables', label: '识别数据表' },
   ];
@@ -98,7 +151,7 @@ export default function ProjectCode() {
     <WikiPage
       eyebrow="源码"
       title="源码线索"
-      lead="导入项目时按主题扫描源码得到的关键词命中证据：国密、加密与签名、鉴权与安全、数据与中间件、外部集成。回答“项目是否涉及某项技术”时，这里是可以逐条核对到文件与行号的依据。"
+      lead="想知道项目用了哪些技术、实现落在哪些文件，或者要核对助手回答的依据，看这里。每条命中都能展开相邻代码、复制文件位置，并关联到相关接口。"
       meta={
         <>
           <span>{evidence.length} 条源码线索</span>
@@ -108,6 +161,50 @@ export default function ProjectCode() {
       }
       toc={toc}
     >
+      <WikiSection
+        id="summary"
+        title="先看结论"
+        hint="这份项目涉及哪些技术、落在哪些模块，以及相关的接口"
+      >
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          {[
+            { label: '源码线索', value: evidence.length, unit: '条' },
+            { label: '技术主题', value: summary.topics, unit: '个' },
+            { label: '涉及文件', value: summary.files, unit: '个' },
+            { label: '覆盖模块', value: summary.modules.length, unit: '个' },
+          ].map((c) => (
+            <div key={c.label} className="rounded-xl border bg-card px-4 py-3">
+              <div className="text-[11px] text-muted-foreground">{c.label}</div>
+              <div className="mt-1 text-xl font-semibold tabular-nums">{c.value}<span className="ml-1 text-xs font-normal text-muted-foreground">{c.unit}</span></div>
+            </div>
+          ))}
+        </div>
+        <div className="mt-4 grid gap-3 lg:grid-cols-2">
+          <div className="rounded-xl border bg-card p-4">
+            <div className="mb-2 flex items-center gap-1.5 text-[13px] font-semibold"><Code2 className="h-3.5 w-3.5 text-primary" /> 涉及模块</div>
+            <div className="flex flex-wrap gap-1.5">
+              {summary.modules.length === 0 ? <span className="text-xs text-muted-foreground">暂无</span> : summary.modules.map(([name, n]) => (
+                <span key={name} className="rounded-md bg-muted px-2 py-1 text-[11px]">{name} <b className="ml-1 text-primary">{n}</b></span>
+              ))}
+            </div>
+          </div>
+          <div className="rounded-xl border bg-card p-4">
+            <div className="mb-2 flex items-center gap-1.5 text-[13px] font-semibold"><Link2 className="h-3.5 w-3.5 text-primary" /> 相关接口</div>
+            <div className="flex flex-wrap gap-1.5">
+              {summary.interfaces.length === 0 ? <span className="text-xs text-muted-foreground">暂无可关联接口</span> : summary.interfaces.map((a) => (
+                <button
+                  key={a.interfaceId}
+                  onClick={() => navigate(`/projects/${code}/interfaces?open=${encodeURIComponent(a.interfaceId)}`)}
+                  className="rounded-md bg-primary/10 px-2 py-1 font-mono text-[11px] text-primary transition-colors hover:bg-primary/20"
+                >
+                  {a.interfaceId} {a.name}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      </WikiSection>
+
       <WikiSection
         id="evidence"
         title="关键词命中"
@@ -162,20 +259,19 @@ export default function ProjectCode() {
                 <FileCode2 className="h-3.5 w-3.5 shrink-0 text-primary" />
                 {target ? (
                   <span className="min-w-0 flex-1">
-                    已定位到源码线索：<span className="font-mono text-[11.5px]">{target.file}:{target.line}</span>
-                    <span className="ml-1 text-muted-foreground">（主题：{target.topic}）</span>
+                    本次回答引用的依据：<span className="font-mono text-[11.5px]">{target.file}:{target.line}</span>
+                    <span className="ml-1 text-muted-foreground">已为你置顶，下面是相邻代码</span>
                   </span>
                 ) : (
                   <span className="min-w-0 flex-1">
-                    未在当前项目源码线索中定位到 <span className="font-mono text-[11.5px]">{fileParam}{lineParam ? `:${lineParam}` : ''}</span>
-                    ：该文件可能未命中关键词扫描，或项目需要重新导入以刷新源码线索。
+                    回答引用的 <span className="font-mono text-[11.5px]">{fileParam}{lineParam ? `:${lineParam}` : ''}</span> 不在当前线索里，重新导入项目后可刷新。
                   </span>
                 )}
                 <button
                   onClick={clearLocate}
                   className="inline-flex shrink-0 items-center gap-1 rounded-md border bg-card px-2 py-0.5 text-[11px] text-muted-foreground transition-colors hover:text-foreground"
                 >
-                  <X className="h-3 w-3" /> 清除定位
+                  <X className="h-3 w-3" /> 查看全部
                 </button>
               </div>
             )}
@@ -205,9 +301,22 @@ export default function ProjectCode() {
                       </div>
                     </div>
                     <ul className="divide-y">
-                      {g.items.map((it, idx) => {
+                      {(target
+                        ? [...g.items].sort((a, b) => {
+                            const ka = `${a.topic}|${a.file}|${a.line}`;
+                            const kb = `${b.topic}|${b.file}|${b.line}`;
+                            return (ka === target.key ? -1 : 0) + (kb === target.key ? 1 : 0);
+                          })
+                        : g.items
+                      ).map((it, idx) => {
                         const itemKey = `${it.topic}|${it.file}|${it.line}`;
                         const isTarget = target?.key === itemKey;
+                        const nearby = evidence
+                          .filter((e) => normPath(e.file) === normPath(it.file) && e.line !== it.line)
+                          .sort((a, b) => Math.abs(a.line - it.line) - Math.abs(b.line - it.line))
+                          .slice(0, 4)
+                          .sort((a, b) => a.line - b.line);
+                        const open = expandedContext[itemKey] ?? isTarget;
                         return (
                         <li
                           key={`${it.file}-${it.line}-${it.term}-${idx}`}
@@ -220,15 +329,61 @@ export default function ProjectCode() {
                               {it.file}:{it.line}
                             </span>
                             {isTarget && (
-                              <span className="rounded-md bg-primary/15 px-1.5 py-0.5 text-[10px] font-medium text-primary">当前定位</span>
+                              <span className="rounded-md bg-primary px-1.5 py-0.5 text-[10px] font-medium text-primary-foreground">回答依据</span>
                             )}
                             <span className="rounded-md bg-violet-500/10 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-violet-700">
                               {it.term}
                             </span>
+                            <span className="rounded-md bg-sky-500/10 px-1.5 py-0.5 text-[10px] text-sky-700">{moduleOf(it.file, modules)}</span>
+                            <button
+                              onClick={() => setExpandedContext((prev) => ({ ...prev, [itemKey]: !open }))}
+                              className="ml-auto inline-flex items-center gap-0.5 rounded px-1 py-0.5 text-[10px] text-muted-foreground transition-colors hover:text-foreground"
+                            >
+                              <ChevronDown className={cn('h-3 w-3 transition-transform', open && 'rotate-180')} />
+                              {open ? '收起上下文' : '展开上下文'}
+                            </button>
                           </div>
                           <pre className="mt-2 overflow-x-auto rounded-lg bg-muted/40 px-3 py-2 font-mono text-[11.5px] leading-5 text-foreground/85">
                             <code>{it.snippet}</code>
                           </pre>
+                          {open && (
+                            <div className="mt-2 rounded-lg border bg-background/60 p-2.5">
+                              {it.context ? (
+                                <pre className="overflow-x-auto font-mono text-[11px] leading-5 text-foreground/80"><code>{it.context}</code></pre>
+                              ) : nearby.length > 0 ? (
+                                <>
+                                  <div className="mb-1 text-[10px] text-muted-foreground">同文件相邻命中</div>
+                                  {nearby.map((n) => (
+                                    <button
+                                      key={`${n.file}-${n.line}-${n.term}`}
+                                      onClick={() => navigate(`/projects/${code}/code?file=${encodeURIComponent(n.file)}&line=${n.line}`)}
+                                      className="block w-full truncate rounded px-1 py-0.5 text-left font-mono text-[11px] text-foreground/75 transition-colors hover:bg-muted"
+                                    >
+                                      L{n.line} {n.snippet}
+                                    </button>
+                                  ))}
+                                </>
+                              ) : (
+                                <div className="text-[11px] text-muted-foreground">这条线索在文件中没有其他相邻命中</div>
+                              )}
+                            </div>
+                          )}
+                          <div className="mt-2 flex flex-wrap gap-1.5">
+                            <button
+                              onClick={() => copyText(`${itemKey}-path`, it.file)}
+                              className="inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] text-muted-foreground transition-colors hover:border-primary/40 hover:text-primary"
+                            >
+                              {copied === `${itemKey}-path` ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                              复制路径
+                            </button>
+                            <button
+                              onClick={() => copyText(`${itemKey}-pos`, `${it.file}:${it.line}`)}
+                              className="inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] text-muted-foreground transition-colors hover:border-primary/40 hover:text-primary"
+                            >
+                              {copied === `${itemKey}-pos` ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                              复制位置
+                            </button>
+                          </div>
                         </li>
                         );
                       })}

@@ -1479,6 +1479,9 @@ async function scanCodeEvidence(
           file: rel,
           line: li + 1,
           snippet: line.slice(0, 220),
+          context: lines.slice(Math.max(0, li - 3), Math.min(lines.length, li + 4))
+            .map((txt, k) => `L${Math.max(1, li - 2) + k} ${txt.trim().slice(0, 160)}`)
+            .join('\n'),
         });
         topicCount.set(rule.topic, (topicCount.get(rule.topic) ?? 0) + 1);
         fileHits++;
