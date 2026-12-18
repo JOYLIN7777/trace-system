@@ -19,7 +19,7 @@ import { KNOWLEDGE_TYPE_META, knowledgeStats, type AnswerCitation } from '@/lib/
 import { answerQuestionRag, describeEmbeddingSource } from '@/lib/rag';
 import {
   loadAgentConfig, isAgentConfigured, runAgent, PROVIDERS, TOOL_LABELS,
-  refreshAgentModels, selectAgentModel, getCachedAgentModels,
+  refreshAgentModels, selectAgentModel, getCachedAgentModels, pickVisionModel,
   type AgentConfig, type AgentModelInfo, type ToolStep,
 } from '@/lib/agent';
 import {
@@ -301,22 +301,28 @@ function allProjectNames(): string[] {
  * 只拆回答开头的连续过程句，不碰标题、列表、表格等正文结构。
  * 覆盖带"好的/嗯"开头、以及"让我/为了/根据问题"等常见变体；流式输出中也实时拆分。
  */
-const THINKING_PREFIX = /^(好的[，,]?\s*)?(我需要|我要|让我|我先|我先来|为了|根据问题|这个问题需要|我将|下面我|接下来我|首先我|嗯[，,]?\s*我)/;
+/** 多轮工具调用时模型会在每一轮前再写一段过程说明，不能只拆开头一段 */
+const THINKING_LINE = /^(好的[，,]?\s*)?(我需要|我要|让我|我先|我来|为了|根据问题|这个问题需要|我将|下面我|接下来我|首先我|嗯[，,]?\s*我|搜索|查找|尝试|继续|看看|查看|从项目|从接口|从概览|我看到|我发现|我找到|这表明|这说明|现在我|还没有|还没有找到|但还|目前还|对于这个问题|为了回答)/;
 
 export function splitAssistantText(text: string): { thinking: string; answer: string } {
   const lines = text.split('\n');
   const thinking: string[] = [];
-  let i = 0;
-  while (i < lines.length && lines[i].trim()) {
-    const line = lines[i].trim();
-    // 正文结构（标题/列表/表格）一律不拆
-    if (/^#{1,6}\s|^[-*+]\s|^\d+\.\s|^\|/.test(line)) break;
-    if (!THINKING_PREFIX.test(line)) break;
-    thinking.push(lines[i]);
-    i++;
+  const answer: string[] = [];
+  for (const line of lines) {
+    const trimmed = line.trim();
+    // 标题/列表/表格是正式答案结构，不当思考过程处理
+    const structural = /^#{1,6}\s|^[-*+]\s|^\d+\.\s|^\|/.test(trimmed);
+    if (!structural && trimmed && THINKING_LINE.test(trimmed)) {
+      thinking.push(trimmed);
+      continue;
+    }
+    answer.push(line);
   }
   if (thinking.length === 0) return { thinking: '', answer: text };
-  return { thinking: thinking.join('\n').trim(), answer: lines.slice(i).join('\n').trimStart() };
+  return {
+    thinking: thinking.join('\n').trim(),
+    answer: answer.join('\n').replace(/\n{3,}/g, '\n\n').trim(),
+  };
 }
 
 /** 首屏推荐问题池由 @/lib/quickQuestions 统一生成（结合页面与项目真实档案，支持「换一批」轮换） */
@@ -407,6 +413,8 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
   const [confirmWrite, setConfirmWrite] = useState<string | null>(null);
   /** 每条回答的工具调用详情是否展开（默认收起，避免刷屏） */
   const [expandedSteps, setExpandedSteps] = useState<Record<string, boolean>>({});
+  /** 推理过程默认收起：只在用户主动点开时展示，避免把思考过程误当成答案 */
+  const [expandedReasoning, setExpandedReasoning] = useState<Record<string, boolean>>({});
   const abortRef = useRef<AbortController | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -736,7 +744,36 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
     if (textareaRef.current) textareaRef.current.style.height = 'auto';
     setThinking(true);
 
-    const cfg = loadAgentConfig();
+    let cfg = loadAgentConfig();
+    // 图片提问必须走视觉模型：qwen-plus 等纯文本模型会忽略 image_url，回「请提供图片」
+    if (imgs.length > 0) {
+      const vision = pickVisionModel();
+      if (!vision) {
+        setThinking(false);
+        setMessages((m) => [
+          ...m,
+          {
+            id: `a-${Date.now()}`,
+            role: 'assistant',
+            text: '当前没有可用的视觉模型，暂时读不了图片。请让管理员在「系统维护 → 智能体设置」里新增并启用一个支持图片的模型（如 qwen3-vl-plus）；纯文本模型会忽略图片并返回「请提供图片」。',
+            mode: 'local',
+            createdAt: Date.now(),
+          },
+        ]);
+        toast.warning('当前模型不支持图片，请先配置视觉模型');
+        return;
+      }
+      cfg = {
+        ...cfg,
+        modelId: vision.id,
+        model: vision.model,
+        modelName: vision.name,
+        provider: vision.provider,
+        baseUrl: vision.baseUrl,
+        apiKey: '***',
+        hasApiKey: true,
+      };
+    }
     setConfig(cfg);
 
     // 确保有服务端会话，并保存用户提问（含图片附件）
@@ -1238,13 +1275,22 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
                       {m.role === 'user' ? <User className="h-3.5 w-3.5" /> : <Bot className="h-3.5 w-3.5" />}
                     </div>
                     <div className={cn('min-w-0 flex-1', m.role === 'user' && 'flex flex-col items-end')}>
-                      {/* 推理过程：放在答案上方，与正式回答明显区分 */}
+                      {/* 推理过程默认不展示：只在用户主动点开时可见，正文里已全部剔除 */}
                       {m.role === 'assistant' && parts.thinking && (
-                        <div className="mb-2 rounded-lg border border-dashed border-muted-foreground/30 bg-muted/60 px-3 py-2.5">
-                          <div className="mb-1 flex items-center gap-1.5 text-[10px] font-semibold tracking-wide text-muted-foreground">
-                            <Sparkles className="h-3 w-3" /> 模型思考过程
-                          </div>
-                          <span className="whitespace-pre-wrap text-[11px] leading-5 text-muted-foreground/90">{parts.thinking}</span>
+                        <div className="mb-2">
+                          <button
+                            onClick={() => setExpandedReasoning((prev) => ({ ...prev, [m.id]: !prev[m.id] }))}
+                            className="inline-flex items-center gap-1 rounded-md px-1 py-0.5 text-[10px] text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground"
+                            title="模型推理过程（默认隐藏）"
+                          >
+                            <Sparkles className="h-3 w-3" />
+                            {expandedReasoning[m.id] ? '收起推理过程' : '查看推理过程（默认隐藏）'}
+                          </button>
+                          {expandedReasoning[m.id] && (
+                            <div className="mt-1 rounded-lg border border-dashed border-muted-foreground/30 bg-muted/60 px-3 py-2.5">
+                              <span className="whitespace-pre-wrap text-[11px] leading-5 text-muted-foreground/90">{parts.thinking}</span>
+                            </div>
+                          )}
                         </div>
                       )}
 
@@ -1262,7 +1308,7 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
                             >
                               <Wrench className="h-3.5 w-3.5 shrink-0 text-primary" />
                               <span className="shrink-0 font-medium text-foreground">
-                                {expanded ? '收起' : '展开'}工具调用（{m.steps.length} 步 · 上限 12 轮）
+                                {expanded ? '收起' : '展开'}工具调用（{m.steps.length} 步）
                               </span>
                               {!expanded && (
                                 <span className="min-w-0 flex-1 truncate">

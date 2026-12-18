@@ -152,6 +152,17 @@ export function getCachedAgentModels(): AgentModelInfo[] {
   }
 }
 
+/** 视觉模型识别：模型名或配置名含 vl / vision / image / qvq / GPT-4V 等标记，且已启用并配有 Key */
+export function isVisionModel(m: AgentModelInfo): boolean {
+  if (!m.enabled || !m.hasApiKey) return false;
+  return /(vl|vision|image|qvq|4v)/i.test(`${m.model} ${m.name ?? ''}`);
+}
+
+/** 图片提问优先选用的视觉模型（没有则返回 null，由界面明确提示用户配置） */
+export function pickVisionModel(): AgentModelInfo | null {
+  return getCachedAgentModels().find(isVisionModel) ?? null;
+}
+
 function setCachedAgentModels(list: AgentModelInfo[]) {
   try {
     localStorage.setItem(MODELS_CACHE_KEY, JSON.stringify(list));

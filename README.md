@@ -613,6 +613,13 @@ cd backend && mvn -DskipTests compile   # 已通过
 - 关键接口：`GET/PUT/DELETE /api/v1/github/configs[/{projectCode}]`、`GET /api/v1/github/logs?projectCode=&limit=`、`POST /api/v1/github/sync/{projectCode}`、`POST /api/v1/github/sync-all`（管理员）。
 - 验证：前端 `npm run build`、后端 `mvn -q -DskipTests compile` 通过；Docker 重建部署，Flyway 应用 V8，前端产物 `index-DNw0S4fa.js`。用本地 GitHub mock 做的端到端 14 项全过：配置保存与掩码、首次拉 2 条提交、diff 与分类、重复同步 0 新增、meta 接口、定时轮询自动追加第 3 条、日志区分手动/定时、配置回读。回归 `smoke22` 40/40、`smoke21` 18/18、`verify_backend22` 14/14。测试数据已清理，未操作浏览器。
 
+## 第二十四轮新增：图片提问走视觉模型、推理默认隐藏、取消工具 12 轮硬上限
+- **图片提问修复**：实测发现默认 `qwen-plus` 是纯文本模型，会忽略 `image_url` 并回「请提供图片」。已新增 `qwen3-vl-plus` 视觉模型配置（当前库 id=9，非默认、启用、复用 DashScope Key），并在助手里按附件自动切换到视觉模型；没有可用视觉模型时明确提示去「系统维护 → 智能体设置」配置，不再假装分析。实测视觉模型能识别 32×32 红色图片并回答「红色」（返回体 `image_tokens: 66`）。
+- V9 迁移 `V9__vision_model.sql`：全新部署时若已有 DashScope 默认模型，自动复制 Base URL 与**密文 Key**补一条 `qwen3-vl-plus` 配置；已存在则不重复插入。无需明文 Key 落库。
+- **推理过程默认隐藏**：`splitAssistantText` 从「只拆开头一段」改为「剔除正文中所有推理行」（覆盖「我需要 / 让我 / 搜索 / 从项目概览 / 我看到 / 还没有找到」等多轮工具调用常见过程句），标题/列表/表格不误判。界面改为小按钮「查看推理过程（默认隐藏）」，点开才显示，正文不再混入思考过程。
+- **取消 12 轮硬上限**：`runAgent` 的 function-calling 循环改为 `while (true)`，不再有 `maxRounds = 12` 与「轮次太多」提示；只在模型停止调用工具、连续 3 轮工具名与参数完全相同（判定死循环）、或总时长超过 10 分钟时结束。展开工具调用只显示实际步数，去掉「上限 12 轮」字样。
+- 验证：`npm run build`、`mvn -q -DskipTests compile` 通过；`smoke24` 13/13（用源码真实正则验证多轮推理剔除与正文保留、硬上限移除、视觉模型识别、V9 幂等），`smoke22` 40/40、`smoke21` 18/18。本轮 Docker Desktop 未运行，镜像未重建；启动 Docker Desktop 后执行 `docker compose up -d --build` 即可让 8088 用上新产物（`index-Bm-FdKqz.js`）。未操作浏览器。
+
 ## 已清理的旧文件
 
 当前架构为"项目列表 + 左侧页面树侧栏 + 9 个独立主题页（另加源码线索页）+ 右侧本页目录 + 右侧固定助手面板"。历次重构中删除的旧文件：

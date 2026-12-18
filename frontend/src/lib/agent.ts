@@ -13,7 +13,7 @@ import {
   PROVIDERS, loadAgentConfig, saveAgentConfig, isAgentConfigured, applyProviderPreset,
   selectAgentModel, refreshAgentModels, getCachedAgentModels, fetchAllAgentModels,
   createAgentModel, updateAgentModel, deleteAgentModel, setDefaultAgentModel, testAgentModel,
-  readLegacyAgentConfig, clearLegacyAgentConfig,
+  readLegacyAgentConfig, clearLegacyAgentConfig, pickVisionModel,
   type AgentProvider, type AgentConfig, type AgentModelInfo, type AgentModelReq, type AgentModelTestReq,
 } from '@/lib/agentApi';
 
@@ -21,7 +21,7 @@ export {
   PROVIDERS, loadAgentConfig, saveAgentConfig, isAgentConfigured, applyProviderPreset,
   selectAgentModel, refreshAgentModels, getCachedAgentModels, fetchAllAgentModels,
   createAgentModel, updateAgentModel, deleteAgentModel, setDefaultAgentModel, testAgentModel,
-  readLegacyAgentConfig, clearLegacyAgentConfig,
+  readLegacyAgentConfig, clearLegacyAgentConfig, pickVisionModel,
 };
 export type { AgentProvider, AgentConfig, AgentModelInfo, AgentModelReq, AgentModelTestReq };
 
@@ -297,7 +297,6 @@ export interface RunAgentOptions {
   projectCode?: string;
   context: ToolContext;
   onEvent?: (e: AgentEvent) => void;
-  maxRounds?: number;
   signal?: AbortSignal;
 }
 
@@ -318,9 +317,12 @@ export interface RunAgentResult {
   usage?: AgentUsage;
 }
 
-/** 运行智能体：工具调用循环，直到模型给出最终回答或达到最大轮次 */
+/** 运行智能体：工具调用循环，直到模型给出最终回答；不设固定轮数上限 */
 export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
-  const { config, history, contextSummary, userText, userAttachments, context, onEvent, maxRounds = 12, signal } = opts;
+  const { config, history, contextSummary, userText, userAttachments, context, onEvent, signal } = opts;
+  // 只保留防失控保护：连续三轮完全相同调用、超时或用户主动停止才结束，不按 12 轮截断
+  const MAX_AGENT_DURATION_MS = 10 * 60 * 1000;
+  const REPEAT_STOP = 3;
   const projectCode = opts.projectCode ?? context.currentProjectCode ?? '';
   const startedAt = Date.now();
   let promptTokens = 0;
@@ -356,7 +358,18 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
     model: modelName ?? config.model,
   });
 
-  for (let round = 0; round < maxRounds; round++) {
+  let round = 0;
+  let repeated = 0;
+  let lastSignature = '';
+  // 不限制工具调用轮数：只要模型还在推进就继续；仅靠「重复调用」与「总时长」兜底防跑飞
+  while (true) {
+    if (signal?.aborted) throw new DOMException('已停止', 'AbortError');
+    if (Date.now() - startedAt > MAX_AGENT_DURATION_MS) {
+      return {
+        text: `本轮已连续取证约 ${Math.round(MAX_AGENT_DURATION_MS / 60000)} 分钟，为避免长时间无结果已停止。已取得的 ${steps.length} 步结果见下方，可以把问题拆小一点再问。`,
+        steps, links, sources, usage: buildUsage(),
+      };
+    }
     onEvent?.({ type: 'round', round });
 
     // 流式请求：文字片段通过 assistant_delta 事件实时送到界面，工具调用照常循环
@@ -423,6 +436,22 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
           content: result.content.slice(0, 8000),
         });
       }
+      // 连续三轮完全相同的工具与参数视为模型陷入循环，主动停下并保留已取得的证据
+      const signature = choice.tool_calls
+        .map((tc) => `${tc.function?.name ?? ''}(${tc.function?.arguments ?? ''})`)
+        .join('|');
+      if (signature === lastSignature) repeated += 1;
+      else {
+        repeated = 0;
+        lastSignature = signature;
+      }
+      if (repeated >= REPEAT_STOP) {
+        return {
+          text: `检测到连续 ${REPEAT_STOP} 轮工具调用与参数完全相同，判断为重复循环，已停止以避免无意义消耗。已取得的 ${steps.length} 步结果见下方，可以把问题拆小或换个说法再问。`,
+          steps, links, sources, usage: buildUsage(),
+        };
+      }
+      round += 1;
       continue;
     }
 
@@ -432,13 +461,6 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
     return { text, steps, links, sources, usage: buildUsage() };
   }
 
-  return {
-    text: `这个问题较复杂，已连续调用 ${maxRounds} 轮工具（轮次太多）后主动停止，避免无限循环。下面保留了已取得的 ${steps.length} 步取证结果；可以把问题拆小一点再问，或点下方追问继续。`,
-    steps,
-    links,
-    sources,
-    usage: buildUsage(),
-  };
 }
 
 /** 测试连通性（管理员在设置里测试；未保存配置传完整字段，已保存模型可只传 modelId 用库中 Key） */
