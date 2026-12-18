@@ -618,7 +618,7 @@ cd backend && mvn -DskipTests compile   # 已通过
 - V9 迁移 `V9__vision_model.sql`：全新部署时若已有 DashScope 默认模型，自动复制 Base URL 与**密文 Key**补一条 `qwen3-vl-plus` 配置；已存在则不重复插入。无需明文 Key 落库。
 - **推理过程默认隐藏**：`splitAssistantText` 从「只拆开头一段」改为「剔除正文中所有推理行」（覆盖「我需要 / 让我 / 搜索 / 从项目概览 / 我看到 / 还没有找到」等多轮工具调用常见过程句），标题/列表/表格不误判。界面改为小按钮「查看推理过程（默认隐藏）」，点开才显示，正文不再混入思考过程。
 - **取消 12 轮硬上限**：`runAgent` 的 function-calling 循环改为 `while (true)`，不再有 `maxRounds = 12` 与「轮次太多」提示；只在模型停止调用工具、连续 3 轮工具名与参数完全相同（判定死循环）、或总时长超过 10 分钟时结束。展开工具调用只显示实际步数，去掉「上限 12 轮」字样。
-- 验证：`npm run build`、`mvn -q -DskipTests compile` 通过；`smoke24` 13/13（用源码真实正则验证多轮推理剔除与正文保留、硬上限移除、视觉模型识别、V9 幂等），`smoke22` 40/40、`smoke21` 18/18。本轮 Docker Desktop 未运行，镜像未重建；启动 Docker Desktop 后执行 `docker compose up -d --build` 即可让 8088 用上新产物（`index-Bm-FdKqz.js`）。未操作浏览器。
+- 验证：`npm run build`、`mvn -q -DskipTests compile` 通过；`smoke24` 13/13（用源码真实正则验证多轮推理剔除与正文保留、硬上限移除、视觉模型识别、V9 幂等），`smoke22` 40/40、`smoke21` 18/18。Docker 引擎恢复后已重建前后端镜像并重启容器，Flyway 应用 V9（当前版本 v9），8088 返回新产物 `index-Bm-FdKqz.js`，视觉模型 `qwen3-vl-plus` 唯一且启用。未操作浏览器。
 
 ## 已清理的旧文件
 
