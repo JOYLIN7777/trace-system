@@ -64,13 +64,17 @@ export function InterfaceDetail({
   open,
   onOpenChange,
   projectCode,
+  syncTabToUrl = true,
 }: {
   record: InterfaceArchive | null;
   fieldDict: FieldDictItem[];
   open: boolean;
   onOpenChange: (open: boolean) => void;
   projectCode?: string;
+  /** 全局弹框模式不把页签写进当前页 URL，避免污染其他页面 */
+  syncTabToUrl?: boolean;
 }) {
+  const [localTab, setLocalTab] = useState('business');
   const navigate = useNavigate();
   const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -88,9 +92,13 @@ export function InterfaceDetail({
     onOpenChange(v);
   };
   /** 当前页签写入 URL（?tab=changes）：跳到关联变更后点返回，可回到原来的「关联变更」页签 */
-  const tabParam = searchParams.get('tab') ?? '';
+  const tabParam = syncTabToUrl ? (searchParams.get('tab') ?? '') : localTab;
   const activeTab = INTERFACE_TABS.includes(tabParam) ? tabParam : 'business';
   const changeTab = (v: string) => {
+    if (!syncTabToUrl) {
+      setLocalTab(v);
+      return;
+    }
     setSearchParams(
       (prev) => {
         const next = new URLSearchParams(prev);

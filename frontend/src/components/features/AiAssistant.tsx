@@ -29,6 +29,7 @@ import {
 } from '@/lib/agentChat';
 import { AGENT_PAGES } from '@/lib/agentTools';
 import { refreshToolPermissions } from '@/lib/toolPermissions';
+import { openInterfaceDialog, parseInterfaceLink } from '@/lib/interfaceDialog';
 import { linkifySourceRefs, buildSourceRoute, sourceRefLabel, type SourceCitation } from '@/lib/sourceRefs';
 import { buildQuickQuestionPool, pickQuickQuestions } from '@/lib/quickQuestions';
 import { suggestFollowUps, isFollowUpQuestion, stripFollowUpBlock, parseFollowUps } from '@/lib/followUps';
@@ -576,6 +577,11 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
   }
 
   function goLink(link: { label: string; to: string }) {
+    const detail = parseInterfaceLink(link.to);
+    if (detail) {
+      openInterfaceDialog(detail.code, detail.interfaceId);
+      return;
+    }
     navigate(link.to);
     toast.success(`已打开：${link.label}`, { description: '助手面板保持打开，可继续追问' });
   }

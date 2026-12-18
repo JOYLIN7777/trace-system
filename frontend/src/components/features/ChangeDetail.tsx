@@ -12,6 +12,7 @@ import {
 import { Badge } from '@/components/ui/badge';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { formatDateTime } from '@/lib/utils';
+import { openInterfaceDialog } from '@/lib/interfaceDialog';
 import { saveUserArchive, getUserArchive } from '@/lib/projectStore';
 import { flushNow } from '@/lib/sync';
 // CodeMirror体积较大，按需加载：只在打开"代码对比"Tab时才下载
@@ -390,7 +391,7 @@ export function ChangeDetail({
                     {record.affectedApis.map((api) => (
                       <button
                         key={api}
-                        onClick={() => projectCode && navigate(`/projects/${projectCode}/interfaces?open=${encodeURIComponent(api)}`, { state: { backLabel: `返回变更 ${record.changeNo}` } })}
+                        onClick={() => projectCode && openInterfaceDialog(projectCode, api, `返回变更 ${record.changeNo}`)}
                         className="rounded-md bg-primary px-2.5 py-1 font-mono text-[11px] font-medium text-primary-foreground transition-colors hover:bg-primary/90"
                         title="查看接口档案"
                       >

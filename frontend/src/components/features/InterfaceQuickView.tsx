@@ -1,0 +1,51 @@
+import { useEffect, useMemo, useState } from 'react';
+import { InterfaceDetail } from '@/components/features/InterfaceDetail';
+import {
+  Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription,
+} from '@/components/ui/dialog';
+import { getProjectScope } from '@/lib/project';
+import { OPEN_INTERFACE_EVENT, type InterfaceDialogDetail } from '@/lib/interfaceDialog';
+
+/**
+ * 全局接口详情弹框：任意页面点接口都能就地查看，不跳到接口档案页。
+ * 挂载在 AppShell，接口档案页自身的 ?open= 行为不受影响。
+ */
+export function InterfaceQuickView() {
+  const [target, setTarget] = useState<InterfaceDialogDetail | null>(null);
+
+  useEffect(() => {
+    const onOpen = (e: Event) => setTarget((e as CustomEvent<InterfaceDialogDetail>).detail);
+    window.addEventListener(OPEN_INTERFACE_EVENT, onOpen);
+    return () => window.removeEventListener(OPEN_INTERFACE_EVENT, onOpen);
+  }, []);
+
+  const record = useMemo(() => {
+    if (!target) return null;
+    const scope = getProjectScope(target.code);
+    return scope?.interfaces.find((a) => a.interfaceId === target.interfaceId) ?? null;
+  }, [target]);
+
+  if (!target) return null;
+  if (!record) {
+    return (
+      <Dialog open onOpenChange={(v) => !v && setTarget(null)}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle className="text-base">没有找到接口 {target.interfaceId}</DialogTitle>
+            <DialogDescription className="text-xs">这条引用可能来自旧档案，重新导入项目后可刷新接口清单。</DialogDescription>
+          </DialogHeader>
+        </DialogContent>
+      </Dialog>
+    );
+  }
+  return (
+    <InterfaceDetail
+      record={record}
+      fieldDict={[]}
+      open
+      onOpenChange={(v) => !v && setTarget(null)}
+      projectCode={target.code}
+      syncTabToUrl={false}
+    />
+  );
+}

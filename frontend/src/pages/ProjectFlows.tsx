@@ -4,6 +4,7 @@ import { ArrowRight, ChevronRight, GitCommitHorizontal, Network, Workflow } from
 import { Card } from '@/components/ui/card';
 import { WikiPage, WikiEmpty } from '@/components/wiki/WikiPage';
 import { getProjectScope } from '@/lib/project';
+import { openInterfaceDialog } from '@/lib/interfaceDialog';
 import { formatDateTime, cn } from '@/lib/utils';
 
 /** 从环节名推断阶段标签，只用于快速定位，不改变档案本身 */
@@ -204,7 +205,7 @@ export default function ProjectFlows() {
                           <div className="mt-3 flex flex-wrap gap-2">
                             {step.interfaceId && !step.interfaceId.startsWith('FE-') && (
                               <button
-                                onClick={() => navigate(`${base}/interfaces?open=${encodeURIComponent(step.interfaceId!)}`, { state: { backOnClose: true, backLabel: '返回业务链路' } })}
+                                onClick={() => code && openInterfaceDialog(code, step.interfaceId!)}
                                 className="inline-flex items-center gap-1 rounded-md border border-sky-500/30 bg-sky-500/5 px-2 py-1 font-mono text-[11px] text-sky-700 transition-colors hover:bg-sky-500/10"
                               >
                                 <Network className="h-3 w-3" /> 查看接口档案 {step.interfaceId}

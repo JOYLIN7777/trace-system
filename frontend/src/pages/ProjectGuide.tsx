@@ -11,6 +11,7 @@ import { WikiPage, WikiSection, WikiEmpty } from '@/components/wiki/WikiPage';
 import { useUIStore } from '@/stores/ui';
 import { getProjectScope } from '@/lib/project';
 import { cn } from '@/lib/utils';
+import { openInterfaceDialog, parseInterfaceLink } from '@/lib/interfaceDialog';
 
 /** 8步有序导读 + 自测验收（原「自测验收」页已合并到这里） */
 export default function ProjectGuide() {
@@ -39,6 +40,14 @@ export default function ProjectGuide() {
 
   /** 种子数据里的项目前缀替换为当前项目前缀 */
   const fix = (to: string) => to.replace(/^\/projects\/[^/?#]+/, base);
+  const go = (to: string) => {
+    const detail = parseInterfaceLink(to);
+    if (detail) {
+      openInterfaceDialog(detail.code, detail.interfaceId);
+      return;
+    }
+    navigate(to);
+  };
 
   /** 自测题依据编号 → 对应页面 */
   function refTarget(ref: string): string {
@@ -145,7 +154,7 @@ export default function ProjectGuide() {
                     {step.actions.map((a) => (
                       <button
                         key={a.to}
-                        onClick={() => navigate(fix(a.to))}
+                        onClick={() => go(fix(a.to))}
                         className="inline-flex items-center gap-1 rounded-lg border bg-card px-2.5 py-1.5 text-xs font-medium text-primary transition-colors hover:border-primary/40 hover:bg-primary/5"
                       >
                         {a.label} <ArrowRight className="h-3 w-3" />
@@ -193,7 +202,7 @@ export default function ProjectGuide() {
                           return (
                             <button
                               key={ref}
-                              onClick={() => navigate(refTarget(ref))}
+                              onClick={() => go(refTarget(ref))}
                               className="inline-flex items-center gap-1 rounded-md border bg-card px-2 py-0.5 font-mono text-[10px] font-medium text-primary transition-colors hover:border-primary/40 hover:bg-primary/5"
                             >
                               <Icon className="h-2.5 w-2.5" /> {ref} <ArrowRight className="h-2.5 w-2.5" />

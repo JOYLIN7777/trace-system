@@ -8,6 +8,7 @@ import { Input } from '@/components/ui/input';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { WikiPage, WikiSection, WikiEmpty } from '@/components/wiki/WikiPage';
 import { getProjectScope } from '@/lib/project';
+import { openInterfaceDialog } from '@/lib/interfaceDialog';
 import { updateProject } from '@/lib/projectStore';
 import { dataTablesFromInspect, inspectDatabase, maskDbUrl } from '@/lib/dbInspect';
 import { isAdmin } from '@/lib/auth';
@@ -588,7 +589,7 @@ export default function ProjectArchitecture() {
                         {a.name && <span className="text-muted-foreground">· {a.name}</span>}
                         {a.interfaceId ? (
                           <button
-                            onClick={() => navigate(`${base}/interfaces?open=${encodeURIComponent(a.interfaceId!)}`)}
+                            onClick={() => code && openInterfaceDialog(code, a.interfaceId!)}
                             className="ml-auto inline-flex shrink-0 items-center gap-0.5 rounded border border-sky-500/30 bg-sky-500/5 px-1.5 py-0.5 font-mono text-[10px] font-medium text-sky-700 transition-colors hover:bg-sky-500/10"
                           >
                             {a.interfaceId} <ArrowRight className="h-2.5 w-2.5" />
@@ -632,7 +633,7 @@ export default function ProjectArchitecture() {
                     {related.map((a) => (
                       <button
                         key={a.interfaceId}
-                        onClick={() => navigate(`${base}/interfaces?open=${encodeURIComponent(a.interfaceId)}`)}
+                        onClick={() => code && openInterfaceDialog(code, a.interfaceId)}
                         className="inline-flex items-center gap-1 rounded-md border border-sky-500/30 bg-sky-500/5 px-1.5 py-0.5 font-mono text-[10px] font-medium text-sky-700 transition-colors hover:bg-sky-500/10"
                       >
                         {a.interfaceId} <ArrowRight className="h-2.5 w-2.5" />
@@ -740,7 +741,7 @@ export default function ProjectArchitecture() {
                         {related.map((a) => (
                           <button
                             key={a.interfaceId}
-                            onClick={() => navigate(`${base}/interfaces?open=${encodeURIComponent(a.interfaceId)}`)}
+                            onClick={() => code && openInterfaceDialog(code, a.interfaceId)}
                             className="inline-flex items-center gap-1 rounded-md border border-sky-500/30 bg-sky-500/5 px-1.5 py-0.5 font-mono text-[10px] font-medium text-sky-700 transition-colors hover:bg-sky-500/10"
                           >
                             {a.interfaceId}

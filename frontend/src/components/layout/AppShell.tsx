@@ -3,6 +3,7 @@ import { Outlet, useLocation } from 'react-router-dom';
 import { Sidebar } from '@/components/layout/Sidebar';
 import { ProjectHeader } from '@/components/layout/ProjectHeader';
 import { AiAssistant } from '@/components/features/AiAssistant';
+import { InterfaceQuickView } from '@/components/features/InterfaceQuickView';
 import { parseProjectCodeFromPath } from '@/lib/project';
 import { getToken } from '@/lib/auth';
 import { pollServerUpdates } from '@/lib/sync';
@@ -99,6 +100,7 @@ export function AppShell() {
           </main>
           {/* 助手始终挂载（收起时 hidden），正在进行的回答不会因收起/展开而中断 */}
           <AiAssistant code={code} />
+          <InterfaceQuickView />
         </div>
       </div>
     </div>

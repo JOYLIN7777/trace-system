@@ -10,6 +10,7 @@ import { Button } from '@/components/ui/button';
 import { WikiPage, WikiSection, WikiEmpty } from '@/components/wiki/WikiPage';
 import { isAdmin } from '@/lib/auth';
 import { getProjectScope } from '@/lib/project';
+import { openInterfaceDialog, parseInterfaceLink } from '@/lib/interfaceDialog';
 import { PROJECTS_CHANGED_EVENT } from '@/lib/projectStore';
 import { runInspection, type InspectionFinding } from '@/lib/knowledge';
 import {
@@ -229,7 +230,11 @@ export default function ProjectInspect() {
                             </div>
                             {f.route && (
                               <button
-                                onClick={() => navigate(f.route!)}
+                                onClick={() => {
+                                  const detail = parseInterfaceLink(f.route!);
+                                  if (detail) openInterfaceDialog(detail.code, detail.interfaceId);
+                                  else navigate(f.route!);
+                                }}
                                 className="inline-flex shrink-0 items-center gap-1 rounded-md border bg-card px-2.5 py-1 text-[11px] font-medium text-primary transition-colors hover:border-primary/40 hover:bg-primary/5"
                               >
                                 去处理 <ArrowRight className="h-3 w-3" />

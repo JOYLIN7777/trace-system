@@ -4,6 +4,7 @@ import { Check, ChevronDown, Code2, Copy, Database, FileCode2, Link2, Search, X 
 import { Card } from '@/components/ui/card';
 import { WikiPage, WikiSection, WikiEmpty } from '@/components/wiki/WikiPage';
 import { getProjectScope } from '@/lib/project';
+import { openInterfaceDialog } from '@/lib/interfaceDialog';
 import { cn } from '@/lib/utils';
 import type { InterfaceArchive, ModuleItem } from '@/types';
 
@@ -194,7 +195,7 @@ export default function ProjectCode() {
               {summary.interfaces.length === 0 ? <span className="text-xs text-muted-foreground">暂无可关联接口</span> : summary.interfaces.map((a) => (
                 <button
                   key={a.interfaceId}
-                  onClick={() => navigate(`/projects/${code}/interfaces?open=${encodeURIComponent(a.interfaceId)}`)}
+                  onClick={() => openInterfaceDialog(code, a.interfaceId)}
                   className="rounded-md bg-primary/10 px-2 py-1 font-mono text-[11px] text-primary transition-colors hover:bg-primary/20"
                 >
                   {a.interfaceId} {a.name}
