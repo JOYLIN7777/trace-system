@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { ArrowRight, ChevronRight, GitCommitHorizontal, Network, Plus, Pencil, Trash2, Loader2 } from 'lucide-react';
+import { ArrowRight, ChevronLeft, ChevronRight, GitCommitHorizontal, Network, Plus, Pencil, Trash2, Loader2 } from 'lucide-react';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -10,6 +10,7 @@ import { getProjectScope } from '@/lib/project';
 import { canEdit, editBucket } from '@/lib/archiveEdit';
 import { PROJECTS_CHANGED_EVENT } from '@/lib/projectStore';
 import { openInterfaceDialog } from '@/lib/interfaceDialog';
+import { openChangeDialog } from '@/lib/changeDialog';
 import { formatDateTime, cn } from '@/lib/utils';
 import type { BusinessFlow } from '@/types';
 
@@ -311,11 +312,29 @@ export default function ProjectFlows() {
             return (
               <>
                 <DialogHeader>
-                  <div className="flex flex-wrap items-center gap-2 pr-6">
+                  <div className="flex flex-wrap items-center gap-2 pr-8">
                     <span className="rounded-md bg-primary/10 px-2 py-0.5 font-mono text-[11px] font-semibold text-primary">
                       环节 {activeStep.index + 1} / {activeStep.flow.steps.length}
                     </span>
-                    <span className="text-[11px] text-muted-foreground">{activeStep.flow.name}</span>
+                    <span className="min-w-0 flex-1 truncate text-[11px] text-muted-foreground">{activeStep.flow.name}</span>
+                    <span className="inline-flex shrink-0 items-center gap-1">
+                      <button
+                        type="button"
+                        disabled={activeStep.index <= 0}
+                        onClick={() => setActiveStep({ flow: activeStep.flow, index: activeStep.index - 1 })}
+                        className="inline-flex h-7 items-center gap-0.5 rounded-md border bg-card px-2 text-[11px] text-muted-foreground transition-colors hover:border-primary/40 hover:text-primary disabled:cursor-not-allowed disabled:opacity-40"
+                      >
+                        <ChevronLeft className="h-3 w-3" /> 上一环节
+                      </button>
+                      <button
+                        type="button"
+                        disabled={activeStep.index >= activeStep.flow.steps.length - 1}
+                        onClick={() => setActiveStep({ flow: activeStep.flow, index: activeStep.index + 1 })}
+                        className="inline-flex h-7 items-center gap-0.5 rounded-md border bg-card px-2 text-[11px] text-muted-foreground transition-colors hover:border-primary/40 hover:text-primary disabled:cursor-not-allowed disabled:opacity-40"
+                      >
+                        下一环节 <ChevronRight className="h-3 w-3" />
+                      </button>
+                    </span>
                   </div>
                   <DialogTitle className="text-base leading-snug">{step.label}</DialogTitle>
                   <DialogDescription className="sr-only">环节详情</DialogDescription>
@@ -327,8 +346,7 @@ export default function ProjectFlows() {
                   {step.interfaceId && !step.interfaceId.startsWith('FE-') && (
                     <button
                       onClick={() => {
-                        setActiveStep(null);
-                        if (code) openInterfaceDialog(code, step.interfaceId!);
+                        if (code) openInterfaceDialog(code, step.interfaceId!, '返回环节详情');
                       }}
                       className="inline-flex items-center gap-1 rounded-md border border-sky-500/30 bg-sky-500/5 px-2 py-1 font-mono text-[11px] text-sky-700 transition-colors hover:bg-sky-500/10"
                     >
@@ -338,8 +356,7 @@ export default function ProjectFlows() {
                   {step.changeNo && (
                     <button
                       onClick={() => {
-                        setActiveStep(null);
-                        navigate(`${base}/changes?open=${encodeURIComponent(step.changeNo!)}`, { state: { backOnClose: true, backLabel: '返回业务链路' } });
+                        if (code) openChangeDialog(code, step.changeNo!, false, '返回环节详情');
                       }}
                       className="inline-flex items-center gap-1 rounded-md border border-primary/30 bg-primary/5 px-2 py-1 font-mono text-[11px] text-primary transition-colors hover:bg-primary/10"
                     >

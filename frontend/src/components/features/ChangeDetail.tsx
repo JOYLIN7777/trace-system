@@ -114,6 +114,8 @@ export function ChangeDetail({
   onDiffSaved,
   assistantSafe = false,
   forceEdit = false,
+  isolated = false,
+  backLabel: backLabelProp,
 }: {
   record: ChangeRecord | null;
   open: boolean;
@@ -125,6 +127,10 @@ export function ChangeDetail({
   assistantSafe?: boolean;
   /** 外部强制展开编辑态（档案巡检「去处理」直达编辑） */
   forceEdit?: boolean;
+  /** 全局弹框内使用：不读取页面 location.state 的返回状态，关闭只关闭当前弹框 */
+  isolated?: boolean;
+  /** 上一层返回按钮文案 */
+  backLabel?: string;
 }) {
   const navigate = useNavigate();
   const location = useLocation();
@@ -149,7 +155,7 @@ export function ChangeDetail({
     // 巡检深链带 edit=1 时自动展开编辑态（仅管理员）
     setEditOpen(canEdit() && (forceEdit || searchParams.get('edit') === '1'));
   }, [record?.changeNo, record?.diff, record?.reviewer, record?.notes]);
-  const backOnClose = (location.state as { backOnClose?: boolean } | null)?.backOnClose === true;
+  const backOnClose = !isolated && (location.state as { backOnClose?: boolean } | null)?.backOnClose === true;
   const handleOpenChange = (v: boolean) => {
     if (!v && backOnClose) {
       navigate(-1);
@@ -231,8 +237,8 @@ export function ChangeDetail({
 
   const changedFiles = record.changedFiles ?? [];
   const isAutoCollected = /git|SVN/i.test(record.source);
-  /** 从接口档案等页面跳转过来时带上的返回标签（location.state.backLabel） */
-  const backLabel = (location.state as { backLabel?: string } | null)?.backLabel;
+  /** 从接口档案等页面跳转过来时带上的返回标签（location.state.backLabel）；全局弹框只认显式传入 */
+  const backLabel = backLabelProp ?? (!isolated ? (location.state as { backLabel?: string } | null)?.backLabel : undefined);
   /** 当前页签写入 URL（?tab=impact 等）：跳到受影响接口后点返回，可回到原来的页签 */
   const tabParam = searchParams.get('tab') ?? '';
   const activeTab = CHANGE_TABS.includes(tabParam) ? tabParam : 'trace';
@@ -255,7 +261,7 @@ export function ChangeDetail({
         <DialogHeader className="shrink-0 border-b p-6 pb-4">
           {backLabel && (
             <button
-              onClick={() => navigate(-1)}
+              onClick={() => handleOpenChange(false)}
               className="mb-3 inline-flex w-fit items-center gap-1.5 rounded-lg border bg-card px-2.5 py-1 text-xs font-medium text-primary transition-colors hover:border-primary/40 hover:bg-primary/5"
             >
               <ArrowLeft className="h-3.5 w-3.5" /> {backLabel}

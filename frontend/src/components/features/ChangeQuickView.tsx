@@ -10,9 +10,13 @@ import { toast } from 'sonner';
  */
 export function ChangeQuickView() {
   const [target, setTarget] = useState<ChangeDialogDetail | null>(null);
+  const [nonce, setNonce] = useState(0);
 
   useEffect(() => {
-    const onOpen = (e: Event) => setTarget((e as CustomEvent<ChangeDialogDetail>).detail);
+    const onOpen = (e: Event) => {
+      setTarget((e as CustomEvent<ChangeDialogDetail>).detail);
+      setNonce((n) => n + 1);
+    };
     window.addEventListener(OPEN_CHANGE_EVENT, onOpen);
     return () => window.removeEventListener(OPEN_CHANGE_EVENT, onOpen);
   }, []);
@@ -35,11 +39,14 @@ export function ChangeQuickView() {
   }
   return (
     <ChangeDetail
+      key={nonce}
       record={record}
       open
       onOpenChange={(v) => !v && close()}
       projectCode={target.code}
       forceEdit={target.edit}
+      isolated
+      backLabel={target.backLabel}
     />
   );
 }

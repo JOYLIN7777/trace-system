@@ -5,6 +5,9 @@ import * as DialogPrimitive from '@radix-ui/react-dialog';
 import { X } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
+/** 弹框层级：后打开的弹框永远盖住先打开的弹框，关闭后回到上一层 */
+let dialogLayerSeed = 70;
+
 const Dialog = DialogPrimitive.Root;
 const DialogTrigger = DialogPrimitive.Trigger;
 const DialogClose = DialogPrimitive.Close;
@@ -33,6 +36,7 @@ const DialogContent = React.forwardRef<
 >(({ className, children, assistantSafe = false, style, ...props }, ref) => {
   // 助手发起的跳转用 sessionStorage 兜底：即使页面把 ?fromAssistant=1 清掉，弹框也能避让聊天面板
   const [fromAssistantNav] = useState(() => assistantSafe ? false : consumeAssistantNavigation());
+  const [layer] = useState(() => ++dialogLayerSeed);
   const safe = assistantSafe || fromAssistantNav;
   const width = safe ? assistantPanelWidth() : 0;
   const geo = safe ? assistantDialogGeometry(width) : null;
@@ -40,7 +44,7 @@ const DialogContent = React.forwardRef<
     <DialogPrimitive.Portal>
       <DialogOverlay
         className={cn('z-[70]', safe && 'backdrop-blur-none')}
-        style={safe ? assistantOverlayStyle(width) : undefined}
+        style={{ ...(safe ? assistantOverlayStyle(width) : {}), zIndex: layer }}
       />
       <DialogPrimitive.Content
         ref={ref}
@@ -48,7 +52,7 @@ const DialogContent = React.forwardRef<
           'fixed left-1/2 top-1/2 z-[70] w-full max-w-lg -translate-x-1/2 -translate-y-1/2 rounded-xl border bg-card p-6 shadow-popover focus:outline-none',
           className,
         )}
-        style={geo ? { ...style, left: geo.left, maxWidth: geo.maxWidth } : style}
+        style={{ ...(style ?? {}), ...(geo ?? {}), zIndex: layer }}
         onInteractOutside={(e) => {
           // 助手发起的弹框：点击聊天面板或页面不关闭，只由关闭按钮 / 返回按钮关闭
           if (safe) e.preventDefault();

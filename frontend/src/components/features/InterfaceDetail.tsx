@@ -11,6 +11,7 @@ import { Input } from '@/components/ui/input';
 import { canEdit, editBucket } from '@/lib/archiveEdit';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { getProjectScope } from '@/lib/project';
+import { openChangeDialog } from '@/lib/changeDialog';
 import { formatDateTime } from '@/lib/utils';
 import type { ArchiveStatus, ChangeType, FieldDictItem, InterfaceArchive } from '@/types';
 
@@ -96,10 +97,10 @@ export function InterfaceDetail({
   const [searchParams, setSearchParams] = useSearchParams();
   const [showAllChanges, setShowAllChanges] = useState(false);
   if (!record) return null;
-  /** 从变更记录等页面跳转过来时带上的返回标签（location.state.backLabel） */
-  const backLabel = backLabelProp ?? (location.state as { backLabel?: string } | null)?.backLabel;
-  /** 从业务链路等页面跳过来时，关闭弹框直接回原页面，而不是停在目标列表页 */
-  const backOnClose = (location.state as { backOnClose?: boolean } | null)?.backOnClose === true;
+  /** 从变更记录等页面跳转过来时带上的返回标签（location.state.backLabel）；全局弹框只认显式传入 */
+  const backLabel = backLabelProp ?? (syncTabToUrl ? (location.state as { backLabel?: string } | null)?.backLabel : undefined);
+  /** 从业务链路等页面跳过来时，关闭弹框直接回原页面，而不是停在目标列表页；全局弹框不继承页面状态 */
+  const backOnClose = syncTabToUrl && (location.state as { backOnClose?: boolean } | null)?.backOnClose === true;
   const handleOpenChange = (v: boolean) => {
     if (!v && backOnClose) {
       navigate(-1);
@@ -143,7 +144,6 @@ export function InterfaceDetail({
 
   const fields = fieldDict.length > 0 ? fieldDict : record.fields ?? [];
   const scope = projectCode ? getProjectScope(projectCode) : null;
-  const base = projectCode ? `/projects/${projectCode}` : '';
   const linkedChanges = scope
     ? [...scope.changes]
         .filter((c) => c.affectedApis.includes(record.interfaceId))
@@ -326,7 +326,7 @@ export function InterfaceDetail({
                   {linkedChanges.slice(0, showAllChanges ? linkedChanges.length : 20).map((c) => (
                     <button
                       key={c.id}
-                      onClick={() => projectCode && navigate(`${base}/changes?open=${encodeURIComponent(c.changeNo)}`, { state: { backLabel: `返回接口 ${record.interfaceId}` } })}
+                      onClick={() => projectCode && openChangeDialog(projectCode, c.changeNo, false, '返回接口详情')}
                       className="group flex w-full items-start gap-2.5 rounded-lg border bg-card p-3 text-left transition-colors hover:border-primary/40 hover:bg-primary/[0.03]"
                     >
                       <GitCommitHorizontal className="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary" />

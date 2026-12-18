@@ -12,9 +12,13 @@ import { OPEN_INTERFACE_EVENT, type InterfaceDialogDetail } from '@/lib/interfac
  */
 export function InterfaceQuickView() {
   const [target, setTarget] = useState<InterfaceDialogDetail | null>(null);
+  const [nonce, setNonce] = useState(0);
 
   useEffect(() => {
-    const onOpen = (e: Event) => setTarget((e as CustomEvent<InterfaceDialogDetail>).detail);
+    const onOpen = (e: Event) => {
+      setTarget((e as CustomEvent<InterfaceDialogDetail>).detail);
+      setNonce((n) => n + 1);
+    };
     window.addEventListener(OPEN_INTERFACE_EVENT, onOpen);
     return () => window.removeEventListener(OPEN_INTERFACE_EVENT, onOpen);
   }, []);
@@ -45,6 +49,7 @@ export function InterfaceQuickView() {
   }
   return (
     <InterfaceDetail
+      key={nonce}
       record={record}
       fieldDict={[]}
       open

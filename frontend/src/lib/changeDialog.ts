@@ -9,10 +9,12 @@ export interface ChangeDialogDetail {
   changeNo: string;
   /** 是否自动展开"编辑追溯信息"表单（档案巡检深链用） */
   edit?: boolean;
+  /** 上一层返回按钮文案（如「返回环节详情」） */
+  backLabel?: string;
 }
 
-export function openChangeDialog(code: string, changeNo: string, edit = false) {
+export function openChangeDialog(code: string, changeNo: string, edit = false, backLabel?: string) {
   window.dispatchEvent(new CustomEvent<ChangeDialogDetail>(OPEN_CHANGE_EVENT, {
-    detail: { code, changeNo, edit },
+    detail: { code, changeNo, edit, backLabel },
   }));
 }
