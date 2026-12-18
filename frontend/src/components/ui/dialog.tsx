@@ -1,5 +1,6 @@
 import * as React from 'react';
-import { assistantDialogShift, assistantOverlayStyle, assistantPanelWidth } from '@/lib/assistantLayout';
+import { assistantDialogGeometry, assistantOverlayStyle, assistantPanelWidth, consumeAssistantNavigation } from '@/lib/assistantLayout';
+import { useState } from 'react';
 import * as DialogPrimitive from '@radix-ui/react-dialog';
 import { X } from 'lucide-react';
 import { cn } from '@/lib/utils';
@@ -30,12 +31,16 @@ const DialogContent = React.forwardRef<
   React.ElementRef<typeof DialogPrimitive.Content>,
   React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content> & { assistantSafe?: boolean }
 >(({ className, children, assistantSafe = false, style, ...props }, ref) => {
-  const width = assistantSafe ? assistantPanelWidth() : 0;
+  // 助手发起的跳转用 sessionStorage 兜底：即使页面把 ?fromAssistant=1 清掉，弹框也能避让聊天面板
+  const [fromAssistantNav] = useState(() => assistantSafe ? false : consumeAssistantNavigation());
+  const safe = assistantSafe || fromAssistantNav;
+  const width = safe ? assistantPanelWidth() : 0;
+  const geo = safe ? assistantDialogGeometry(width) : null;
   return (
     <DialogPrimitive.Portal>
       <DialogOverlay
-        className={cn('z-[70]', assistantSafe && 'backdrop-blur-none')}
-        style={assistantSafe ? assistantOverlayStyle(width) : undefined}
+        className={cn('z-[70]', safe && 'backdrop-blur-none')}
+        style={safe ? assistantOverlayStyle(width) : undefined}
       />
       <DialogPrimitive.Content
         ref={ref}
@@ -43,7 +48,7 @@ const DialogContent = React.forwardRef<
           'fixed left-1/2 top-1/2 z-[70] w-full max-w-lg -translate-x-1/2 -translate-y-1/2 rounded-xl border bg-card p-6 shadow-popover focus:outline-none',
           className,
         )}
-        style={assistantSafe ? { ...style, left: `calc(50% - ${assistantDialogShift(width)}px)` } : style}
+        style={geo ? { ...style, left: geo.left, maxWidth: geo.maxWidth } : style}
         {...props}
       >
         {children}

@@ -4,6 +4,7 @@ import { Sidebar } from '@/components/layout/Sidebar';
 import { ProjectHeader } from '@/components/layout/ProjectHeader';
 import { AiAssistant } from '@/components/features/AiAssistant';
 import { InterfaceQuickView } from '@/components/features/InterfaceQuickView';
+import { ChangeQuickView } from '@/components/features/ChangeQuickView';
 import { DataTableManager } from '@/components/features/DataTableManager';
 import { parseProjectCodeFromPath } from '@/lib/project';
 import { getToken } from '@/lib/auth';
@@ -16,7 +17,7 @@ import { cn } from '@/lib/utils';
  * 应用外壳（统一版式）：
  * - 左侧：页面树侧栏（项目内为项目导航；项目列表页为全部项目导航）
  * - 中间：顶栏（面包屑 + 搜索 + 问助手 + 用户菜单）+ 主内容区（独立滚动，overscroll-contain）
- * - 右侧：知识助手固定面板（打开时占据右侧列，页面内容被压缩向左挤，左侧栏自动收起）
+ * - 右侧：知识助手固定面板（打开时占据右侧列，页面内容被压缩向左挤，左侧栏保持原状）
  * 滚动只作用于鼠标所在区域：主内容区 / 助手面板 / 弹框内容各自独立滚动，不互相穿透。
  */
 
@@ -24,24 +25,6 @@ export function AppShell() {
   const location = useLocation();
   const code = parseProjectCodeFromPath(location.pathname);
   const aiOpen = useUIStore((s) => s.aiOpen);
-  const sidebarCollapsed = useUIStore((s) => s.sidebarCollapsed);
-  const setSidebarCollapsed = useUIStore((s) => s.setSidebarCollapsed);
-  /** 打开助手前侧栏的折叠状态：打开助手时自动收起左侧栏，关闭助手时恢复 */
-  const prevCollapsedRef = useRef<boolean | null>(null);
-
-  useEffect(() => {
-    if (aiOpen) {
-      if (prevCollapsedRef.current === null) {
-        prevCollapsedRef.current = sidebarCollapsed;
-        if (!sidebarCollapsed) setSidebarCollapsed(true);
-      }
-    } else if (prevCollapsedRef.current !== null) {
-      if (!prevCollapsedRef.current) setSidebarCollapsed(false);
-      prevCollapsedRef.current = null;
-    }
-    // 仅在助手开关变化时触发；不监听 sidebarCollapsed，避免用户手动展开侧栏时被强行收起
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [aiOpen]);
 
   // 切换项目/页面时主内容区回到顶部
   const mainRef = useRef<HTMLElement>(null);
@@ -102,6 +85,7 @@ export function AppShell() {
           {/* 助手始终挂载（收起时 hidden），正在进行的回答不会因收起/展开而中断 */}
           <AiAssistant code={code} />
           <InterfaceQuickView />
+          <ChangeQuickView />
           <DataTableManager code={code} />
         </div>
       </div>

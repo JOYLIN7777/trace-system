@@ -1,15 +1,21 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
   CheckCircle2, Circle, Clock, ArrowRight, RotateCcw,
-  GitCommitHorizontal, Network, Scale,
+  GitCommitHorizontal, Network, Scale, Pencil, Trash2, Plus, Loader2,
 } from 'lucide-react';
 import { Card } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import {
+  Dialog, DialogContent, DialogHeader, DialogTitle,
+} from '@/components/ui/dialog';
 import { WikiPage, WikiSection, WikiEmpty } from '@/components/wiki/WikiPage';
 import { useUIStore } from '@/stores/ui';
 import { getProjectScope } from '@/lib/project';
+import { canEdit, editProject } from '@/lib/archiveEdit';
+import { PROJECTS_CHANGED_EVENT } from '@/lib/projectStore';
 import { cn } from '@/lib/utils';
 import { openInterfaceDialog, parseInterfaceLink } from '@/lib/interfaceDialog';
 
@@ -18,7 +24,60 @@ export default function ProjectGuide() {
   const { code } = useParams<{ code: string }>();
   const navigate = useNavigate();
   const { guideDone, toggleGuideDone, resetGuide } = useUIStore();
-  const scope = useMemo(() => getProjectScope(code), [code]);
+  const [version, setVersion] = useState(0);
+  const scope = useMemo(() => getProjectScope(code), [code, version]);
+  const [editing, setEditing] = useState<number | 'new' | null>(null);
+  const [draft, setDraft] = useState({ question: '', answer: '' });
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    const refresh = () => setVersion((v) => v + 1);
+    window.addEventListener(PROJECTS_CHANGED_EVENT, refresh);
+    return () => window.removeEventListener(PROJECTS_CHANGED_EVENT, refresh);
+  }, []);
+
+  function openEditor(idx?: number) {
+    const list = scope?.selfChecks ?? [];
+    if (typeof idx === 'number') {
+      setEditing(idx);
+      setDraft({ question: list[idx].question, answer: list[idx].answer });
+    } else {
+      setEditing('new');
+      setDraft({ question: '', answer: '' });
+    }
+  }
+
+  async function saveCheck() {
+    if (!code || !draft.question.trim()) return;
+    setSaving(true);
+    try {
+      await editProject(code, (cur) => {
+        const list = cur.selfChecks ?? [];
+        if (editing === 'new') {
+          return { selfChecks: [...list, { id: `SC-${Date.now()}`, question: draft.question, answer: draft.answer }] };
+        }
+        return {
+          selfChecks: list.map((it, i) => (i === editing ? { ...it, question: draft.question, answer: draft.answer } : it)),
+        };
+      }, '自检项已保存');
+      setEditing(null);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function deleteCheck(idx: number) {
+    if (!code || !window.confirm('确定删除这道自测题？')) return;
+    setSaving(true);
+    try {
+      await editProject(code, (cur) => ({
+        selfChecks: (cur.selfChecks ?? []).filter((_, i) => i !== idx),
+      }), '自检项已删除');
+      setEditing(null);
+    } finally {
+      setSaving(false);
+    }
+  }
 
   if (!scope || !code) {
     return (
@@ -172,12 +231,17 @@ export default function ProjectGuide() {
       <WikiSection
         id="selfcheck"
         title="自测验收"
-        hint={selfChecks.length > 0 ? `${selfChecks.length} 道题 · 不看资料答得上来就说明可以独立接手` : '该项目暂无自测题，可在「档案巡检」由管理员一键补齐'}
+        hint={selfChecks.length > 0 ? `${selfChecks.length} 道题 · 不看资料答得上来就说明可以独立接手` : '该项目暂无自测题，可由管理员直接添加'}
+        extra={canEdit() ? (
+          <Button size="sm" className="h-7 gap-1 text-[11px]" onClick={() => openEditor()}>
+            <Plus className="h-3 w-3" /> 编辑自检项
+          </Button>
+        ) : undefined}
       >
         {selfChecks.length === 0 ? (
           <WikiEmpty
             title="该项目还没有自测题"
-            hint="管理员可在「档案巡检 → 一键补齐」按核心接口、变更、模块与运维手册自动生成自测题（附答案与依据编号）。"
+            hint="管理员可点右上角「编辑自检项」新增题目（附答案与依据编号），或在「档案巡检 → 一键补齐」按真实档案自动生成。"
           />
         ) : (
           <ol className="space-y-4">
@@ -188,7 +252,27 @@ export default function ProjectGuide() {
                     {idx + 1}
                   </span>
                   <div className="min-w-0 flex-1">
-                    <h3 className="text-[15px] font-semibold leading-6">{item.question}</h3>
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <h3 className="text-[15px] font-semibold leading-6">{item.question}</h3>
+                      {canEdit() && (
+                        <div className="flex shrink-0 gap-1">
+                          <button
+                            onClick={() => openEditor(idx)}
+                            title="编辑自检项"
+                            className="rounded p-1 text-muted-foreground/60 transition-colors hover:bg-muted hover:text-primary"
+                          >
+                            <Pencil className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            onClick={() => void deleteCheck(idx)}
+                            title="删除自检项"
+                            className="rounded p-1 text-muted-foreground/60 transition-colors hover:bg-muted hover:text-destructive"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      )}
+                    </div>
                     <div className="mt-3 rounded-xl border-l-[3px] border-primary/40 bg-muted/40 px-4 py-3 text-[13px] leading-7 text-muted-foreground">
                       {item.answer}
                     </div>
@@ -218,6 +302,41 @@ export default function ProjectGuide() {
           </ol>
         )}
       </WikiSection>
+
+      {/* 新增/编辑自检项弹框（管理员） */}
+      <Dialog open={editing !== null} onOpenChange={(v) => !v && setEditing(null)}>
+        <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle>{editing === 'new' ? '新增自检项' : '编辑自检项'}</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-3 py-1">
+            <div>
+              <label className="mb-1 block text-xs font-medium">问题</label>
+              <Input
+                value={draft.question}
+                onChange={(e) => setDraft({ ...draft, question: e.target.value })}
+                placeholder="如：一次订单创建请求经过哪些模块？"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium">答案</label>
+              <textarea
+                value={draft.answer}
+                onChange={(e) => setDraft({ ...draft, answer: e.target.value })}
+                rows={8}
+                placeholder="参考答案要点"
+                className="w-full rounded-md border bg-background px-2.5 py-2 text-xs leading-6"
+              />
+            </div>
+          </div>
+          <div className="flex justify-end gap-2 border-t pt-3">
+            <Button variant="outline" size="sm" onClick={() => setEditing(null)}>取消</Button>
+            <Button size="sm" disabled={saving || !draft.question.trim()} onClick={() => void saveCheck()}>
+              {saving ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : null} 保存
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
     </WikiPage>
   );
 }

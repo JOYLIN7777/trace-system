@@ -534,7 +534,10 @@ export async function executeTool(name: string, rawArgs: Record<string, unknown>
       const locator = args.open ? String(args.open) : topic;
       return {
         ok: true,
-        summary: `${ctx.autoNavigate ? '已切换页面' : '已生成链接'}：${page.label}${locator ? ` · ${locator}` : ''}`,
+        // 明确告诉模型是否真的跳转了：autoNavigate 关闭时只生成链接，禁止说"已打开"
+        summary: ctx.autoNavigate
+          ? `已在主内容区真实打开页面：${page.label}${locator ? ` · ${locator}` : ''}`
+          : `仅生成了页面链接，未自动跳转（用户当前关闭了自动跳转）：${page.label}${locator ? ` · ${locator}` : ''}。回答里只能说"可打开此链接"，不得说"已打开"。`,
         link: { label: `${page.label}${locator ? ` ${locator}` : ''}`, to },
         content: JSON.stringify({
           opened: to,

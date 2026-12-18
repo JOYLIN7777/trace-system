@@ -12,11 +12,13 @@ export interface InterfaceDialogDetail {
   onClose?: () => void;
   /** 由智能助手发起：弹框左移、非模态，不遮挡聊天面板 */
   fromAssistant?: boolean;
+  /** 初始页签（如字段字典缺口直达 fields） */
+  tab?: string;
 }
 
-export function openInterfaceDialog(code: string, interfaceId: string, backLabel?: string, onClose?: () => void, fromAssistant = false) {
+export function openInterfaceDialog(code: string, interfaceId: string, backLabel?: string, onClose?: () => void, fromAssistant = false, tab?: string) {
   window.dispatchEvent(new CustomEvent<InterfaceDialogDetail>(OPEN_INTERFACE_EVENT, {
-    detail: { code, interfaceId, backLabel, onClose, fromAssistant },
+    detail: { code, interfaceId, backLabel, onClose, fromAssistant, tab },
   }));
 }
 

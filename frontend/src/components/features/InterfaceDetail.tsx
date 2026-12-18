@@ -1,11 +1,14 @@
 import { useState } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { Panel, PanelGroup, PanelResizeHandle } from 'react-resizable-panels';
-import { ArrowLeft, ArrowRightLeft, ChevronDown, ChevronUp, Database, User, FileText, FileCode2, GitCommitHorizontal, ChevronRight, Clock } from 'lucide-react';
+import { ArrowLeft, ArrowRightLeft, ChevronDown, ChevronUp, Database, User, FileText, FileCode2, GitCommitHorizontal, ChevronRight, Clock, Pencil, Plus, Trash2, Loader2 } from 'lucide-react';
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription,
 } from '@/components/ui/dialog';
 import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { canEdit, editBucket } from '@/lib/archiveEdit';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { getProjectScope } from '@/lib/project';
 import { formatDateTime } from '@/lib/utils';
@@ -68,6 +71,7 @@ export function InterfaceDetail({
   backLabel: backLabelProp,
   onBack,
   assistantSafe = false,
+  initialTab,
 }: {
   record: InterfaceArchive | null;
   fieldDict: FieldDictItem[];
@@ -79,8 +83,14 @@ export function InterfaceDetail({
   backLabel?: string;
   onBack?: () => void;
   assistantSafe?: boolean;
+  /** 全局弹框指定初始页签（如字段字典缺口直达 fields） */
+  initialTab?: string;
 }) {
-  const [localTab, setLocalTab] = useState('business');
+  const [localTab, setLocalTab] = useState(initialTab && INTERFACE_TABS.includes(initialTab) ? initialTab : 'business');
+  // 字段字典编辑（管理员）
+  const [fieldEdit, setFieldEdit] = useState(false);
+  const [fieldDraft, setFieldDraft] = useState<FieldDictItem[]>([]);
+  const [fieldSaving, setFieldSaving] = useState(false);
   const navigate = useNavigate();
   const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -97,6 +107,21 @@ export function InterfaceDetail({
     }
     onOpenChange(v);
   };
+  /** 保存字段字典到接口档案（管理员） */
+  async function saveFields() {
+    if (!projectCode) return;
+    setFieldSaving(true);
+    try {
+      const cleaned = fieldDraft.filter((f) => f.name.trim());
+      await editBucket(projectCode, 'interfaces', (arr) =>
+        (arr as InterfaceArchive[]).map((a) => a.interfaceId === record!.interfaceId ? { ...a, fields: cleaned } : a),
+      '字段字典已保存');
+      setFieldEdit(false);
+    } finally {
+      setFieldSaving(false);
+    }
+  }
+
   /** 当前页签写入 URL（?tab=changes）：跳到关联变更后点返回，可回到原来的「关联变更」页签 */
   const tabParam = syncTabToUrl ? (searchParams.get('tab') ?? '') : localTab;
   const activeTab = INTERFACE_TABS.includes(tabParam) ? tabParam : 'business';
@@ -228,9 +253,40 @@ export function InterfaceDetail({
             </TabsContent>
 
             <TabsContent value="fields" className="mt-5">
-              {fields.length === 0 ? (
+              {canEdit() && projectCode && (
+                <div className="mb-3 flex justify-end">
+                  {fieldEdit ? (
+                    <>
+                      <Button size="sm" variant="outline" className="mr-2 h-8" onClick={() => setFieldEdit(false)}>取消</Button>
+                      <Button size="sm" disabled={fieldSaving} className="h-8" onClick={() => void saveFields()}>
+                        {fieldSaving ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : null} 保存字段字典
+                      </Button>
+                    </>
+                  ) : (
+                    <Button size="sm" variant="outline" className="h-8 gap-1.5" onClick={() => { setFieldDraft(fields.map((f) => ({ ...f }))); setFieldEdit(true); }}>
+                      <Pencil className="h-3 w-3" /> 编辑字段字典
+                    </Button>
+                  )}
+                </div>
+              )}
+              {fieldEdit && (
+                <div className="mb-3 space-y-2 rounded-md border border-primary/20 bg-primary/[0.03] p-3">
+                  {fieldDraft.map((f, idx) => (
+                    <div key={idx} className="flex items-center gap-2">
+                      <Input value={f.name} onChange={(e) => setFieldDraft((d) => d.map((x, i) => i === idx ? { ...x, name: e.target.value } : x))} placeholder="字段名" className="h-8 font-mono text-xs" />
+                      <Input value={f.type} onChange={(e) => setFieldDraft((d) => d.map((x, i) => i === idx ? { ...x, type: e.target.value } : x))} placeholder="类型" className="h-8 font-mono text-xs" />
+                      <Input value={f.description ?? ''} onChange={(e) => setFieldDraft((d) => d.map((x, i) => i === idx ? { ...x, description: e.target.value } : x))} placeholder="说明" className="h-8 text-xs" />
+                      <button onClick={() => setFieldDraft((d) => d.filter((_, i) => i !== idx))} className="shrink-0 rounded p-1 text-muted-foreground hover:text-destructive" title="删除"><Trash2 className="h-3.5 w-3.5" /></button>
+                    </div>
+                  ))}
+                  <Button size="sm" variant="ghost" className="h-7 gap-1 text-[11px]" onClick={() => setFieldDraft((d) => [...d, { name: '', type: '', required: false, description: '' }])}>
+                    <Plus className="h-3 w-3" /> 添加字段
+                  </Button>
+                </div>
+              )}
+              {fields.length === 0 && !fieldEdit ? (
                 <div className="rounded-md border border-dashed p-6 text-center text-xs leading-5 text-muted-foreground">
-                  该接口暂未登记字段字典（源码中未解析到显式参数，或为无参接口）。
+                  该接口暂未登记字段字典。
                 </div>
               ) : (
                 <div className="overflow-hidden rounded-md border">

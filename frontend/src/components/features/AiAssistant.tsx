@@ -30,6 +30,7 @@ import {
 import { AGENT_PAGES } from '@/lib/agentTools';
 import { refreshToolPermissions } from '@/lib/toolPermissions';
 import { openInterfaceDialog, parseInterfaceLink } from '@/lib/interfaceDialog';
+import { markAssistantNavigation } from '@/lib/assistantLayout';
 import { linkifySourceRefs, buildSourceRoute, sourceRefLabel, type SourceCitation } from '@/lib/sourceRefs';
 import { buildQuickQuestionPool, pickQuickQuestions } from '@/lib/quickQuestions';
 import { suggestFollowUps, isFollowUpQuestion, stripFollowUpBlock, parseFollowUps } from '@/lib/followUps';
@@ -358,7 +359,7 @@ function tryLocalNavigate(text: string, currentCode: string | null): { label: st
 }
 
 /**
- * 知识助手：固定在右侧的常驻面板（打开时自动收起左侧导航，把主内容区让出来）。
+ * 知识助手：固定在右侧的常驻面板（打开时占用右侧一列，左侧导航保持原状）。
  * - 跳转页面时面板保持打开，可一边看页面一边追问
  * - 详情与设置改为居中弹框，不再遮挡助手面板
  * - 已配置大模型：真实 function-calling 智能体（工具调用 + 页面联动）；未配置：本地检索 + 本地跳转
@@ -577,6 +578,7 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
   }
 
   function goLink(link: { label: string; to: string }) {
+    markAssistantNavigation();
     const detail = parseInterfaceLink(link.to);
     if (detail) {
       openInterfaceDialog(detail.code, detail.interfaceId, undefined, undefined, true);
@@ -813,7 +815,7 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
           {
             id: `a-${Date.now()}`,
             role: 'assistant',
-            text: `已为你打开「${nav.label}」页面（主内容区已切换，右侧助手面板保持打开）。配置大模型后我还能结合档案内容回答你的问题，并自动判断该去哪个页面。`,
+            text: `已为你打开「${nav.label}」页面。`,
             mode: 'navigate',
             links: [nav],
             createdAt: Date.now(),
@@ -1053,7 +1055,7 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
               // ignore
             }
           }}
-          title="拖动调整助手宽度（双击恢复默认）"
+          title="拖动调整宽度，双击恢复默认"
           className="group absolute inset-y-0 left-0 z-20 w-2 cursor-col-resize"
         >
           <div className="mx-auto h-full w-[3px] bg-transparent transition-colors group-hover:bg-primary/50 group-active:bg-primary" />
@@ -1072,40 +1074,47 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
                 </Badge>
               </div>
               {configured ? (
-                <div className="relative mt-0.5">
+                <div className="relative mt-1">
                   <button
                     onClick={() => enabledModels.length > 1 && setModelMenuOpen((v) => !v)}
                     disabled={enabledModels.length <= 1}
-                    title={enabledModels.length > 1 ? '点击切换模型' : '当前模型（由管理员在智能体设置中维护）'}
-                    className="inline-flex max-w-full items-center gap-1 text-[11px] text-muted-foreground transition-colors hover:text-foreground disabled:cursor-default disabled:hover:text-muted-foreground"
+                    title={enabledModels.length > 1 ? '切换模型' : '当前模型'}
+                    className={cn(
+                      'inline-flex max-w-full items-center gap-1.5 rounded-md border border-input bg-muted/60 px-2 py-0.5 text-[11px] font-medium text-foreground shadow-sm transition-colors',
+                      enabledModels.length > 1
+                        ? 'hover:border-primary/50 hover:bg-muted'
+                        : 'cursor-default',
+                    )}
                   >
                     <span className="truncate">
                       {PROVIDERS[config.provider]?.label ?? config.provider} · {config.modelName ?? config.model}
                     </span>
                     {enabledModels.length > 1 && (
-                      <ChevronDown className={cn('h-3 w-3 shrink-0 transition-transform', modelMenuOpen && 'rotate-180')} />
+                      <ChevronDown className={cn('h-3 w-3 shrink-0 text-muted-foreground transition-transform', modelMenuOpen && 'rotate-180')} />
                     )}
                   </button>
                   {modelMenuOpen && enabledModels.length > 1 && (
-                    <div className="absolute left-0 top-full z-30 mt-1 w-60 overflow-hidden rounded-lg border bg-card p-1 shadow-lg">
-                      <div className="px-2 py-1 text-[10px] text-muted-foreground">选择模型（仅显示已启用）</div>
-                      {enabledModels.map((m) => (
-                        <button
-                          key={m.id}
-                          onClick={() => pickModel(m.id)}
-                          className={cn(
-                            'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[11px] transition-colors hover:bg-muted',
-                            m.id === config.modelId ? 'text-primary' : 'text-foreground',
-                          )}
-                        >
-                          <span className="min-w-0 flex-1 truncate">
-                            {m.name || m.model}
-                            <span className="ml-1 text-[10px] text-muted-foreground">{m.model}</span>
-                          </span>
-                          {m.id === config.modelId && <Check className="h-3 w-3 shrink-0" />}
-                        </button>
-                      ))}
-                    </div>
+                    <>
+                      <div className="fixed inset-0 z-20" onClick={() => setModelMenuOpen(false)} />
+                      <div className="absolute left-0 top-full z-30 mt-1 w-64 overflow-hidden rounded-lg border bg-card p-1 shadow-popover">
+                        {enabledModels.map((m) => (
+                          <button
+                            key={m.id}
+                            onClick={() => pickModel(m.id)}
+                            className={cn(
+                              'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[12px] transition-colors hover:bg-muted',
+                              m.id === config.modelId ? 'bg-primary/5 text-primary' : 'text-foreground',
+                            )}
+                          >
+                            <span className="min-w-0 flex-1">
+                              <span className="block truncate font-medium">{m.name || m.model}</span>
+                              <span className="block truncate font-mono text-[10px] text-muted-foreground">{m.model}</span>
+                            </span>
+                            {m.id === config.modelId && <Check className="h-3.5 w-3.5 shrink-0" />}
+                          </button>
+                        ))}
+                      </div>
+                    </>
                   )}
                 </div>
               ) : (
@@ -1125,7 +1134,7 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
               </button>
               <button
                 onClick={newChat}
-                title="新对话（新建会话，历史记录保留在服务端）"
+                title="新对话"
                 className="flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
               >
                 <MessageSquarePlus className="h-3.5 w-3.5" />

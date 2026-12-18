@@ -1,11 +1,17 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { ArrowRight, ChevronRight, GitCommitHorizontal, Network, Workflow } from 'lucide-react';
+import { ArrowRight, ChevronRight, GitCommitHorizontal, Network, Workflow, Plus, Pencil, Trash2, Loader2 } from 'lucide-react';
 import { Card } from '@/components/ui/card';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { WikiPage, WikiEmpty } from '@/components/wiki/WikiPage';
 import { getProjectScope } from '@/lib/project';
+import { canEdit, editBucket } from '@/lib/archiveEdit';
+import { PROJECTS_CHANGED_EVENT } from '@/lib/projectStore';
 import { openInterfaceDialog } from '@/lib/interfaceDialog';
 import { formatDateTime, cn } from '@/lib/utils';
+import type { BusinessFlow } from '@/types';
 
 /** 从环节名推断阶段标签，只用于快速定位，不改变档案本身 */
 export function inferStage(label: string, index: number, total: number): string {
@@ -41,8 +47,16 @@ export default function ProjectFlows() {
   const { code } = useParams<{ code: string }>();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
-  const scope = useMemo(() => getProjectScope(code), [code]);
+  const [version, setVersion] = useState(0);
+  const scope = useMemo(() => getProjectScope(code), [code, version]);
   const [active, setActive] = useState<string | null>(null);
+  const [editing, setEditing] = useState<BusinessFlow | 'new' | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [draft, setDraft] = useState({
+    name: '',
+    summary: '',
+    steps: [{ label: '', desc: '', interfaceId: '', changeNo: '' }] as Array<{ label: string; desc: string; interfaceId: string; changeNo: string }>,
+  });
   const openFlow = searchParams.get('open') ?? '';
 
   // 从智能助手/检索结果带 ?open=链路ID 进入时，滚动定位到该链路
@@ -53,6 +67,72 @@ export default function ProjectFlows() {
     }, 120);
     return () => window.clearTimeout(timer);
   }, [openFlow]);
+
+  // 档案被管理员编辑后广播刷新事件，重新拉取 scope
+  useEffect(() => {
+    const refresh = () => setVersion((v) => v + 1);
+    window.addEventListener(PROJECTS_CHANGED_EVENT, refresh);
+    return () => window.removeEventListener(PROJECTS_CHANGED_EVENT, refresh);
+  }, []);
+
+  function openEditor(flow?: BusinessFlow) {
+    if (flow) {
+      setEditing(flow);
+      setDraft({
+        name: flow.name,
+        summary: flow.summary,
+        steps: flow.steps.length
+          ? flow.steps.map((s) => ({ label: s.label, desc: s.desc, interfaceId: s.interfaceId ?? '', changeNo: s.changeNo ?? '' }))
+          : [{ label: '', desc: '', interfaceId: '', changeNo: '' }],
+      });
+    } else {
+      setEditing('new');
+      setDraft({ name: '', summary: '', steps: [{ label: '', desc: '', interfaceId: '', changeNo: '' }] });
+    }
+  }
+
+  async function saveFlow() {
+    if (!code || !draft.name.trim() || !draft.steps.some((s) => s.label.trim())) return;
+    setSaving(true);
+    try {
+      await editBucket(code, 'flows', (arr) => {
+        const list = arr as BusinessFlow[];
+        const steps = draft.steps
+          .filter((s) => s.label.trim())
+          .map((s) => ({
+            label: s.label.trim(),
+            desc: s.desc.trim(),
+            interfaceId: s.interfaceId.trim() || undefined,
+            changeNo: s.changeNo.trim() || undefined,
+          }));
+        if (editing === 'new') {
+          return [...list, { id: `flow-${Date.now()}`, projectCode: code, name: draft.name.trim(), summary: draft.summary.trim(), steps }];
+        }
+        const cur = editing as BusinessFlow;
+        return list.map((f) => f.id === cur.id
+          ? { ...f, name: draft.name.trim(), summary: draft.summary.trim(), steps } : f);
+      }, '业务链路已保存');
+      setEditing(null);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function deleteFlow(id: string) {
+    if (!code || !window.confirm('确定删除这条业务链路？')) return;
+    setSaving(true);
+    try {
+      await editBucket(code, 'flows', (arr) => (arr as BusinessFlow[]).filter((f) => f.id !== id), '业务链路已删除');
+      setActive(null);
+      setEditing(null);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  function patchStep(index: number, patch: Partial<{ label: string; desc: string; interfaceId: string; changeNo: string }>) {
+    setDraft((d) => ({ ...d, steps: d.steps.map((s, i) => i === index ? { ...s, ...patch } : s) }));
+  }
 
   if (!scope || !code) {
     return (
@@ -83,6 +163,13 @@ export default function ProjectFlows() {
       meta={<span>{flows.length} 条链路</span>}
       toc={toc}
     >
+      {canEdit() && (
+        <div className="mb-4 flex justify-end">
+          <Button size="sm" className="h-8 gap-1" onClick={() => openEditor()}>
+            <Plus className="h-3.5 w-3.5" /> 新增链路
+          </Button>
+        </div>
+      )}
       {flows.length === 0 ? (
         <WikiEmpty
           title="还没有登记业务链路"
@@ -112,6 +199,25 @@ export default function ProjectFlows() {
                     </span>
                     <h2 className="text-[15px] font-semibold">{flow.name}</h2>
                     <span className="text-[11px] text-muted-foreground">{total} 个环节</span>
+                    {canEdit() && (
+                      <span className="ml-auto inline-flex items-center gap-1">
+                        <button
+                          onClick={() => openEditor(flow)}
+                          className="rounded p-1.5 text-muted-foreground/60 transition-colors hover:bg-muted hover:text-primary"
+                          title="编辑链路"
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          onClick={() => void deleteFlow(flow.id)}
+                          disabled={saving}
+                          className="rounded p-1.5 text-muted-foreground/60 transition-colors hover:bg-muted hover:text-destructive"
+                          title="删除链路"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </span>
+                    )}
                   </div>
                   <p className="mt-2 text-[13px] leading-6 text-muted-foreground">{flow.summary}</p>
                   <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-muted-foreground">
@@ -244,6 +350,73 @@ export default function ProjectFlows() {
           打开接口档案 <ArrowRight className="h-3 w-3" />
         </button>
       </div>
+
+      {/* 新增/编辑链路弹框（管理员） */}
+      <Dialog open={!!editing} onOpenChange={(v) => !v && setEditing(null)}>
+        <DialogContent className="flex max-h-[88vh] w-[94vw] max-w-2xl flex-col gap-0 overflow-hidden rounded-2xl p-0">
+          <DialogHeader className="shrink-0 border-b p-5 pb-4">
+            <DialogTitle>{editing === 'new' ? '新增业务链路' : '编辑业务链路'}</DialogTitle>
+          </DialogHeader>
+          <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-5">
+            <div>
+              <label className="mb-1 block text-xs font-medium">链路名称</label>
+              <Input value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} placeholder="如：文档问答主链路" />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium">一句话说明</label>
+              <textarea
+                value={draft.summary}
+                onChange={(e) => setDraft({ ...draft, summary: e.target.value })}
+                rows={2}
+                placeholder="用一句话讲清这条链路做什么"
+                className="w-full rounded-md border bg-background px-2.5 py-2 text-xs"
+              />
+            </div>
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <label className="text-xs font-medium">环节（按顺序）</label>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="h-7 gap-1 text-[11px]"
+                  onClick={() => setDraft((d) => ({ ...d, steps: [...d.steps, { label: '', desc: '', interfaceId: '', changeNo: '' }] }))}
+                >
+                  <Plus className="h-3 w-3" /> 添加环节
+                </Button>
+              </div>
+              {draft.steps.map((s, i) => (
+                <div key={i} className="space-y-2 rounded-lg border bg-muted/20 p-3">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-semibold text-primary">环节 {i + 1}</span>
+                    <button
+                      onClick={() => setDraft((d) => ({ ...d, steps: d.steps.filter((_, j) => j !== i) }))}
+                      className="text-[11px] text-muted-foreground hover:text-destructive"
+                    >
+                      删除环节
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-3 gap-2">
+                    <Input value={s.label} onChange={(e) => patchStep(i, { label: e.target.value })} placeholder="环节名称" className="h-8 text-xs" />
+                    <Input value={s.interfaceId} onChange={(e) => patchStep(i, { interfaceId: e.target.value })} placeholder="关联接口ID" className="h-8 font-mono text-xs" />
+                    <Input value={s.changeNo} onChange={(e) => patchStep(i, { changeNo: e.target.value })} placeholder="关联变更号" className="h-8 font-mono text-xs" />
+                  </div>
+                  <Input value={s.desc} onChange={(e) => patchStep(i, { desc: e.target.value })} placeholder="环节说明：做什么、产出什么" className="h-8 text-xs" />
+                </div>
+              ))}
+            </div>
+          </div>
+          <div className="flex justify-end gap-2 border-t px-5 py-3">
+            <Button variant="outline" size="sm" onClick={() => setEditing(null)}>取消</Button>
+            <Button
+              size="sm"
+              disabled={saving || !draft.name.trim() || !draft.steps.some((s) => s.label.trim())}
+              onClick={() => void saveFlow()}
+            >
+              {saving ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : null} 保存
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
     </WikiPage>
   );
 }

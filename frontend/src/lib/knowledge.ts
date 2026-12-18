@@ -779,7 +779,9 @@ export function runInspection(projectCode?: string): InspectionFinding[] {
         detail: noChangeLinkAtAll
           ? `已有 ${changes.length} 条变更记录，但都没有登记 affectedApis（受影响接口），因此全部 ${apisWithoutChange.length} 个接口都查不到关联变更。可在变更记录里补填受影响接口，或让智能体按变更摘要与提交文件补全关联。`
           : `${apisWithoutChange.slice(0, 10).map((a) => `${a.interfaceId} ${a.name}`).join('、')}${apisWithoutChange.length > 10 ? ` 等 ${apisWithoutChange.length} 个` : ''}。可能是确实未改动过，也可能是变更登记时漏填了受影响接口。`,
-        route: `${base}/changes`,
+        route: changes.length > 0
+          ? `${base}/changes?open=${encodeURIComponent(changes[0].changeNo)}&edit=1`
+          : `${base}/changes`,
       });
     }
 
@@ -792,7 +794,7 @@ export function runInspection(projectCode?: string): InspectionFinding[] {
         category: '接口与变更',
         title: `「${p.projectName}」${changesWithoutReviewer.length}条变更缺少评审人`,
         detail: `${changesWithoutReviewer.slice(0, 8).map((c) => c.changeNo).join('、')}${changesWithoutReviewer.length > 8 ? ` 等 ${changesWithoutReviewer.length} 条` : ''}。按生产机制，变更发布前必须有评审人把关。`,
-        route: `${base}/changes`,
+        route: `${base}/changes?open=${encodeURIComponent(changesWithoutReviewer[0].changeNo)}&edit=1`,
       });
     }
 
@@ -805,7 +807,7 @@ export function runInspection(projectCode?: string): InspectionFinding[] {
         category: '接口与变更',
         title: `「${p.projectName}」${changesWithoutNotes.length}条变更未登记注意事项与已知坑`,
         detail: changesWithoutNotes.slice(0, 10).map((c) => c.changeNo).join('、') + (changesWithoutNotes.length > 10 ? ' 等' : ''),
-        route: `${base}/changes`,
+        route: `${base}/changes?open=${encodeURIComponent(changesWithoutNotes[0].changeNo)}&edit=1`,
       });
     }
 
@@ -818,7 +820,7 @@ export function runInspection(projectCode?: string): InspectionFinding[] {
         category: '字段字典',
         title: `「${p.projectName}」${apisWithoutFields.length}/${interfaces.length}个接口还没有字段字典`,
         detail: `以下接口还没有字段字典：${apisWithoutFields.slice(0, 10).map((a) => a.interfaceId).join('、')}${apisWithoutFields.length > 10 ? ' 等' : ''}。`,
-        route: `${base}/interfaces`,
+        route: `${base}/interfaces?open=${encodeURIComponent(apisWithoutFields[0].interfaceId)}&tab=fields`,
       });
     }
 

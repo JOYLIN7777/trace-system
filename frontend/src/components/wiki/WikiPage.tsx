@@ -13,14 +13,20 @@ function useActiveSection(ids: string[], forcedId: string): string {
   useEffect(() => {
     if (ids.length === 0) return;
     const onScroll = () => {
-      let current = ids[0];
-      for (const id of ids) {
-        const el = document.getElementById(id);
-        // 章节带 scroll-mt-24（96px），锚点跳转后 top 约在 96~140 之间；
-        // 阈值放宽到 160，避免跳到锚点后高亮仍停在上一节。
-        if (el && el.getBoundingClientRect().top <= 160) current = id;
+      const tops = ids
+        .map((id) => ({ id, top: document.getElementById(id)?.getBoundingClientRect().top ?? Infinity }))
+        .filter((x) => Number.isFinite(x.top));
+      if (tops.length === 0) return;
+      // 章节带 scroll-mt-24（96px）。优先取顶部视口内最接近该偏移量的节；
+      // 若所有节都在视口上方（滚到底），取最后一节。避免长章节时高亮停在上一节。
+      const inView = tops.filter((x) => x.top >= 0 && x.top <= 220);
+      if (inView.length > 0) {
+        inView.sort((a, b) => Math.abs(a.top - 96) - Math.abs(b.top - 96));
+        setActive(inView[0].id);
+      } else {
+        const last = tops.filter((x) => x.top < 0).pop();
+        setActive(last?.id ?? tops[0].id);
       }
-      setActive(current);
     };
     onScroll();
     // 主内容区是独立滚动容器（不是 window），用捕获阶段监听所有滚动事件

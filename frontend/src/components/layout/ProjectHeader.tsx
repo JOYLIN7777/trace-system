@@ -64,7 +64,7 @@ export function ProjectHeader({ code }: { code: string | null }) {
             variant="outline"
             className="h-9 shrink-0 gap-1.5 rounded-full px-3.5 text-[13px]"
             onClick={() => setAiOpen(!aiOpen)}
-            title={aiOpen ? '收起知识助手' : '打开知识助手（右侧固定面板）'}
+            title={aiOpen ? '收起知识助手' : '打开知识助手'}
           >
             {aiOpen ? <PanelRightClose className="h-3.5 w-3.5 text-primary" /> : <Sparkles className="h-3.5 w-3.5 text-primary" />}
             {aiOpen ? '收起助手' : '问助手'}

@@ -1,14 +1,26 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { ArrowDown, ArrowRight, ChevronDown, ChevronUp, Database, Boxes, GitBranch, Globe, Code2, MonitorSmartphone, Server } from 'lucide-react';
+import { ArrowDown, ArrowRight, ChevronDown, ChevronUp, ChevronRight, Database, Boxes, GitBranch, Globe, Code2, MonitorSmartphone, Server, Plus, Pencil, Trash2, Loader2 } from 'lucide-react';
 import { Card } from '@/components/ui/card';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { WikiPage, WikiSection, WikiEmpty } from '@/components/wiki/WikiPage';
 import { getProjectScope } from '@/lib/project';
+import { canEdit, editProject } from '@/lib/archiveEdit';
 import { openInterfaceDialog } from '@/lib/interfaceDialog';
 import { DATA_TABLES_CHANGED, openTableDialog } from '@/lib/dataTableDialog';
+import { PROJECTS_CHANGED_EVENT } from '@/lib/projectStore';
 import { cn } from '@/lib/utils';
-import type { FrontendPageArchive } from '@/types';
+import type { FrontendPageArchive, ModuleItem, AdrItem } from '@/types';
+
+/** 与接口档案列表保持一致的 HTTP 方法配色 */
+const methodColor: Record<string, string> = {
+  GET: 'text-emerald-700 bg-emerald-500/10', POST: 'text-primary bg-primary/10',
+  PUT: 'text-amber-700 bg-amber-500/10', DELETE: 'text-destructive bg-destructive/10',
+  PATCH: 'text-amber-700 bg-amber-500/10',
+};
 
 /** 系统架构：核心链路 + 技术分层 + 架构决策 + 前端页面 + 模块地图 + 数据表，用右侧目录快速跳转 */
 export default function ProjectArchitecture() {
@@ -25,7 +37,11 @@ export default function ProjectArchitecture() {
   useEffect(() => {
     const refresh = () => setRefreshTick((v) => v + 1);
     window.addEventListener(DATA_TABLES_CHANGED, refresh);
-    return () => window.removeEventListener(DATA_TABLES_CHANGED, refresh);
+    window.addEventListener(PROJECTS_CHANGED_EVENT, refresh);
+    return () => {
+      window.removeEventListener(DATA_TABLES_CHANGED, refresh);
+      window.removeEventListener(PROJECTS_CHANGED_EVENT, refresh);
+    };
   }, []);
   // 架构图三层默认只展示前若干个，点「展开全部」后展示完整清单
   const [showAllPages, setShowAllPages] = useState(false);
@@ -36,6 +52,12 @@ export default function ProjectArchitecture() {
   const [moduleDialogSearch, setModuleDialogSearch] = useState('');
   const [pageDialog, setPageDialog] = useState<FrontendPageArchive | null>(null);
   const [showAllTables, setShowAllTables] = useState(false);
+  /** 管理员编辑模块 / 架构决策 */
+  const [moduleEditing, setModuleEditing] = useState<ModuleItem | 'new' | null>(null);
+  const [adrEditing, setAdrEditing] = useState<AdrItem | 'new' | null>(null);
+  const [editSaving, setEditSaving] = useState(false);
+  const [moduleDraft, setModuleDraft] = useState({ name: '', desc: '', owner: '' });
+  const [adrDraft, setAdrDraft] = useState({ code: '', title: '', decision: '', reason: '' });
   const PAGE_PREVIEW = 12;
   const MODULE_PREVIEW = 12;
   const TABLE_PREVIEW = 16;
@@ -95,9 +117,14 @@ export default function ProjectArchitecture() {
   /** 模块导航卡：接口数、关联表数与高频接口，一眼能看出模块规模 */
   const moduleCards = modules
     .map((m) => {
-      const related = interfaces.filter((a) => a.module === m.name);
-      const tableCount = tables.filter((t) => t.module === m.name).length;
-      return { ...m, related, tableCount };
+      // 模块名在导入时去掉了"模块"后缀，接口档案的 module 可能仍带后缀，匹配时两边都归一化
+      const normMod = (v: string) => (v ?? '').trim().replace(/\s*模块$/, '').toLowerCase();
+      const mKey = normMod(m.name);
+      const related = interfaces.filter((a) => normMod(a.module) === mKey);
+      const tableCount = tables.filter((t) => normMod(t.module) === mKey).length;
+      // 旧数据 desc 里写死了"N个接口，如：..."，数量会随档案变化而过期，剥掉只留举例
+      const desc = (m.desc ?? '').replace(/^\d+\s*个接口[，,]\s*/, '');
+      return { ...m, desc, related, tableCount };
     })
     .filter((m) => {
       const q = moduleSearch.trim().toLowerCase();
@@ -145,6 +172,78 @@ export default function ProjectArchitecture() {
     { id: 'code', label: '源码线索' },
   ];
 
+  /* ===== 管理员编辑：模块 / 架构决策 ===== */
+  function openModuleEditor(m?: ModuleItem) {
+    if (m) {
+      const orig = modules.find((x) => x.name === m.name) ?? m;
+      setModuleEditing(orig);
+      setModuleDraft({ name: orig.name, desc: orig.desc ?? '', owner: orig.owner ?? '' });
+    } else {
+      setModuleEditing('new');
+      setModuleDraft({ name: '', desc: '', owner: '' });
+    }
+  }
+  async function saveModule() {
+    if (!code || !moduleDraft.name.trim()) return;
+    setEditSaving(true);
+    try {
+      await editProject(code, (cur) => {
+        const list = cur.modules ?? [];
+        const item: ModuleItem = { name: moduleDraft.name.trim(), desc: moduleDraft.desc, owner: moduleDraft.owner };
+        if (moduleEditing === 'new') return { modules: [...list, item] };
+        return { modules: list.map((m) => m.name === (moduleEditing as ModuleItem).name ? item : m) };
+      }, '模块已保存');
+      setModuleEditing(null);
+    } finally {
+      setEditSaving(false);
+    }
+  }
+  async function deleteModule(name: string) {
+    if (!code || !window.confirm(`确定删除模块「${name}」？`)) return;
+    setEditSaving(true);
+    try {
+      await editProject(code, (cur) => ({ modules: (cur.modules ?? []).filter((m) => m.name !== name) }), '模块已删除');
+    } finally {
+      setEditSaving(false);
+    }
+  }
+  function openAdrEditor(a?: AdrItem) {
+    if (a) {
+      setAdrEditing(a);
+      setAdrDraft({ code: a.code, title: a.title, decision: a.decision, reason: a.reason });
+    } else {
+      setAdrEditing('new');
+      setAdrDraft({ code: '', title: '', decision: '', reason: '' });
+    }
+  }
+  async function saveAdr() {
+    if (!code || !adrDraft.code.trim() || !adrDraft.title.trim()) return;
+    setEditSaving(true);
+    try {
+      await editProject(code, (cur) => {
+        const list = cur.adrs ?? [];
+        const item: AdrItem = {
+          code: adrDraft.code.trim(), title: adrDraft.title.trim(),
+          decision: adrDraft.decision, reason: adrDraft.reason,
+        };
+        if (adrEditing === 'new') return { adrs: [...list, item] };
+        return { adrs: list.map((a) => a.code === (adrEditing as AdrItem).code ? item : a) };
+      }, '架构决策已保存');
+      setAdrEditing(null);
+    } finally {
+      setEditSaving(false);
+    }
+  }
+  async function deleteAdr(adrCode: string) {
+    if (!code || !window.confirm(`确定删除架构决策「${adrCode}」？`)) return;
+    setEditSaving(true);
+    try {
+      await editProject(code, (cur) => ({ adrs: (cur.adrs ?? []).filter((a) => a.code !== adrCode) }), '架构决策已删除');
+    } finally {
+      setEditSaving(false);
+    }
+  }
+
   return (
     <>
     <WikiPage
@@ -182,7 +281,7 @@ export default function ProjectArchitecture() {
                 <span className="text-[11px] text-muted-foreground">{frontendPages.length} 个路由页面</span>
               </div>
               {frontendPages.length === 0 ? (
-                <p className="mt-2.5 text-[12px] text-muted-foreground">未解析到前端页面（可能为纯后端项目）</p>
+                <p className="mt-2.5 text-[12px] text-muted-foreground">未解析到前端页面</p>
               ) : (
                 <div className="mt-3 flex flex-wrap gap-1.5">
                   {frontendPages.slice(0, showAllPages ? frontendPages.length : PAGE_PREVIEW).map((pg) => (
@@ -378,7 +477,13 @@ export default function ProjectArchitecture() {
       </WikiSection>
 
       {/* 架构决策 */}
-      <WikiSection id="adrs" title="架构决策" hint={adrs.length > 0 ? `${adrs.length} 条关键决策` : '暂未登记'}>
+      <WikiSection id="adrs" title="架构决策" hint={adrs.length > 0 ? `${adrs.length} 条关键决策` : '暂未登记'}
+        extra={canEdit() ? (
+          <Button size="sm" className="h-7 gap-1 text-[11px]" onClick={() => openAdrEditor()}>
+            <Plus className="h-3 w-3" /> 新增决策
+          </Button>
+        ) : undefined}
+      >
         {adrs.length === 0 ? (
           <WikiEmpty
             title="还没有登记架构决策"
@@ -400,6 +505,24 @@ export default function ProjectArchitecture() {
                     {a.code}
                   </span>
                   <h3 className="text-[15px] font-semibold leading-6 tracking-tight">{a.title}</h3>
+                  {canEdit() && (
+                    <div className="ml-auto flex items-center gap-1">
+                      <button
+                        onClick={() => openAdrEditor(a)}
+                        title="编辑决策"
+                        className="rounded p-1.5 text-muted-foreground/60 transition-colors hover:bg-muted hover:text-primary"
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        onClick={() => void deleteAdr(a.code)}
+                        title="删除决策"
+                        className="rounded p-1.5 text-muted-foreground/60 transition-colors hover:bg-muted hover:text-destructive"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  )}
                 </div>
                 <div className="mt-3 space-y-2">
                   <div className="grid grid-cols-[48px_1fr] gap-3">
@@ -436,6 +559,11 @@ export default function ProjectArchitecture() {
             >
               {moduleSort === 'count' ? '按接口数' : '按名称'}
             </button>
+            {canEdit() && (
+              <Button size="sm" className="ml-auto h-7 gap-1 text-[11px]" onClick={() => openModuleEditor()}>
+                <Plus className="h-3 w-3" /> 新增模块
+              </Button>
+            )}
           </div>
         }
       >
@@ -462,9 +590,29 @@ export default function ProjectArchitecture() {
                     <Boxes className="h-3.5 w-3.5 shrink-0 text-primary" />
                     <span className="truncate">{m.name}</span>
                   </h3>
-                  <span className="shrink-0 text-[11px] text-muted-foreground">
-                    {m.related.length} 个接口{m.tableCount > 0 ? ` · ${m.tableCount} 张表` : ''}
-                  </span>
+                  <div className="flex shrink-0 items-center gap-1">
+                    <span className="text-[11px] text-muted-foreground">
+                      {m.related.length} 个接口{m.tableCount > 0 ? ` · ${m.tableCount} 张表` : ''}
+                    </span>
+                    {canEdit() && (
+                      <>
+                        <button
+                          onClick={(e) => { e.stopPropagation(); openModuleEditor(m); }}
+                          title="编辑模块"
+                          className="rounded p-1 text-muted-foreground/60 transition-colors hover:bg-muted hover:text-primary"
+                        >
+                          <Pencil className="h-3 w-3" />
+                        </button>
+                        <button
+                          onClick={(e) => { e.stopPropagation(); void deleteModule(m.name); }}
+                          title="删除模块"
+                          className="rounded p-1 text-muted-foreground/60 transition-colors hover:bg-muted hover:text-destructive"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                        </button>
+                      </>
+                    )}
+                  </div>
                 </div>
                 {m.owner && <p className="mt-1 text-[11px] text-muted-foreground">负责人 {m.owner}</p>}
                 {m.desc && <p className="mt-1.5 line-clamp-2 text-[12px] leading-5 text-muted-foreground">{m.desc}</p>}
@@ -475,9 +623,8 @@ export default function ProjectArchitecture() {
                         key={a.interfaceId}
                         onClick={(e) => {
                           e.stopPropagation();
-                          const mod = m.name;
-                          setModuleDialog(null);
-                          if (code) openInterfaceDialog(code, a.interfaceId, `返回 ${mod} 模块`, () => setModuleDialog(mod), fromAssistant);
+                          // 从卡片上的接口标签直接进入详情：关闭后直接回架构页，不再弹模块列表那一层
+                          if (code) openInterfaceDialog(code, a.interfaceId);
                         }}
                         className="inline-flex max-w-[160px] items-center gap-1 rounded-md border border-sky-500/30 bg-sky-500/5 px-1.5 py-0.5 font-mono text-[10px] text-sky-700 transition-colors hover:bg-sky-500/10"
                       >
@@ -565,7 +712,9 @@ export default function ProjectArchitecture() {
         </div>
         <div className="mt-2 space-y-1.5">
           {(interfaces.filter((a) => {
-            if ((a.module || '未分组') !== moduleDialog) return false;
+            // 与卡片计数一致：模块名去掉"模块"后缀再比较
+            const normMod = (v: string) => (v ?? '').trim().replace(/\s*模块$/, '');
+            if (normMod(a.module || '未分组') !== normMod(moduleDialog ?? '')) return false;
             const q = moduleDialogSearch.trim().toLowerCase();
             return !q || `${a.interfaceId} ${a.name} ${a.path}`.toLowerCase().includes(q);
           })).map((a) => (
@@ -603,33 +752,114 @@ export default function ProjectArchitecture() {
           <div className="mt-2 space-y-1.5">
             {pageDialog.apis.map((a, i) => {
               const linked = interfaces.find((x) => x.interfaceId === a.interfaceId);
-              const description = linked?.summary || linked?.name || a.name;
+              // 与接口档案列表保持同一套字段：方法 / 名称 / 编号 / 模块 / 路径 / 摘要
+              // 未匹配后端的条目 a.name 里存的是解析时的长说明（"前端发起的...未匹配..."），不展示，只留路径
+              const title = linked?.name || a.path;
+              const summary = linked?.summary || '';
+              const module = linked?.module || '';
+              const canOpen = Boolean(a.interfaceId && code);
               return (
-              <div key={`${a.method}-${a.path}-${i}`} className="flex flex-wrap items-center gap-2 rounded-lg border px-3 py-2 text-[11px]">
-                <span className="rounded bg-muted px-1.5 py-0.5 font-mono font-semibold">{a.method}</span>
-                <div className="min-w-0 flex-1">
-                  <div className="break-all font-mono text-foreground/80">{a.path}</div>
-                  {description && <div className="mt-0.5 truncate text-[11px] text-muted-foreground">{description}</div>}
-                </div>
-                {a.interfaceId ? (
-                  <button
-                    onClick={() => {
-                      const pg = pageDialog;
-                      setPageDialog(null);
-                      if (code) openInterfaceDialog(code, a.interfaceId!, `返回 ${pg.name}`, () => setPageDialog(pg), fromAssistant);
-                    }}
-                    className="ml-auto shrink-0 rounded border border-sky-500/30 bg-sky-500/5 px-1.5 py-0.5 font-mono text-[10px] text-sky-700 transition-colors hover:bg-sky-500/10"
-                  >
-                    {a.interfaceId}
-                  </button>
-                ) : (
-                  <span className="ml-auto shrink-0 text-[10px] text-muted-foreground">未匹配接口</span>
-                )}
-              </div>
+                <button
+                  key={`${a.method}-${a.path}-${i}`}
+                  disabled={!canOpen}
+                  onClick={() => {
+                    if (!canOpen) return;
+                    const pg = pageDialog;
+                    setPageDialog(null);
+                    openInterfaceDialog(code!, a.interfaceId!, `返回 ${pg.name}`, () => setPageDialog(pg), fromAssistant);
+                  }}
+                  className={cn(
+                    'group flex w-full items-start gap-3 rounded-lg border px-3 py-2.5 text-left transition-colors',
+                    canOpen ? 'cursor-pointer hover:border-primary/40 hover:bg-muted/30' : 'cursor-default opacity-70',
+                  )}
+                >
+                  <span className={cn('mt-0.5 w-[46px] shrink-0 rounded-md py-0.5 text-center font-mono text-[10px] font-bold', methodColor[a.method] ?? 'bg-muted text-muted-foreground')}>
+                    {a.method}
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="flex flex-wrap items-center gap-2">
+                      <span className="text-[13px] font-medium">{title}</span>
+                      {a.interfaceId && <span className="font-mono text-[11px] text-muted-foreground">{a.interfaceId}</span>}
+                      {module && <Badge variant="outline" className="text-[10px] font-normal">{module}</Badge>}
+                    </span>
+                    <span className="mt-1 block truncate font-mono text-[11px] text-muted-foreground">{a.path}</span>
+                    {summary && <span className="mt-0.5 block truncate text-[12px] text-muted-foreground">{summary}</span>}
+                  </span>
+                  {canOpen ? (
+                    <ChevronRight className="mt-1 h-4 w-4 shrink-0 text-muted-foreground/40 transition-transform group-hover:translate-x-0.5 group-hover:text-primary" />
+                  ) : (
+                    <span className="mt-1 shrink-0 text-[10px] text-muted-foreground">未匹配</span>
+                  )}
+                </button>
               );
             })}
           </div>
         )}
+      </DialogContent>
+    </Dialog>
+
+    {/* 新增/编辑模块弹框（管理员） */}
+    <Dialog open={!!moduleEditing} onOpenChange={(v) => !v && setModuleEditing(null)}>
+      <DialogContent className="flex max-h-[88vh] w-[94vw] max-w-lg flex-col gap-0 overflow-hidden rounded-2xl p-0">
+        <DialogHeader className="shrink-0 border-b p-5 pb-4">
+          <DialogTitle>{moduleEditing === 'new' ? '新增模块' : '编辑模块'}</DialogTitle>
+          <DialogDescription className="text-xs">模块名称、简介与负责人，用于模块导航卡片。</DialogDescription>
+        </DialogHeader>
+        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-5">
+          <div>
+            <label className="mb-1 block text-xs font-medium">模块名称</label>
+            <Input value={moduleDraft.name} onChange={(e) => setModuleDraft({ ...moduleDraft, name: e.target.value })} placeholder="如：用户中心" />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-medium">简介</label>
+            <textarea value={moduleDraft.desc} onChange={(e) => setModuleDraft({ ...moduleDraft, desc: e.target.value })} rows={4} placeholder="这一模块负责什么" className="w-full rounded-md border bg-background px-2.5 py-2 text-xs" />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-medium">负责人</label>
+            <Input value={moduleDraft.owner} onChange={(e) => setModuleDraft({ ...moduleDraft, owner: e.target.value })} className="h-8 text-xs" />
+          </div>
+        </div>
+        <div className="flex justify-end gap-2 border-t px-5 py-3">
+          <Button variant="outline" size="sm" onClick={() => setModuleEditing(null)}>取消</Button>
+          <Button size="sm" disabled={editSaving || !moduleDraft.name.trim()} onClick={() => void saveModule()}>
+            {editSaving ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : null} 保存
+          </Button>
+        </div>
+      </DialogContent>
+    </Dialog>
+
+    {/* 新增/编辑架构决策弹框（管理员） */}
+    <Dialog open={!!adrEditing} onOpenChange={(v) => !v && setAdrEditing(null)}>
+      <DialogContent className="flex max-h-[88vh] w-[94vw] max-w-xl flex-col gap-0 overflow-hidden rounded-2xl p-0">
+        <DialogHeader className="shrink-0 border-b p-5 pb-4">
+          <DialogTitle>{adrEditing === 'new' ? '新增架构决策' : '编辑架构决策'}</DialogTitle>
+        </DialogHeader>
+        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-5">
+          <div className="grid grid-cols-[120px_1fr] gap-3">
+            <div>
+              <label className="mb-1 block text-xs font-medium">编号</label>
+              <Input value={adrDraft.code} onChange={(e) => setAdrDraft({ ...adrDraft, code: e.target.value })} placeholder="如：ADR-005" className="h-8 text-xs font-mono" />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium">标题</label>
+              <Input value={adrDraft.title} onChange={(e) => setAdrDraft({ ...adrDraft, title: e.target.value })} />
+            </div>
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-medium">决策</label>
+            <textarea value={adrDraft.decision} onChange={(e) => setAdrDraft({ ...adrDraft, decision: e.target.value })} rows={4} className="w-full rounded-md border bg-background px-2.5 py-2 text-xs" />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-medium">原因</label>
+            <textarea value={adrDraft.reason} onChange={(e) => setAdrDraft({ ...adrDraft, reason: e.target.value })} rows={3} className="w-full rounded-md border bg-background px-2.5 py-2 text-xs" />
+          </div>
+        </div>
+        <div className="flex justify-end gap-2 border-t px-5 py-3">
+          <Button variant="outline" size="sm" onClick={() => setAdrEditing(null)}>取消</Button>
+          <Button size="sm" disabled={editSaving || !adrDraft.code.trim() || !adrDraft.title.trim()} onClick={() => void saveAdr()}>
+            {editSaving ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : null} 保存
+          </Button>
+        </div>
       </DialogContent>
     </Dialog>
     </>

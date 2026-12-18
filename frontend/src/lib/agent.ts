@@ -200,8 +200,23 @@ async function requestChatCompletion(opts: {
   let usage: ChatChoiceResult['usage'];
   const calls = new Map<number, AgentToolCallMsg>();
 
+  // 流读取超时：服务端保持连接但长时间不发数据时，reader.read() 会永久挂起。
+  // 用 Promise.race 加 90 秒无数据超时，避免助手一直转圈。
+  const STREAM_IDLE_MS = 90_000;
   while (!finished) {
-    const { value, done } = await reader.read();
+    let idleTimer: ReturnType<typeof setTimeout> | undefined;
+    const idle = new Promise<never>((_, reject) => {
+      idleTimer = setTimeout(() => reject(new Error('模型响应超时（90 秒未返回数据），请稍后重试或检查模型服务')), STREAM_IDLE_MS);
+    });
+    let value: Uint8Array | undefined;
+    let done = false;
+    try {
+      const r = await Promise.race([reader.read(), idle]);
+      value = r.value;
+      done = r.done;
+    } finally {
+      if (idleTimer) clearTimeout(idleTimer);
+    }
     if (done) break;
     buffer += decoder.decode(value, { stream: true });
     let sep = buffer.indexOf('\n\n');
@@ -320,9 +335,10 @@ export interface RunAgentResult {
 /** 运行智能体：工具调用循环，直到模型给出最终回答；不设固定轮数上限 */
 export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
   const { config, history, contextSummary, userText, userAttachments, context, onEvent, signal } = opts;
-  // 只保留防失控保护：连续三轮完全相同调用、超时或用户主动停止才结束，不按 12 轮截断
+  // 只保留防失控保护：连续多轮「调用与结果都完全相同」才判定循环，超时或用户主动停止才结束
+  // 3 轮太短，模型分多步查同一主题（参数相近但结果不同）容易被误停，放宽到 5 轮且要求结果也无变化
   const MAX_AGENT_DURATION_MS = 10 * 60 * 1000;
-  const REPEAT_STOP = 3;
+  const REPEAT_STOP = 5;
   const projectCode = opts.projectCode ?? context.currentProjectCode ?? '';
   const startedAt = Date.now();
   let promptTokens = 0;
@@ -436,10 +452,13 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
           content: result.content.slice(0, 8000),
         });
       }
-      // 连续三轮完全相同的工具与参数视为模型陷入循环，主动停下并保留已取得的证据
-      const signature = choice.tool_calls
+      // 连续多轮「工具+参数+返回结果」完全一致才判定循环。
+      // 只比参数太激进：模型分多步查同一主题时参数相近但结果不同，3 轮就停会误伤正常检索。
+      const callSig = choice.tool_calls
         .map((tc) => `${tc.function?.name ?? ''}(${tc.function?.arguments ?? ''})`)
         .join('|');
+      const resultSig = steps.slice(-choice.tool_calls.length).map((s) => (s.summary ?? '').slice(0, 200)).join('|');
+      const signature = `${callSig}=>${resultSig}`;
       if (signature === lastSignature) repeated += 1;
       else {
         repeated = 0;
@@ -447,7 +466,7 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
       }
       if (repeated >= REPEAT_STOP) {
         return {
-          text: `检测到连续 ${REPEAT_STOP} 轮工具调用与参数完全相同，判断为重复循环，已停止以避免无意义消耗。已取得的 ${steps.length} 步结果见下方，可以把问题拆小或换个说法再问。`,
+          text: `检测到连续 ${REPEAT_STOP} 轮工具调用与返回内容完全相同，判断为重复循环，已停止以避免无意义消耗。已取得的 ${steps.length} 步结果见下方，可以把问题拆小或换个说法再问。`,
           steps, links, sources, usage: buildUsage(),
         };
       }

@@ -1,15 +1,19 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { Check, ChevronDown, Code2, Copy, Database, FileCode2, Link2, RefreshCw, Search, X } from 'lucide-react';
+import { Check, ChevronDown, Code2, Copy, Database, FileCode2, Link2, RefreshCw, Search, X, Plus, Trash2, Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
+import { Input } from '@/components/ui/input';
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { WikiPage, WikiSection, WikiEmpty } from '@/components/wiki/WikiPage';
 import { getProjectScope } from '@/lib/project';
+import { canEdit, editProject } from '@/lib/archiveEdit';
 import { openInterfaceDialog } from '@/lib/interfaceDialog';
 import { DATA_TABLES_CHANGED, openDbSyncDialog, openTableDialog } from '@/lib/dataTableDialog';
+import { PROJECTS_CHANGED_EVENT } from '@/lib/projectStore';
 import { isAdmin } from '@/lib/auth';
 import { cn } from '@/lib/utils';
-import type { InterfaceArchive, ModuleItem } from '@/types';
+import type { InterfaceArchive, ModuleItem, CodeEvidence } from '@/types';
 
 const normPath = (s: string) => s.replace(/\\/g, '/');
 
@@ -47,7 +51,11 @@ export default function ProjectCode() {
   useEffect(() => {
     const refresh = () => setRefreshTick((v) => v + 1);
     window.addEventListener(DATA_TABLES_CHANGED, refresh);
-    return () => window.removeEventListener(DATA_TABLES_CHANGED, refresh);
+    window.addEventListener(PROJECTS_CHANGED_EVENT, refresh);
+    return () => {
+      window.removeEventListener(DATA_TABLES_CHANGED, refresh);
+      window.removeEventListener(PROJECTS_CHANGED_EVENT, refresh);
+    };
   }, []);
   const scope = useMemo(() => getProjectScope(code), [code, refreshTick]);
 
@@ -90,6 +98,47 @@ export default function ProjectCode() {
     void navigator.clipboard?.writeText(text).catch(() => {});
     setCopied(key);
     window.setTimeout(() => setCopied((cur) => (cur === key ? '' : cur)), 1500);
+  }
+
+  /** 管理员补充 / 删除源码线索 */
+  const [evidenceEditing, setEvidenceEditing] = useState(false);
+  const [evidenceSaving, setEvidenceSaving] = useState(false);
+  const [evDraft, setEvDraft] = useState({ topic: '', term: '', file: '', line: '1', snippet: '' });
+
+  function openEvidenceEditor() {
+    setEvDraft({ topic: '', term: '', file: '', line: '1', snippet: '' });
+    setEvidenceEditing(true);
+  }
+  async function saveEvidence() {
+    if (!code || !evDraft.topic.trim() || !evDraft.file.trim()) return;
+    setEvidenceSaving(true);
+    try {
+      const item: CodeEvidence = {
+        topic: evDraft.topic.trim(),
+        term: evDraft.term.trim(),
+        file: evDraft.file.trim(),
+        line: Number(evDraft.line) || 1,
+        snippet: evDraft.snippet,
+      };
+      await editProject(code, (cur) => ({ codeEvidence: [...(cur.codeEvidence ?? []), item] }), '源码线索已补充');
+      setEvidenceEditing(false);
+    } finally {
+      setEvidenceSaving(false);
+    }
+  }
+  async function deleteEvidence(e: CodeEvidence) {
+    if (!code || !window.confirm(`确定删除这条源码线索（${e.file}:${e.line}）？`)) return;
+    setEvidenceSaving(true);
+    try {
+      await editProject(code, (cur) => ({
+        codeEvidence: (cur.codeEvidence ?? []).filter((x) => !(
+          x.topic === e.topic && x.file === e.file && x.line === e.line
+          && x.term === e.term && x.snippet === e.snippet
+        )),
+      }), '源码线索已删除');
+    } finally {
+      setEvidenceSaving(false);
+    }
   }
 
   if (!scope || !code) {
@@ -219,6 +268,11 @@ export default function ProjectCode() {
         id="evidence"
         title="关键词命中"
         hint={evidence.length > 0 ? `${evidence.length} 条 · 点击主题筛选` : '暂未扫描到源码线索'}
+        extra={canEdit() ? (
+          <Button variant="outline" size="sm" className="h-7 gap-1 px-2 text-[11px]" onClick={openEvidenceEditor}>
+            <Plus className="h-3 w-3" /> 补充线索
+          </Button>
+        ) : undefined}
       >
         {evidence.length === 0 ? (
           <WikiEmpty
@@ -393,6 +447,14 @@ export default function ProjectCode() {
                               {copied === `${itemKey}-pos` ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
                               复制位置
                             </button>
+                            {canEdit() && (
+                              <button
+                                onClick={() => void deleteEvidence(it)}
+                                className="ml-auto inline-flex items-center gap-1 rounded border border-destructive/30 px-1.5 py-0.5 text-[10px] text-destructive/80 transition-colors hover:bg-destructive/10 hover:text-destructive"
+                              >
+                                <Trash2 className="h-3 w-3" /> 删除
+                              </button>
+                            )}
                           </div>
                         </li>
                         );
@@ -466,6 +528,48 @@ export default function ProjectCode() {
           </Card>
         )}
       </WikiSection>
+
+      {/* 补充源码线索弹框（管理员） */}
+      <Dialog open={evidenceEditing} onOpenChange={(v) => !v && setEvidenceEditing(false)}>
+        <DialogContent className="flex max-h-[88vh] w-[94vw] max-w-xl flex-col gap-0 overflow-hidden rounded-2xl p-0">
+          <DialogHeader className="shrink-0 border-b p-5 pb-4">
+            <DialogTitle>补充源码线索</DialogTitle>
+            <DialogDescription className="text-xs">手工补一条关键词命中证据，保存后同步到服务端并在全站刷新。</DialogDescription>
+          </DialogHeader>
+          <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-5">
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="mb-1 block text-xs font-medium">主题</label>
+                <Input value={evDraft.topic} onChange={(e) => setEvDraft({ ...evDraft, topic: e.target.value })} placeholder="如：国密 / 鉴权与安全" />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-medium">命中关键词</label>
+                <Input value={evDraft.term} onChange={(e) => setEvDraft({ ...evDraft, term: e.target.value })} placeholder="如：SM4" />
+              </div>
+            </div>
+            <div className="grid grid-cols-[1fr_100px] gap-3">
+              <div>
+                <label className="mb-1 block text-xs font-medium">源码文件路径</label>
+                <Input value={evDraft.file} onChange={(e) => setEvDraft({ ...evDraft, file: e.target.value })} placeholder="如：src/main/java/.../Xxx.java" className="font-mono text-xs" />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-medium">行号</label>
+                <Input type="number" value={evDraft.line} onChange={(e) => setEvDraft({ ...evDraft, line: e.target.value })} className="text-xs" />
+              </div>
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium">代码片段</label>
+              <textarea value={evDraft.snippet} onChange={(e) => setEvDraft({ ...evDraft, snippet: e.target.value })} rows={6} placeholder="命中行的源码片段" className="w-full rounded-md border bg-background px-2.5 py-2 font-mono text-xs" />
+            </div>
+          </div>
+          <div className="flex justify-end gap-2 border-t px-5 py-3">
+            <Button variant="outline" size="sm" onClick={() => setEvidenceEditing(false)}>取消</Button>
+            <Button size="sm" disabled={evidenceSaving || !evDraft.topic.trim() || !evDraft.file.trim()} onClick={() => void saveEvidence()}>
+              {evidenceSaving ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : null} 保存
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
     </WikiPage>
   );
 }

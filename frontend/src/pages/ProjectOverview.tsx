@@ -1,21 +1,28 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
   ArrowRight, Network, GitCommitHorizontal, Workflow, Boxes, BookOpenText, BookA,
-  Compass, MessageCircleQuestion, ChevronRight, Layers, Monitor, Scale,
+  Compass, MessageCircleQuestion, ChevronRight, Layers, Monitor, Scale, Pencil, Loader2,
 } from 'lucide-react';
 import { Card } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import {
+  Dialog, DialogContent, DialogHeader, DialogTitle,
+} from '@/components/ui/dialog';
 import { WikiSection } from '@/components/wiki/WikiPage';
 import { useUIStore } from '@/stores/ui';
 import { getProjectScope } from '@/lib/project';
+import { canEdit, editProject } from '@/lib/archiveEdit';
+import { PROJECTS_CHANGED_EVENT } from '@/lib/projectStore';
 import { cn, formatDateTime } from '@/lib/utils';
 import type { ArchiveStatus, ChangeStatus, ChangeType } from '@/types';
 
 const statusVariant: Record<ArchiveStatus, 'success' | 'secondary' | 'warning'> = {
   使用中: 'success', 废弃: 'secondary', 待下线: 'warning',
 };
+const STATUS_OPTIONS: ArchiveStatus[] = ['使用中', '废弃', '待下线'];
 const changeTypeVariant: Record<ChangeType, 'default' | 'success' | 'warning' | 'destructive' | 'secondary'> = {
   新增: 'success', 修改: 'default', 删除: 'destructive', 修复: 'warning', 重构: 'secondary', 配置: 'secondary',
 };
@@ -30,7 +37,46 @@ export default function ProjectOverview() {
   const aiOpen = useUIStore((s) => s.aiOpen);
   const setAiOpen = useUIStore((s) => s.setAiOpen);
   const toggleAi = () => setAiOpen(!aiOpen);
-  const scope = useMemo(() => getProjectScope(code), [code]);
+  const [version, setVersion] = useState(0);
+  const scope = useMemo(() => getProjectScope(code), [code, version]);
+  const [editingInfo, setEditingInfo] = useState(false);
+  const [infoDraft, setInfoDraft] = useState({
+    description: '', owner: '', status: '使用中' as ArchiveStatus, architecture: '',
+  });
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    const refresh = () => setVersion((v) => v + 1);
+    window.addEventListener(PROJECTS_CHANGED_EVENT, refresh);
+    return () => window.removeEventListener(PROJECTS_CHANGED_EVENT, refresh);
+  }, []);
+
+  function openEditInfo() {
+    if (!scope) return;
+    setInfoDraft({
+      description: scope.project.description,
+      owner: scope.project.owner,
+      status: scope.project.status,
+      architecture: scope.project.architecture ?? '',
+    });
+    setEditingInfo(true);
+  }
+
+  async function saveInfo() {
+    if (!code) return;
+    setSaving(true);
+    try {
+      await editProject(code, () => ({
+        description: infoDraft.description,
+        owner: infoDraft.owner,
+        status: infoDraft.status,
+        architecture: infoDraft.architecture,
+      }), '项目信息已保存');
+      setEditingInfo(false);
+    } finally {
+      setSaving(false);
+    }
+  }
 
   if (!scope || !code) {
     return (
@@ -94,6 +140,11 @@ export default function ProjectOverview() {
             <Button variant="outline" className="h-9 gap-1.5 rounded-lg px-4 text-[13px]" onClick={toggleAi}>
               <MessageCircleQuestion className="h-4 w-4" /> {aiOpen ? '收起助手' : '问助手'}
             </Button>
+            {canEdit() && (
+              <Button variant="outline" className="h-9 gap-1.5 rounded-lg px-4 text-[13px]" onClick={openEditInfo}>
+                <Pencil className="h-4 w-4" /> 编辑项目信息
+              </Button>
+            )}
           </div>
         </div>
       </section>
@@ -247,6 +298,63 @@ export default function ProjectOverview() {
           })}
         </div>
       </WikiSection>
+
+      {/* 编辑项目信息弹框 */}
+      <Dialog open={editingInfo} onOpenChange={(v) => !v && setEditingInfo(false)}>
+        <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle>编辑项目信息</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-3 py-1">
+            <div>
+              <label className="mb-1 block text-xs font-medium">项目描述</label>
+              <textarea
+                value={infoDraft.description}
+                onChange={(e) => setInfoDraft({ ...infoDraft, description: e.target.value })}
+                rows={4}
+                placeholder="这个项目是做什么的"
+                className="w-full rounded-md border bg-background px-2.5 py-2 text-xs leading-6"
+              />
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="mb-1 block text-xs font-medium">负责人</label>
+                <Input
+                  value={infoDraft.owner}
+                  onChange={(e) => setInfoDraft({ ...infoDraft, owner: e.target.value })}
+                  placeholder="负责人"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-medium">状态</label>
+                <select
+                  value={infoDraft.status}
+                  onChange={(e) => setInfoDraft({ ...infoDraft, status: e.target.value as ArchiveStatus })}
+                  className="w-full rounded-md border bg-background px-2 py-2 text-xs"
+                >
+                  {STATUS_OPTIONS.map((s) => <option key={s}>{s}</option>)}
+                </select>
+              </div>
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium">架构说明</label>
+              <textarea
+                value={infoDraft.architecture}
+                onChange={(e) => setInfoDraft({ ...infoDraft, architecture: e.target.value })}
+                rows={3}
+                placeholder="分层与核心链路说明"
+                className="w-full rounded-md border bg-background px-2.5 py-2 text-xs leading-6"
+              />
+            </div>
+          </div>
+          <div className="flex justify-end gap-2 border-t pt-3">
+            <Button variant="outline" size="sm" onClick={() => setEditingInfo(false)}>取消</Button>
+            <Button size="sm" disabled={saving} onClick={() => void saveInfo()}>
+              {saving ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : null} 保存
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

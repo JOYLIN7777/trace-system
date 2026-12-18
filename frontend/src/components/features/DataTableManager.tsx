@@ -12,7 +12,7 @@ import { flushNow } from '@/lib/sync';
 import { isAdmin } from '@/lib/auth';
 import { dataTablesFromInspect, inspectDatabase } from '@/lib/dbInspect';
 import {
-  DATA_TABLES_CHANGED, OPEN_DB_SYNC_DIALOG, OPEN_TABLE_DIALOG, openDbSyncDialog,
+  DATA_TABLES_CHANGED, OPEN_DB_SYNC_DIALOG, OPEN_TABLE_DIALOG,
 } from '@/lib/dataTableDialog';
 import type { DataTableArchive, TableFieldArchive } from '@/types';
 
@@ -178,7 +178,7 @@ export function DataTableManager({ code }: { code: string | null }) {
             </DialogTitle>
             <DialogDescription className="text-xs leading-5">
               {isAdmin()
-                ? '这里修改的是系统内的字段档案，不会改动业务数据库的真实表结构；要按真实表刷新字段，请用「从数据库同步」。'
+                ? '这里修改的是系统内的字段档案，不会改动业务数据库的真实表结构。'
                 : '只读查看表结构与字段说明；如需修改请联系管理员。'}
             </DialogDescription>
           </DialogHeader>
@@ -247,11 +247,6 @@ export function DataTableManager({ code }: { code: string | null }) {
           </div>
           <div className="flex items-center justify-end gap-2 border-t px-6 py-3">
             <Button variant="outline" size="sm" onClick={() => setTableOpen(false)}>关闭</Button>
-            {isAdmin() && (
-              <Button variant="outline" size="sm" onClick={() => { setTableOpen(false); openDbSyncDialog(); }}>
-                <RefreshCw className="mr-1 h-3.5 w-3.5" /> 从数据库同步
-              </Button>
-            )}
             {isAdmin() && (
               <Button size="sm" disabled={tableBusy} onClick={() => void saveTable()}>
                 {tableBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}

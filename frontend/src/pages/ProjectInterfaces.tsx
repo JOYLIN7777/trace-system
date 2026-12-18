@@ -1,14 +1,21 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { Search, ChevronRight } from 'lucide-react';
+import { Search, ChevronRight, Pencil, Loader2 } from 'lucide-react';
 import { Card } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
 import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import {
+  Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription,
+} from '@/components/ui/dialog';
 import { InterfaceDetail } from '@/components/features/InterfaceDetail';
 import { WikiPage } from '@/components/wiki/WikiPage';
 import { getProjectScope } from '@/lib/project';
+import { canEdit, editBucket } from '@/lib/archiveEdit';
+import { PROJECTS_CHANGED_EVENT } from '@/lib/projectStore';
 import { cn } from '@/lib/utils';
+import type { InterfaceArchive, ArchiveStatus } from '@/types';
 
 const methodColor: Record<string, string> = {
   GET: 'text-emerald-700 bg-emerald-500/10', POST: 'text-primary bg-primary/10',
@@ -21,11 +28,19 @@ export default function ProjectInterfaces() {
   const { code } = useParams<{ code: string }>();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
-  const scope = useMemo(() => getProjectScope(code), [code]);
+  const [version, setVersion] = useState(0);
+  const scope = useMemo(() => getProjectScope(code), [code, version]);
   const [kw, setKw] = useState('');
   /** 模块筛选：支持从架构图等处带 ?module=xxx 进入，直接过滤到对应模块 */
   const [mod, setMod] = useState(() => searchParams.get('module') ?? 'all');
   const [limit, setLimit] = useState(40);
+  /** 管理员编辑接口档案 */
+  const [editing, setEditing] = useState<InterfaceArchive | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [draft, setDraft] = useState({
+    name: '', summary: '', detailRules: '', module: '', owner: '',
+    status: '使用中' as ArchiveStatus, relatedTables: '',
+  });
 
   /** 模块下拉：按接口数从多到少排列，同时显示每个模块的接口数 */
   const moduleCounts = useMemo(() => {
@@ -43,6 +58,45 @@ export default function ProjectInterfaces() {
   useEffect(() => {
     setLimit(40);
   }, [kw, mod]);
+
+  // 档案被编辑后刷新（侧栏/其他页面广播）
+  useEffect(() => {
+    const refresh = () => setVersion((v) => v + 1);
+    window.addEventListener(PROJECTS_CHANGED_EVENT, refresh);
+    return () => window.removeEventListener(PROJECTS_CHANGED_EVENT, refresh);
+  }, []);
+
+  function openEditor(a: InterfaceArchive) {
+    setEditing(a);
+    setDraft({
+      name: a.name,
+      summary: a.summary,
+      detailRules: a.detailRules,
+      module: a.module,
+      owner: a.owner,
+      status: a.status,
+      relatedTables: a.relatedTables.join('、'),
+    });
+  }
+
+  async function saveInterface() {
+    if (!code || !editing || !draft.name.trim()) return;
+    setSaving(true);
+    try {
+      const relatedTables = draft.relatedTables.split('、').map((s) => s.trim()).filter(Boolean);
+      await editBucket(code, 'interfaces', (arr) => {
+        const list = arr as InterfaceArchive[];
+        return list.map((a) => a.id === editing.id
+          ? { ...a, name: draft.name.trim(), summary: draft.summary, detailRules: draft.detailRules,
+              module: draft.module.trim(), owner: draft.owner.trim(), status: draft.status,
+              relatedTables, updatedAt: new Date().toISOString() }
+          : a);
+      }, '接口档案已保存');
+      setEditing(null);
+    } finally {
+      setSaving(false);
+    }
+  }
 
   if (!scope || !code) {
     return (
@@ -137,8 +191,10 @@ export default function ProjectInterfaces() {
       ) : (
         <Card className="divide-y overflow-hidden rounded-xl p-0">
           {list.slice(0, limit).map((a) => (
-            <button
+            <div
               key={a.id}
+              role="button"
+              tabIndex={0}
               onClick={() =>
                 setSearchParams((prev) => {
                   const next = new URLSearchParams(prev);
@@ -148,7 +204,7 @@ export default function ProjectInterfaces() {
                   return next;
                 })
               }
-              className="group flex w-full items-start gap-3.5 px-4 py-3.5 text-left transition-colors hover:bg-muted/30"
+              className="group flex w-full cursor-pointer items-start gap-3.5 px-4 py-3.5 text-left transition-colors hover:bg-muted/30"
             >
               <span className={cn('mt-0.5 w-[46px] shrink-0 rounded-md py-0.5 text-center font-mono text-[10px] font-bold', methodColor[a.method])}>
                 {a.method}
@@ -162,8 +218,17 @@ export default function ProjectInterfaces() {
                 <span className="mt-1 block truncate font-mono text-[11px] text-muted-foreground">{a.path}</span>
                 <span className="mt-1 block text-[13px] leading-5 text-muted-foreground">{a.summary}</span>
               </span>
+              {canEdit() && (
+                <button
+                  onClick={(e) => { e.stopPropagation(); openEditor(a); }}
+                  className="mt-1 shrink-0 rounded p-1.5 text-muted-foreground/60 transition-colors hover:bg-muted hover:text-primary"
+                  title="编辑接口"
+                >
+                  <Pencil className="h-3.5 w-3.5" />
+                </button>
+              )}
               <ChevronRight className="mt-1 h-4 w-4 shrink-0 text-muted-foreground/40 transition-transform group-hover:translate-x-0.5 group-hover:text-primary" />
-            </button>
+            </div>
           ))}
           {list.length > limit && (
             <div className="flex items-center justify-center gap-3 px-4 py-3">
@@ -200,6 +265,58 @@ export default function ProjectInterfaces() {
           }
         }}
       />
+
+      {/* 编辑接口档案弹框（管理员） */}
+      <Dialog open={!!editing} onOpenChange={(v) => !v && setEditing(null)}>
+        <DialogContent className="flex max-h-[88vh] w-[94vw] max-w-2xl flex-col gap-0 overflow-hidden rounded-2xl p-0">
+          <DialogHeader className="shrink-0 border-b p-5 pb-4">
+            <DialogTitle>编辑接口档案</DialogTitle>
+            <DialogDescription>{editing?.interfaceId} · {editing?.path}</DialogDescription>
+          </DialogHeader>
+          <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-5">
+            <div>
+              <label className="mb-1 block text-xs font-medium">接口名称</label>
+              <Input value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium">概述</label>
+              <Input value={draft.summary} onChange={(e) => setDraft({ ...draft, summary: e.target.value })} />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium">业务规则 / 详细说明</label>
+              <textarea value={draft.detailRules} onChange={(e) => setDraft({ ...draft, detailRules: e.target.value })} rows={6} placeholder="接口的业务规则、校验逻辑…" className="w-full rounded-md border bg-background px-2.5 py-2 text-xs" />
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="mb-1 block text-xs font-medium">所属模块</label>
+                <Input value={draft.module} onChange={(e) => setDraft({ ...draft, module: e.target.value })} className="h-8 text-xs" />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-medium">负责人</label>
+                <Input value={draft.owner} onChange={(e) => setDraft({ ...draft, owner: e.target.value })} className="h-8 text-xs" />
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="mb-1 block text-xs font-medium">状态</label>
+                <select value={draft.status} onChange={(e) => setDraft({ ...draft, status: e.target.value as ArchiveStatus })} className="w-full rounded-md border bg-background px-2 py-1.5 text-xs">
+                  {(['使用中', '废弃', '待下线'] as ArchiveStatus[]).map((s) => <option key={s}>{s}</option>)}
+                </select>
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-medium">关联数据表（顿号分隔）</label>
+                <Input value={draft.relatedTables} onChange={(e) => setDraft({ ...draft, relatedTables: e.target.value })} placeholder="如：user、order" className="h-8 text-xs" />
+              </div>
+            </div>
+          </div>
+          <div className="flex justify-end gap-2 border-t px-5 py-3">
+            <Button variant="outline" size="sm" onClick={() => setEditing(null)}>取消</Button>
+            <Button size="sm" disabled={saving || !draft.name.trim()} onClick={() => void saveInterface()}>
+              {saving ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : null} 保存
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
     </WikiPage>
   );
 }

@@ -1545,7 +1545,8 @@ function deriveModulesFromData(
       .slice(0, 14)
       .map(([name, apis]) => ({
         name: name.replace(/\s*模块$/, ''),
-        desc: `${apis.length} 个接口，如：${apis.slice(0, 3).map((a) => a.name).join('、')}`,
+        // 不写死接口数：接口档案会随重新同步/AI补全变化，数量由页面按实时数据渲染
+        desc: `如：${apis.slice(0, 3).map((a) => a.name).join('、')}`,
         owner: '',
       }));
   }
@@ -2425,7 +2426,9 @@ export async function importFromGitHub(
       const msg = (c.commit?.message ?? '').trim();
       const [title, ...rest] = msg.split(/\r?\n/);
       const body = rest.join('\n').trim();
-      const date = (c.commit?.author?.date ?? new Date().toISOString()).slice(0, 19);
+      // 保留完整 ISO 时区（如 ...Z），不能截成无时区字符串：
+      // 无时区的 "2026-12-18T02:51:23" 会被 new Date() 当成本地时间，与本地 git 导入（带 Z）显示差 8 小时
+      const date = new Date(c.commit?.author?.date ?? Date.now()).toISOString();
       const author = c.author?.login ?? c.commit?.author?.name ?? 'unknown';
       return {
         id: i + 1,

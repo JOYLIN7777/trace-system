@@ -69,13 +69,98 @@ JSON 结构：
 4. runbooks 至少 2 条（部署/本地启动、故障排查或发布回滚）。
 5. adrs 2~4 条。`;
 
+/**
+ * 从模型输出里提取 JSON 对象，带多级容错：
+ * 严格解析 → 修复字符串内裸换行/控制字符与尾随逗号 → 补全被截断的 JSON → 正则逐字段兜底。
+ * 大模型在长输出里经常漏转义或中途截断，直接 JSON.parse 会整段失败导致补全全丢。
+ */
 function extractJsonObject(text: string): unknown {
   let s = text.trim();
   s = s.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/i, '').trim();
   const start = s.indexOf('{');
   const end = s.lastIndexOf('}');
   if (start < 0 || end <= start) throw new Error('模型没有返回 JSON 对象');
-  return JSON.parse(s.slice(start, end + 1));
+  const body = s.slice(start, end + 1);
+
+  // 1) 严格解析
+  try {
+    return JSON.parse(body);
+  } catch { /* 继续容错 */ }
+
+  // 2) 修复：字符串值内的裸换行/制表符转义、尾随逗号
+  try {
+    const repaired = body
+      // 只在双引号字符串内部把裸 \n \r \t 转成转义序列
+      .replace(/"((?:\\.|[^"\\])*)"/g, (_m, inner: string) =>
+        `"${inner.replace(/\r/g, '\\r').replace(/\n/g, '\\n').replace(/\t/g, '\\t')}"`)
+      // 去掉数组/对象里元素后的尾随逗号
+      .replace(/,(\s*[\]}])/g, '$1');
+    return JSON.parse(repaired);
+  } catch { /* 继续容错 */ }
+
+  // 3) 截断修复：找到最后一个完整字段后补齐剩余的 ] 和 }
+  try {
+    const fixed = closeTruncatedJson(body);
+    if (fixed) {
+      try { return JSON.parse(fixed); } catch { /* 继续兜底 */ }
+    }
+  } catch { /* 继续兜底 */ }
+
+  // 4) 正则兜底：逐个提取能识别的数组字段，保证部分结果可用而非全丢
+  const partial = salvageArrays(contentText(text));
+  if (Object.keys(partial).length > 0) return partial;
+  throw new Error('模型返回的 JSON 格式错误且无法修复');
+}
+
+/** 取原文（用于兜底提取） */
+function contentText(text: string): string {
+  return text.trim().replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/i, '').trim();
+}
+
+/**
+ * 尝试补全被截断的 JSON：按栈结构补齐未闭合的 ] } 与未完成的字符串/键值对。
+ * 只做保守修复，避免把错误内容硬凑成合法 JSON。
+ */
+function closeTruncatedJson(s: string): string | null {
+  const stack: string[] = [];
+  let inString = false;
+  let escaped = false;
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if (inString) {
+      if (escaped) { escaped = false; continue; }
+      if (ch === '\\') { escaped = true; continue; }
+      if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === '"') inString = true;
+    else if (ch === '{' || ch === '[') stack.push(ch);
+    else if (ch === '}' || ch === ']') stack.pop();
+  }
+  let out = s;
+  if (inString) out += '"';
+  // 若结尾停在逗号或冒号后，补一个占位值
+  if (/[,:]\s*$/.test(out)) out += 'null';
+  for (let i = stack.length - 1; i >= 0; i--) {
+    out += stack[i] === '{' ? '}' : ']';
+  }
+  return out;
+}
+
+/** 正则兜底：从文本里抠出 description 与几个已知的 JSON 数组字段 */
+function salvageArrays(s: string): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  const dm = /"description"\s*:\s*"((?:\\.|[^"\\])*)"/.exec(s);
+  if (dm) out.description = dm[1].replace(/\\n/g, '\n').replace(/\\"/g, '"');
+  for (const key of ['glossary', 'dependencies', 'setupSteps', 'adrs', 'flows', 'runbooks']) {
+    const km = new RegExp(`"${key}"\\s*:\\s*(\\[[\\s\\S]*?\\])`).exec(s);
+    if (!km) continue;
+    try {
+      const arr = JSON.parse(km[1].replace(/,(\s*\])/g, '$1'));
+      if (Array.isArray(arr) && arr.length > 0) out[key] = arr;
+    } catch { /* 单个字段解析失败就跳过 */ }
+  }
+  return out;
 }
 
 function asStringArray(v: unknown): string[] | undefined {

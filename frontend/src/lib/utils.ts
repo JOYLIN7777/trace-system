@@ -8,7 +8,15 @@ export function cn(...inputs: ClassValue[]) {
 
 /** 格式化日期时间 */
 export function formatDateTime(value: string | Date): string {
-  const d = typeof value === 'string' ? new Date(value) : value;
+  let d: Date;
+  if (typeof value === 'string') {
+    // 兼容历史数据：GitHub 导入曾把 ISO 截成无时区 "YYYY-MM-DDTHH:mm:ss"（实际是 UTC），
+    // 直接 new Date() 会当成本地时间导致与其他来源差 8 小时。这里按 UTC 解析后统一转本地。
+    const noTzIso = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$/.test(value);
+    d = noTzIso ? new Date(`${value}Z`) : new Date(value);
+  } else {
+    d = value;
+  }
   if (Number.isNaN(d.getTime())) return '—';
   return new Intl.DateTimeFormat('zh-CN', {
     year: 'numeric',

@@ -10,6 +10,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
+import { InfoHint } from '@/components/ui/InfoHint';
 import {
   createProject, importProject, validateProjectCode, saveUserArchive,
   type CreateProjectInput,
@@ -272,10 +273,11 @@ function ImportPreviewCard({ preview, enriched }: { preview: ImportPreview; enri
         </div>
       )}
 
-      <p className="mt-3 text-[11px] leading-5 text-muted-foreground">
-        导入后会保存到<strong className="font-medium text-foreground">服务端数据库</strong>（user_data_store 表，登录同一账号的不同端口/浏览器自动同步），本机浏览器仅作离线缓存；
-        保存内容：项目信息、后端接口档案、前端页面与前后端关联、业务链路、运维手册、术语、架构决策与提交记录；
-        其余空白档案可点下方「AI 分析补全档案」自动填入。
+      <p className="mt-3 flex items-center gap-1 text-[11px] leading-5 text-muted-foreground">
+        导入结果将保存到服务端数据库
+        <InfoHint label="保存说明">
+          保存到服务端 <strong>user_data_store</strong> 表，登录同一账号的不同端口/浏览器自动同步，本机浏览器仅作离线缓存。保存内容：项目信息、接口档案、前端页面与前后端关联、业务链路、运维手册、术语、架构决策与提交记录。
+        </InfoHint>
       </p>
     </div>
   );
@@ -283,23 +285,34 @@ function ImportPreviewCard({ preview, enriched }: { preview: ImportPreview; enri
 
 /** 预览 + AI 补全操作（GitHub / 本地文件夹共用） */
 function ImportPreviewPanel({
-  preview, enriching, enriched, onEnrich,
+  preview, enriching, enriched, onEnrich, onBackground,
 }: {
   preview: ImportPreview;
   enriching: boolean;
   enriched: boolean;
   onEnrich: () => void;
+  onBackground: () => void;
 }) {
   return (
     <>
       <ImportPreviewCard preview={preview} enriched={enriched} />
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <Button variant="outline" size="sm" onClick={onEnrich} disabled={enriching} className="gap-1.5">
-          {enriching ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5 text-primary" />}
-          {enriching ? 'AI 正在分析项目…' : enriched ? '重新让 AI 分析补全' : 'AI 分析补全档案'}
-        </Button>
-        <span className="text-[11px] leading-5 text-muted-foreground">
-          用已配置的大模型补全描述 / 术语 / 业务链路 / 运维手册 / 架构决策（只基于解析结果，不编造）
+        <div className="flex items-center gap-2">
+          <Button variant="outline" size="sm" onClick={onEnrich} disabled={enriching} className="gap-1.5">
+            {enriching ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5 text-primary" />}
+            {enriching ? 'AI 正在分析项目…' : enriched ? '重新让 AI 分析补全' : 'AI 分析补全档案'}
+          </Button>
+          {enriching && (
+            <Button size="sm" variant="ghost" onClick={onBackground} className="h-8 text-[11px] text-primary">
+              不等了，后台导入
+            </Button>
+          )}
+        </div>
+        <span className="flex items-center gap-1 text-[11px] leading-5 text-muted-foreground">
+          {enriching ? '分析较慢可转后台，不影响导入' : '基于解析结果补全，不编造'}
+          <InfoHint label="AI 补全范围">
+            用已配置的大模型补全项目描述、术语、业务链路、运维手册与架构决策，只基于本次解析结果推断，不编造接口或命令。分析较慢时可点「后台导入」，关闭弹框后在右下角查看进度。
+          </InfoHint>
         </span>
       </div>
     </>
@@ -394,7 +407,7 @@ export function CreateProjectDialog({
   }
 
   /** 统一落库：创建项目 + 写入导入的全部档案 + 立即写入服务端数据库并等待结果 */
-  async function persistImport(p: ImportPreview) {
+  async function persistImport(p: ImportPreview, background = false) {
     if (saving) return;
     const err = validateProjectCode(p.projectCode);
     if (err) {
@@ -438,12 +451,12 @@ export function CreateProjectDialog({
       }
       invalidateKnowledgeIndex();
 
-      // 本地档案已落盘，启动后台任务：关闭弹框/切Tab后进度仍在右下角显示
-      startImportTask({ projectCode: created.projectCode, projectName: created.projectName });
+      // 前台"导入并打开"：直接跳转，不弹进度浮窗（避免跳转后又冒出"打开项目"按钮）
+      // 后台导入：启动右下角任务浮窗，关闭弹框但不跳转
+      if (background) startImportTask({ projectCode: created.projectCode, projectName: created.projectName });
 
-      // 先关闭弹框，再后台同步（同步较慢，不阻塞用户）
       onOpenChange(false);
-      onCreated(created.projectCode);
+      if (!background) onCreated(created.projectCode);
       setSaving(false);
 
       // 异步任务链：写服务端 → 向量化；不 await，弹框关闭后继续
@@ -520,7 +533,10 @@ export function CreateProjectDialog({
     } catch (e) {
       const err = e as Error;
       if (err.name !== 'AbortError') {
-        toast.error(`AI 分析失败：${err.message || '请检查模型配置'}`);
+        // AI 补全只是锦上添花，失败不应阻塞导入；提示简化，避免把模型原始报错甩给用户
+        toast.warning('AI 补全未完成，不影响导入', {
+          description: '可直接导入解析结果，或稍后重试 AI 补全。若反复失败请检查「系统维护 → 智能体设置」的模型配置。',
+        });
       }
     } finally {
       enrichAbortRef.current = null;
@@ -703,10 +719,14 @@ export function CreateProjectDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="flex max-h-[88vh] w-[94vw] max-w-2xl flex-col gap-0 overflow-hidden rounded-2xl p-0">
         <DialogHeader className="shrink-0 border-b p-5 pb-4">
-          <DialogTitle className="text-base">新增项目</DialogTitle>
-          <DialogDescription className="text-xs leading-5">
-            推荐直接导入已有代码：填 GitHub 地址或选本地项目文件夹，自动识别技术栈、模块、后端接口与 DTO 字段、前端页面/路由/API 调用并关联前后端；
-            解析后自动让 AI 补全描述、术语、业务链路与运维手册，你在预览里确认后再导入。也可以手动填写。
+          <DialogTitle className="flex items-center gap-1.5 text-base">
+            新增项目
+            <InfoHint label="新增项目说明">
+              推荐导入已有代码（GitHub 地址 / 本地文件夹 / SVN），系统自动识别技术栈、模块、接口、前端页面与 API 调用并关联前后端；解析后自动让 AI 补全描述、术语、业务链路与运维手册，确认后再导入。也可手动填写。
+            </InfoHint>
+          </DialogTitle>
+          <DialogDescription className="text-xs leading-5 text-muted-foreground">
+            导入代码或手动填写，解析后可让 AI 补全档案
           </DialogDescription>
           <div className="mt-3 grid grid-cols-2 gap-1 rounded-md bg-muted p-1 sm:grid-cols-4">
             {MODES.map((m) => {
@@ -767,14 +787,20 @@ export function CreateProjectDialog({
                   <Loader2 className="h-3 w-3 animate-spin" /> {ghProgress}
                 </p>
               )}
-              <p className="mt-1.5 text-[11px] leading-5 text-muted-foreground">
-                公开仓库无需登录即可解析；自动读取仓库信息、文件树、README、后端 Controller/DTO、前端页面/路由/API 调用与提交记录（并发分页，填 Token 拉全量上限 5000 条，未填上限 1200 条以避开匿名限流）；并为最近 10 条提交拉取逐行 diff 用于代码对比。
+              <p className="mt-1.5 flex items-center gap-1 text-[11px] leading-5 text-muted-foreground">
+                公开仓库无需登录即可解析
+                <InfoHint label="解析范围说明">
+                  自动读取仓库信息、文件树、README、后端 Controller/DTO、前端页面/路由/API 调用与提交记录。填 Token 拉全量上限 5000 条，未填上限 1200 条以避开匿名限流；最近 10 条提交拉取逐行 diff 用于代码对比。
+                </InfoHint>
               </p>
             </div>
 
             <div>
-              <label className="mb-1.5 block text-xs font-medium">
-                GitHub Token <span className="font-normal text-muted-foreground">（选填，私有仓库或触发限流时使用）</span>
+              <label className="mb-1.5 flex items-center gap-1 text-xs font-medium">
+                GitHub Token <span className="font-normal text-muted-foreground">（选填）</span>
+                <InfoHint label="Token 说明">
+                  私有仓库或触发限流时填写 Personal Access Token。Token 只用于本次解析请求，不会保存到本机或上传到本项目服务器。
+                </InfoHint>
               </label>
               <Input
                 type="password"
@@ -788,9 +814,6 @@ export function CreateProjectDialog({
                 placeholder="选填：需要时粘贴 Personal Access Token"
                 className="h-9 font-mono text-xs"
               />
-              <p className="mt-1.5 text-[11px] leading-5 text-muted-foreground">
-                Token 只用于本次解析请求，不会保存到本机或上传到本项目服务器。
-              </p>
             </div>
 
             {ghError && (
@@ -806,11 +829,15 @@ export function CreateProjectDialog({
                 enriching={enriching}
                 enriched={enriched}
                 onEnrich={() => void enrichPreview()}
+                onBackground={() => preview && void persistImport(preview, true)}
               />
             )}
 
             <div className="flex items-center justify-end gap-2 border-t pt-4">
               <Button variant="outline" onClick={() => onOpenChange(false)}>取消</Button>
+              <Button variant="outline" disabled={!preview || saving} onClick={() => preview && void persistImport(preview, true)} title="关闭弹框后在后台导入，完成后右下角提示">
+                后台导入
+              </Button>
               <Button disabled={!preview || saving} onClick={() => preview && void persistImport(preview)}>
                 {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />}
                 {saving ? '保存到数据库…' : '导入并打开'}
@@ -824,9 +851,11 @@ export function CreateProjectDialog({
             <div className="rounded-xl border border-dashed bg-muted/20 p-5 text-center">
               <FolderOpen className="mx-auto h-8 w-8 text-primary" />
               <div className="mt-2 text-sm font-medium">选择本地项目文件夹</div>
-              <p className="mx-auto mt-1 max-w-md text-[11px] leading-5 text-muted-foreground">
-                在浏览器本地扫描（不会上传代码）：自动识别技术栈、顶层模块、README 启动步骤，解析后端 Spring Controller / DTO 字段，
-                以及前端页面、路由与 API 调用，并把前后端关联起来；同时读取项目里的 .git / .svn 元数据同步本地提交历史（变更记录）。源码扫描会忽略 node_modules / .git / target / dist 等目录。
+              <p className="mx-auto mt-1 flex items-center justify-center gap-1 text-[11px] leading-5 text-muted-foreground">
+                浏览器本地扫描，代码不上传
+                <InfoHint label="本地扫描说明">
+                  自动识别技术栈、模块、README 启动步骤、后端 Controller/DTO 字段、前端页面/路由/API 调用并关联前后端；读取 .git / .svn 元数据同步提交历史。忽略 node_modules / .git / target / dist 等目录。
+                </InfoHint>
               </p>
               <Button variant="outline" className="mt-3" disabled={localLoading} onClick={() => folderRef.current?.click()}>
                 {localLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <FolderOpen className="h-4 w-4" />}
@@ -858,11 +887,15 @@ export function CreateProjectDialog({
                 enriching={enriching}
                 enriched={enriched}
                 onEnrich={() => void enrichPreview()}
+                onBackground={() => preview && void persistImport(preview, true)}
               />
             )}
 
             <div className="flex items-center justify-end gap-2 border-t pt-4">
               <Button variant="outline" onClick={() => onOpenChange(false)}>取消</Button>
+              <Button variant="outline" disabled={!preview || saving} onClick={() => preview && void persistImport(preview, true)} title="关闭弹框后在后台导入，完成后右下角提示">
+                后台导入
+              </Button>
               <Button disabled={!preview || saving} onClick={() => preview && void persistImport(preview)}>
                 {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />}
                 {saving ? '保存到数据库…' : '导入并打开'}
@@ -916,10 +949,11 @@ export function CreateProjectDialog({
             <div className="rounded-xl border border-dashed bg-muted/20 p-5 text-center">
               <GitBranch className="mx-auto h-8 w-8 text-primary" />
               <div className="mt-2 text-sm font-medium">选择本地 SVN 工作副本</div>
-              <p className="mx-auto mt-1 max-w-md text-[11px] leading-5 text-muted-foreground">
-                选择已经 svn checkout 的工作副本根目录。扫描在浏览器本地完成（不上传代码）：自动识别技术栈、接口、前端路由与 API 调用，
-                并从 <code className="font-mono">.svn/wc.db</code> 同步提交历史（变更编号、提交人、时间与改动文件清单）。
-                注意：SVN 工作副本不含上一版本正文，逐行 diff 需在仓库执行 svn diff 后粘贴。
+              <p className="mx-auto mt-1 flex flex-wrap items-center justify-center gap-x-1 gap-y-0.5 text-[11px] leading-5 text-muted-foreground">
+                浏览器本地扫描，代码不上传
+                <InfoHint label="SVN 工作副本说明">
+                  选择已 svn checkout 的工作副本根目录。自动识别技术栈、接口、前端路由与 API 调用，并从 <code className="font-mono">.svn/wc.db</code> 同步提交历史。SVN 工作副本不含上一版本正文，逐行 diff 需在仓库执行 svn diff 后粘贴。
+                </InfoHint>
               </p>
               <Button variant="outline" className="mt-3" disabled={localLoading} onClick={() => folderRef.current?.click()}>
                 {localLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <GitBranch className="h-4 w-4" />}
@@ -951,11 +985,15 @@ export function CreateProjectDialog({
                 enriching={enriching}
                 enriched={enriched}
                 onEnrich={() => void enrichPreview()}
+                onBackground={() => preview && void persistImport(preview, true)}
               />
             )}
 
             <div className="flex items-center justify-end gap-2 border-t pt-4">
               <Button variant="outline" onClick={() => onOpenChange(false)}>取消</Button>
+              <Button variant="outline" disabled={!preview || saving} onClick={() => preview && void persistImport(preview, true)} title="关闭弹框后在后台导入，完成后右下角提示">
+                后台导入
+              </Button>
               <Button disabled={!preview || saving} onClick={() => preview && void persistImport(preview)}>
                 {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />}
                 {saving ? '保存到数据库…' : '导入并打开'}

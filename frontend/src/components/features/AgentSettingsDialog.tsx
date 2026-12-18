@@ -466,7 +466,7 @@ export function AgentSettingsForm({
                     <button
                       onClick={() => void testSaved(m)}
                       disabled={testingId !== null || saving}
-                      title="测试连接（使用已保存的 Key）"
+                      title="测试连接"
                       className="flex h-6 w-6 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-40"
                     >
                       {testingId === m.id ? <Loader2 className="h-3 w-3 animate-spin" /> : <Zap className="h-3 w-3" />}

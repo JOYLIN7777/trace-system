@@ -11,6 +11,7 @@ import { WikiPage, WikiSection, WikiEmpty } from '@/components/wiki/WikiPage';
 import { isAdmin } from '@/lib/auth';
 import { getProjectScope } from '@/lib/project';
 import { openInterfaceDialog, parseInterfaceLink } from '@/lib/interfaceDialog';
+import { openChangeDialog } from '@/lib/changeDialog';
 import { PROJECTS_CHANGED_EVENT } from '@/lib/projectStore';
 import { runInspection, type InspectionFinding } from '@/lib/knowledge';
 import {
@@ -231,9 +232,21 @@ export default function ProjectInspect() {
                             {f.route && (
                               <button
                                 onClick={() => {
-                                  const detail = parseInterfaceLink(f.route!);
-                                  if (detail) openInterfaceDialog(detail.code, detail.interfaceId);
-                                  else navigate(f.route!);
+                                  const route = f.route!;
+                                  // 变更详情：就地弹框打开，底部页面保持巡检页不动
+                                  const cm = /\/changes\?open=([^&]+)/.exec(route);
+                                  if (cm) {
+                                    const changeNo = decodeURIComponent(cm[1]);
+                                    openChangeDialog(code ?? '', changeNo, route.includes('edit=1'));
+                                    return;
+                                  }
+                                  const detail = parseInterfaceLink(route);
+                                  if (detail) {
+                                    // 字段字典缺口：直达接口详情的字段字典页签
+                                    openInterfaceDialog(detail.code, detail.interfaceId, undefined, undefined, false, route.includes('tab=fields') ? 'fields' : undefined);
+                                    return;
+                                  }
+                                  navigate(route);
                                 }}
                                 className="inline-flex shrink-0 items-center gap-1 rounded-md border bg-card px-2.5 py-1 text-[11px] font-medium text-primary transition-colors hover:border-primary/40 hover:bg-primary/5"
                               >

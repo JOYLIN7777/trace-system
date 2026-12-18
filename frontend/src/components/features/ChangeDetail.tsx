@@ -3,13 +3,15 @@ import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { toast } from 'sonner';
 import {
   GitCommitHorizontal, User, CalendarDays, GitBranch, Tag,
-  AlertTriangle, FileCode2, Link2, ShieldAlert, FolderGit2, ArrowLeft, Copy, Plus,
+  AlertTriangle, FileCode2, Link2, ShieldAlert, FolderGit2, ArrowLeft, Copy, Plus, Pencil, Loader2,
 } from 'lucide-react';
 import { UnifiedDiffView } from '@/components/features/UnifiedDiffView';
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription,
 } from '@/components/ui/dialog';
 import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { formatDateTime } from '@/lib/utils';
 import { openInterfaceDialog } from '@/lib/interfaceDialog';
@@ -29,8 +31,8 @@ const statusVariant: Record<ChangeStatus, 'success' | 'warning' | 'default' | 's
 /** 变更详情页签取值（与 URL ?tab= 对应；默认 trace 不写入 URL） */
 const CHANGE_TABS = ['trace', 'diff', 'impact'];
 
-/**
- * 代码对比：取自water-kb-rag真实提交ffbd3b7（TipTap编辑器内核改造）的diff片段。
+  /**
+   * 代码对比：取自water-kb-rag真实提交ffbd3b7（TipTap编辑器内核改造）的diff片段。
  * 真实场景应从commit hash派生diff，此处按变更记录展示对应片段。
  */
 const diffByCommit: Record<string, { before: string; after: string; file: string }> = {
@@ -109,6 +111,8 @@ export function ChangeDetail({
   onOpenChange,
   projectCode,
   onDiffSaved,
+  assistantSafe = false,
+  forceEdit = false,
 }: {
   record: ChangeRecord | null;
   open: boolean;
@@ -116,6 +120,10 @@ export function ChangeDetail({
   projectCode?: string;
   /** 粘贴/保存 diff 后通知父页面刷新档案 */
   onDiffSaved?: () => void;
+  /** 从智能助手打开：弹框左移并让出右侧助手面板 */
+  assistantSafe?: boolean;
+  /** 外部强制展开编辑态（档案巡检「去处理」直达编辑） */
+  forceEdit?: boolean;
 }) {
   const navigate = useNavigate();
   const location = useLocation();
@@ -124,11 +132,22 @@ export function ChangeDetail({
   const [pasteOpen, setPasteOpen] = useState(false);
   const [diffDraft, setDiffDraft] = useState('');
   const [diffSaving, setDiffSaving] = useState(false);
+  // 追溯信息编辑（评审人 / 注意事项 / 受影响接口），供档案巡检「去处理」直达后直接补填
+  const [editOpen, setEditOpen] = useState(false);
+  const [editReviewer, setEditReviewer] = useState('');
+  const [editNotes, setEditNotes] = useState('');
+  const [editApis, setEditApis] = useState('');
+  const [editSaving, setEditSaving] = useState(false);
   useEffect(() => {
     setLocalDiff(record?.diff ?? '');
     setPasteOpen(false);
     setDiffDraft('');
-  }, [record?.changeNo, record?.diff]);
+    setEditReviewer(record?.reviewer ?? '');
+    setEditNotes(record?.notes ?? '');
+    setEditApis((record?.affectedApis ?? []).join('、'));
+    // 巡检深链带 edit=1 时自动展开编辑态
+    setEditOpen(forceEdit || searchParams.get('edit') === '1');
+  }, [record?.changeNo, record?.diff, record?.reviewer, record?.notes]);
   const backOnClose = (location.state as { backOnClose?: boolean } | null)?.backOnClose === true;
   const handleOpenChange = (v: boolean) => {
     if (!v && backOnClose) {
@@ -177,6 +196,30 @@ export function ChangeDetail({
       setDiffSaving(false);
     }
   }
+
+  /** 保存追溯信息（评审人 / 注意事项 / 受影响接口）到项目档案并同步服务端 */
+  async function saveTraceInfo() {
+    if (!projectCode || !record) return;
+    setEditSaving(true);
+    try {
+      const apis = editApis.split(/[、,，\s]+/).map((s: string) => s.trim()).filter(Boolean);
+      const changes = getUserArchive(projectCode).changes.map((c) =>
+        c.changeNo === record!.changeNo
+          ? { ...c, reviewer: editReviewer.trim(), notes: editNotes.trim(), affectedApis: apis }
+          : c,
+      );
+      saveUserArchive(projectCode, { changes });
+      const saved = await flushNow(['trace-user-archives']);
+      setEditOpen(false);
+      toast.success(saved.ok ? '已保存到服务端数据库' : '已存本机缓存，稍后自动同步', {
+        description: saved.ok ? '评审人、注意事项与受影响接口已更新' : saved.error,
+      });
+      onDiffSaved?.();
+    } finally {
+      setEditSaving(false);
+    }
+  }
+
   const changedFiles = record.changedFiles ?? [];
   const isAutoCollected = /git|SVN/i.test(record.source);
   /** 从接口档案等页面跳转过来时带上的返回标签（location.state.backLabel） */
@@ -198,7 +241,7 @@ export function ChangeDetail({
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
-      <DialogContent className="flex max-h-[88vh] w-[94vw] max-w-5xl flex-col gap-0 overflow-hidden rounded-2xl p-0">
+      <DialogContent assistantSafe={assistantSafe} className="flex max-h-[88vh] w-[94vw] max-w-5xl flex-col gap-0 overflow-hidden rounded-2xl p-0">
         {/* 头部 */}
         <DialogHeader className="shrink-0 border-b p-6 pb-4">
           {backLabel && (
@@ -233,6 +276,34 @@ export function ChangeDetail({
 
             {/* 追溯信息 */}
             <TabsContent value="trace" className="mt-5 space-y-5">
+              {projectCode && (
+                <div className="flex justify-end">
+                  <Button size="sm" variant="outline" className="h-8 gap-1.5 text-[11px]" onClick={() => setEditOpen((v) => !v)}>
+                    <Pencil className="h-3 w-3" /> {editOpen ? '收起编辑' : '编辑追溯信息'}
+                  </Button>
+                </div>
+              )}
+              {editOpen && (
+                <section className="space-y-3 rounded-lg border border-primary/20 bg-primary/[0.03] p-3">
+                  <div>
+                    <label className="mb-1 block text-[11px] font-medium">评审人</label>
+                    <Input value={editReviewer} onChange={(e) => setEditReviewer(e.target.value)} placeholder="待指定" className="h-8 text-xs" />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[11px] font-medium">注意事项与已知坑</label>
+                    <textarea value={editNotes} onChange={(e) => setEditNotes(e.target.value)} rows={3} placeholder="记录本次改动的坑或注意点" className="w-full rounded-md border bg-background px-2.5 py-1.5 text-xs" />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[11px] font-medium">受影响接口（顿号/逗号分隔）</label>
+                    <Input value={editApis} onChange={(e) => setEditApis(e.target.value)} placeholder="API-CHAT-001、API-CHAT-002" className="h-8 font-mono text-xs" />
+                  </div>
+                  <div className="flex justify-end">
+                    <Button size="sm" disabled={editSaving} onClick={() => void saveTraceInfo()} className="h-8 text-[11px]">
+                      {editSaving ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : null} 保存
+                    </Button>
+                  </div>
+                </section>
+              )}
               <section>
                 <h4 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">为什么改</h4>
                 <p className="rounded-md border bg-muted/40 p-3 text-sm leading-relaxed">{record.reason}</p>

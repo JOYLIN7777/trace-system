@@ -54,6 +54,7 @@ export function InterfaceQuickView() {
       backLabel={target.backLabel}
       onBack={close}
       assistantSafe={!!target.fromAssistant}
+      initialTab={target.tab}
     />
   );
 }

@@ -1,14 +1,18 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { Search, ChevronRight, AlertTriangle } from 'lucide-react';
+import { Search, ChevronRight, AlertTriangle, Plus, Trash2, Loader2 } from 'lucide-react';
 import { Card } from '@/components/ui/card';
+import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { ChangeDetail } from '@/components/features/ChangeDetail';
 import { WikiPage } from '@/components/wiki/WikiPage';
 import { getProjectScope } from '@/lib/project';
+import { canEdit, editBucket } from '@/lib/archiveEdit';
+import { PROJECTS_CHANGED_EVENT } from '@/lib/projectStore';
 import { cn, formatDateTime } from '@/lib/utils';
-import type { ChangeStatus, ChangeType } from '@/types';
+import type { ChangeRecord, ChangeStatus, ChangeType } from '@/types';
 
 const typeVariant: Record<ChangeType, 'default' | 'success' | 'warning' | 'destructive' | 'secondary'> = {
   新增: 'success', 修改: 'default', 删除: 'destructive', 修复: 'warning', 重构: 'secondary', 配置: 'secondary',
@@ -16,6 +20,31 @@ const typeVariant: Record<ChangeType, 'default' | 'success' | 'warning' | 'destr
 const statusVariant: Record<ChangeStatus, 'success' | 'warning' | 'default' | 'secondary'> = {
   已发布: 'success', 待评审: 'warning', 草稿: 'secondary', 废弃: 'default',
 };
+const CHANGE_TYPES: ChangeType[] = ['新增', '修改', '删除', '修复', '重构', '配置'];
+const CHANGE_STATUSES: ChangeStatus[] = ['草稿', '待评审', '已发布', '废弃'];
+
+interface ChangeDraft {
+  changeNo: string;
+  summary: string;
+  changeType: ChangeType;
+  reason: string;
+  source: string;
+  requester: string;
+  author: string;
+  reviewer: string;
+  commitHash: string;
+  branch: string;
+  affectedApis: string;
+  breaking: boolean;
+  notes: string;
+  status: ChangeStatus;
+}
+
+const emptyDraft = (): ChangeDraft => ({
+  changeNo: '', summary: '', changeType: '修改', reason: '', source: '',
+  requester: '', author: '', reviewer: '', commitHash: '', branch: '',
+  affectedApis: '', breaking: false, notes: '', status: '草稿',
+});
 
 /** 变更记录页：按类型筛选 + 搜索 + 点击查看变更详情与代码对比（?open=变更编号 自动打开） */
 export default function ProjectChanges() {
@@ -27,11 +56,81 @@ export default function ProjectChanges() {
   const [kw, setKw] = useState('');
   const [type, setType] = useState('all');
   const [limit, setLimit] = useState(30);
+  const [creating, setCreating] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [draft, setDraft] = useState<ChangeDraft>(emptyDraft);
 
   // 筛选条件变化时重置分页
   useEffect(() => {
     setLimit(30);
   }, [kw, type]);
+
+  // 档案被管理员编辑后广播刷新事件，重新拉取 scope
+  useEffect(() => {
+    const refresh = () => setVersion((v) => v + 1);
+    window.addEventListener(PROJECTS_CHANGED_EVENT, refresh);
+    return () => window.removeEventListener(PROJECTS_CHANGED_EVENT, refresh);
+  }, []);
+
+  function patchDraft(patch: Partial<ChangeDraft>) {
+    setDraft((d) => ({ ...d, ...patch }));
+  }
+
+  function openCreate() {
+    setDraft(emptyDraft());
+    setCreating(true);
+  }
+
+  async function saveChange() {
+    if (!code) return;
+    const required = ['changeNo', 'summary', 'reason', 'requester', 'author', 'commitHash', 'branch'] as const;
+    if (required.some((k) => !draft[k].trim())) return;
+    setSaving(true);
+    try {
+      const newRecord: ChangeRecord = {
+        id: Date.now(),
+        projectCode: code,
+        changeNo: draft.changeNo.trim(),
+        summary: draft.summary.trim(),
+        changeType: draft.changeType,
+        reason: draft.reason.trim(),
+        source: draft.source.trim(),
+        requester: draft.requester.trim(),
+        author: draft.author.trim(),
+        reviewer: draft.reviewer.trim() || undefined,
+        commitHash: draft.commitHash.trim(),
+        branch: draft.branch.trim(),
+        status: draft.status,
+        affectedApis: draft.affectedApis.split(/[,，]/).map((s) => s.trim()).filter(Boolean),
+        breaking: draft.breaking,
+        notes: draft.notes.trim() || undefined,
+        createdAt: new Date().toISOString(),
+      };
+      await editBucket(code, 'changes', (arr) => [...(arr as ChangeRecord[]), newRecord], '变更记录已新增');
+      setCreating(false);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function deleteChange(id: number, changeNo: string) {
+    if (!code || !window.confirm('确定删除这条变更记录？')) return;
+    setSaving(true);
+    try {
+      await editBucket(code, 'changes', (arr) => (arr as ChangeRecord[]).filter((c) => c.id !== id), '变更记录已删除');
+      // 若当前打开的正是被删记录，清掉 ?open= 以免指向不存在的变更
+      if (searchParams.get('open') === changeNo) {
+        setSearchParams((prev) => {
+          const next = new URLSearchParams(prev);
+          next.delete('open');
+          next.delete('tab');
+          return next;
+        });
+      }
+    } finally {
+      setSaving(false);
+    }
+  }
 
   if (!scope || !code) {
     return (
@@ -102,6 +201,11 @@ export default function ProjectChanges() {
             </button>
           ))}
         </div>
+        {canEdit() && (
+          <Button size="sm" className="ml-auto h-9 gap-1" onClick={openCreate}>
+            <Plus className="h-3.5 w-3.5" /> 新增变更
+          </Button>
+        )}
       </div>
 
       <div className="text-xs text-muted-foreground">
@@ -137,6 +241,16 @@ export default function ProjectChanges() {
                   </Badge>
                 )}
                 <span className="ml-auto hidden text-[11px] text-muted-foreground sm:block">{formatDateTime(c.createdAt)}</span>
+                {canEdit() && (
+                  <button
+                    onClick={(e) => { e.stopPropagation(); void deleteChange(c.id, c.changeNo); }}
+                    disabled={saving}
+                    className="rounded p-1 text-muted-foreground/60 transition-colors hover:bg-muted hover:text-destructive"
+                    title="删除变更记录"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                )}
               </div>
 
               <h2 className="mt-2.5 text-[15px] font-semibold leading-6">{c.summary}</h2>
@@ -176,6 +290,7 @@ export default function ProjectChanges() {
       <ChangeDetail
         record={target}
         projectCode={code}
+        assistantSafe={searchParams.get('fromAssistant') === '1'}
         onDiffSaved={() => setVersion((v) => v + 1)}
         open={!!target}
         onOpenChange={(v) => {
@@ -189,6 +304,94 @@ export default function ProjectChanges() {
           }
         }}
       />
+
+      {/* 新增变更记录弹框（管理员） */}
+      <Dialog open={creating} onOpenChange={(v) => !v && setCreating(false)}>
+        <DialogContent className="flex max-h-[88vh] w-[94vw] max-w-2xl flex-col gap-0 overflow-hidden rounded-2xl p-0">
+          <DialogHeader className="shrink-0 border-b p-5 pb-4">
+            <DialogTitle>新增变更记录</DialogTitle>
+          </DialogHeader>
+          <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-5">
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="mb-1 block text-xs font-medium">变更编号 <span className="text-destructive">*</span></label>
+                <Input value={draft.changeNo} onChange={(e) => patchDraft({ changeNo: e.target.value })} placeholder="如 CHG-2026-001" className="font-mono" />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-medium">变更类型 <span className="text-destructive">*</span></label>
+                <select value={draft.changeType} onChange={(e) => patchDraft({ changeType: e.target.value as ChangeType })} className="w-full rounded-md border bg-background px-2 py-1.5 text-xs">
+                  {CHANGE_TYPES.map((t) => <option key={t}>{t}</option>)}
+                </select>
+              </div>
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium">变更标题 <span className="text-destructive">*</span></label>
+              <Input value={draft.summary} onChange={(e) => patchDraft({ summary: e.target.value })} placeholder="一句话概括这次变更" />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium">变更原因 <span className="text-destructive">*</span></label>
+              <textarea value={draft.reason} onChange={(e) => patchDraft({ reason: e.target.value })} rows={2} placeholder="为什么做这次变更" className="w-full rounded-md border bg-background px-2.5 py-2 text-xs" />
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="mb-1 block text-xs font-medium">提出人 <span className="text-destructive">*</span></label>
+                <Input value={draft.requester} onChange={(e) => patchDraft({ requester: e.target.value })} />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-medium">改动人 <span className="text-destructive">*</span></label>
+                <Input value={draft.author} onChange={(e) => patchDraft({ author: e.target.value })} />
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="mb-1 block text-xs font-medium">评审人（可选）</label>
+                <Input value={draft.reviewer} onChange={(e) => patchDraft({ reviewer: e.target.value })} />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-medium">状态 <span className="text-destructive">*</span></label>
+                <select value={draft.status} onChange={(e) => patchDraft({ status: e.target.value as ChangeStatus })} className="w-full rounded-md border bg-background px-2 py-1.5 text-xs">
+                  {CHANGE_STATUSES.map((s) => <option key={s}>{s}</option>)}
+                </select>
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="mb-1 block text-xs font-medium">commit hash <span className="text-destructive">*</span></label>
+                <Input value={draft.commitHash} onChange={(e) => patchDraft({ commitHash: e.target.value })} className="font-mono" />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-medium">分支 <span className="text-destructive">*</span></label>
+                <Input value={draft.branch} onChange={(e) => patchDraft({ branch: e.target.value })} className="font-mono" />
+              </div>
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium">来源（可选）</label>
+              <Input value={draft.source} onChange={(e) => patchDraft({ source: e.target.value })} placeholder="如 需求 / 缺陷 / 优化" />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium">受影响接口（可选，多个用逗号分隔）</label>
+              <Input value={draft.affectedApis} onChange={(e) => patchDraft({ affectedApis: e.target.value })} className="font-mono" />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium">注意事项（可选）</label>
+              <textarea value={draft.notes} onChange={(e) => patchDraft({ notes: e.target.value })} rows={2} className="w-full rounded-md border bg-background px-2.5 py-2 text-xs" />
+            </div>
+            <label className="flex items-center gap-2 text-xs font-medium">
+              <input type="checkbox" checked={draft.breaking} onChange={(e) => patchDraft({ breaking: e.target.checked })} /> 破坏性变更
+            </label>
+          </div>
+          <div className="flex justify-end gap-2 border-t px-5 py-3">
+            <Button variant="outline" size="sm" onClick={() => setCreating(false)}>取消</Button>
+            <Button
+              size="sm"
+              disabled={saving || !draft.changeNo.trim() || !draft.summary.trim() || !draft.reason.trim() || !draft.requester.trim() || !draft.author.trim() || !draft.commitHash.trim() || !draft.branch.trim()}
+              onClick={() => void saveChange()}
+            >
+              {saving ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : null} 保存
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
     </WikiPage>
   );
 }
