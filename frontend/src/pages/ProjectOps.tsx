@@ -28,6 +28,7 @@ export default function ProjectOps() {
   const { code } = useParams<{ code: string }>();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
+  const fromAssistant = searchParams.get('fromAssistant') === '1';
   const [version, setVersion] = useState(0);
   const scope = useMemo(() => getProjectScope(code), [code, version]);
   const [cat, setCat] = useState('all');
@@ -177,8 +178,8 @@ export default function ProjectOps() {
         </div>
       )}
 
-      <Dialog open={!!target} onOpenChange={(v) => { if (!v) setSearchParams({}); }}>
-        <DialogContent assistantSafe={searchParams.get('fromAssistant') === '1'} className="flex max-h-[88vh] w-[94vw] max-w-2xl flex-col gap-0 overflow-hidden rounded-2xl p-0">
+      <Dialog open={!!target} onOpenChange={(v) => { if (!v) setSearchParams({}); }} modal={!fromAssistant}>
+        <DialogContent assistantSafe={fromAssistant} className="flex max-h-[88vh] w-[94vw] max-w-2xl flex-col gap-0 overflow-hidden rounded-2xl p-0">
           <DialogHeader className="shrink-0 border-b p-5 pb-4">
             <div className="mb-1.5 flex gap-2">
               {target && <Badge variant="outline">{target.category}</Badge>}

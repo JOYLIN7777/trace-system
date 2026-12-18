@@ -164,10 +164,15 @@ public class GithubSyncService {
 
     /** 定时轮询：只处理 enabled = true 的配置，单个项目失败不影响其他项目 */
     public void pollAll() {
+        int projects = 0;
+        int addedTotal = 0;
         for (GithubSyncConfig config : githubSyncMapper.listEnabled()) {
+            projects++;
             try {
                 synchronized (locks.computeIfAbsent(config.getProjectCode(), k -> new Object())) {
-                    doSync(config, "POLL");
+                    GithubSyncResult r = doSync(config, "POLL");
+                    addedTotal += r.getNewCommits();
+                    log.info("GitHub 轮询 project={}：{}", config.getProjectCode(), r.getMessage());
                 }
             } catch (Exception e) {
                 log.warn("GitHub 轮询失败 project={}：{}", config.getProjectCode(), e.getMessage());
@@ -182,6 +187,7 @@ public class GithubSyncService {
                 }
             }
         }
+        log.info("GitHub 定时轮询完成：检查 {} 个项目，新增 {} 条提交", projects, addedTotal);
     }
 
     private GithubSyncResult doSync(GithubSyncConfig config, String triggerType) {

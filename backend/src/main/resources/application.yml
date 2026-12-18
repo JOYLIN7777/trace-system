@@ -39,7 +39,7 @@ trace:
     api-base: ${GITHUB_API_BASE:https://api.github.com}
     token: ${GITHUB_TOKEN:}
     poll-initial-delay-ms: ${GITHUB_POLL_INITIAL_DELAY_MS:60000}
-    poll-delay-ms: ${GITHUB_POLL_DELAY_MS:600000}
+    poll-delay-ms: ${GITHUB_POLL_DELAY_MS:120000}
     max-pages: ${GITHUB_MAX_PAGES:5}
     max-new-per-sync: ${GITHUB_MAX_NEW_PER_SYNC:20}
     max-diff-per-sync: ${GITHUB_MAX_DIFF_PER_SYNC:10}

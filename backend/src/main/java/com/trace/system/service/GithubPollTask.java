@@ -23,7 +23,7 @@ public class GithubPollTask {
     private final GithubSyncService githubSyncService;
 
     @Scheduled(initialDelayString = "${trace.github.poll-initial-delay-ms:60000}",
-            fixedDelayString = "${trace.github.poll-delay-ms:600000}")
+            fixedDelayString = "${trace.github.poll-delay-ms:120000}")
     public void poll() {
         try {
             githubSyncService.pollAll();

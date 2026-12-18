@@ -58,11 +58,54 @@ public class GithubClient {
         return s.substring(0, 3) + "****" + s.substring(s.length() - 4);
     }
 
-    /** 提交列表（每页 100 条，按时间倒序）：repo 的斜杠必须保留为路径分隔符 */
+    /** 提交列表（每页 100 条，按时间倒序）：repo 的斜杠必须保留为路径分隔符。
+     *  使用 ETag 条件请求：内容未变时 GitHub 返回 304 且不消耗调用配额，可支持更高频轮询。 */
     public JsonNode listCommits(String repo, String branch, int page, String configToken) {
         String path = "/repos/" + encodeRepo(repo) + "/commits?sha=" + encode(branch)
                 + "&per_page=100&page=" + page;
-        return get(path, configToken);
+        String cacheKey = repo + "|" + branch + "|" + page;
+        return getCached(path, configToken, cacheKey);
+    }
+
+    private static final class CachedResponse {
+        final String etag;
+        final JsonNode body;
+        CachedResponse(String etag, JsonNode body) { this.etag = etag; this.body = body; }
+    }
+
+    private final java.util.concurrent.ConcurrentHashMap<String, CachedResponse> commitCache =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** 带 ETag 的条件 GET：304 直接复用上次结果，不占 GitHub 速率配额 */
+    private JsonNode getCached(String path, String configToken, String cacheKey) {
+        CachedResponse cached = commitCache.get(cacheKey);
+        String base = StringUtils.hasText(apiBase) ? apiBase.trim() : "https://api.github.com";
+        String url = base.endsWith("/") ? base.substring(0, base.length() - 1) + path : base + path;
+        String token = StringUtils.hasText(configToken) ? configToken.trim() : envToken.trim();
+        HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(url))
+                .timeout(Duration.ofSeconds(25))
+                .header("Accept", "application/vnd.github+json")
+                .header("User-Agent", "trace-system-github-sync")
+                .header("X-GitHub-Api-Version", "2022-11-28")
+                .GET();
+        if (StringUtils.hasText(token)) builder.header("Authorization", "Bearer " + token);
+        if (cached != null && StringUtils.hasText(cached.etag)) builder.header("If-None-Match", cached.etag);
+        try {
+            HttpResponse<String> res = httpClient.send(builder.build(), HttpResponse.BodyHandlers.ofString());
+            if (res.statusCode() == 304 && cached != null) return cached.body;
+            if (res.statusCode() == 200) {
+                JsonNode node = objectMapper.readTree(res.body());
+                String etag = res.headers().firstValue("ETag").orElse("");
+                if (StringUtils.hasText(etag)) commitCache.put(cacheKey, new CachedResponse(etag, node));
+                return node;
+            }
+            throw httpError(res);
+        } catch (BusinessException e) {
+            throw e;
+        } catch (Exception e) {
+            log.warn("GitHub 请求失败：{} {}", url, e.getMessage());
+            throw new BusinessException(502, "GitHub 请求失败：" + e.getMessage());
+        }
     }
 
     /** 单条提交详情（含 files[].patch，用于变更记录里的逐行 diff） */
@@ -99,25 +142,29 @@ public class GithubClient {
             if (res.statusCode() == 200) {
                 return objectMapper.readTree(res.body());
             }
-            String upstream = "";
-            try {
-                JsonNode err = objectMapper.readTree(res.body());
-                upstream = err.path("message").asText("");
-            } catch (Exception ignored) {
-                // 非 JSON 响应时忽略
-            }
-            String msg = switch (res.statusCode()) {
-                case 401 -> "GitHub Token 无效或已过期";
-                case 403, 429 -> "GitHub 接口限流或权限不足（" + res.statusCode() + "），请配置 Token 或稍后重试";
-                case 404 -> "仓库不存在，或为私有仓库且未授权";
-                default -> "GitHub 接口返回 " + res.statusCode();
-            };
-            throw new BusinessException(502, msg + (StringUtils.hasText(upstream) ? "：" + upstream : ""));
+            throw httpError(res);
         } catch (BusinessException e) {
             throw e;
         } catch (Exception e) {
             log.warn("GitHub 请求失败：{} {}", url, e.getMessage());
             throw new BusinessException(502, "GitHub 请求失败：" + e.getMessage());
         }
+    }
+
+    private BusinessException httpError(HttpResponse<String> res) {
+        String upstream = "";
+        try {
+            JsonNode err = objectMapper.readTree(res.body());
+            upstream = err.path("message").asText("");
+        } catch (Exception ignored) {
+            // 非 JSON 响应时忽略
+        }
+        String msg = switch (res.statusCode()) {
+            case 401 -> "GitHub Token 无效或已过期";
+            case 403, 429 -> "GitHub 接口限流或权限不足（" + res.statusCode() + "），请配置 Token 或稍后重试";
+            case 404 -> "仓库不存在，或为私有仓库且未授权";
+            default -> "GitHub 接口返回 " + res.statusCode();
+        };
+        return new BusinessException(502, msg + (StringUtils.hasText(upstream) ? "：" + upstream : ""));
     }
 }

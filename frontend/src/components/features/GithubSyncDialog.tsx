@@ -87,7 +87,7 @@ export function GithubSyncDialog({ open, onOpenChange, projectCode, projectName,
       setConfig(saved);
       setToken('');
       toast.success('同步配置已保存', {
-        description: enabled ? '后端将按默认 10 分钟间隔自动检查新提交' : '自动轮询已关闭，可随时手动同步',
+        description: enabled ? '后端将每 2 分钟自动检查新提交' : '自动轮询已关闭，可随时手动同步',
       });
     } catch (e) {
       toast.error((e as Error).message || '保存失败');
@@ -184,7 +184,7 @@ export function GithubSyncDialog({ open, onOpenChange, projectCode, projectName,
                     disabled={!admin || saving}
                     className="h-3.5 w-3.5 accent-primary"
                   />
-                  <span>启用后端定时轮询（默认每 10 分钟检查一次新提交）</span>
+                  <span>启用后端定时轮询（每 2 分钟检查一次新提交）</span>
                 </label>
                 {config?.lastSyncMessage && (
                   <p className="flex items-center gap-1.5 text-[11px] text-muted-foreground">

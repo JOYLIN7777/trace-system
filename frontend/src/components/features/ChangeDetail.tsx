@@ -240,7 +240,7 @@ export function ChangeDetail({
   };
 
   return (
-    <Dialog open={open} onOpenChange={handleOpenChange}>
+    <Dialog open={open} onOpenChange={handleOpenChange} modal={!assistantSafe}>
       <DialogContent assistantSafe={assistantSafe} className="flex max-h-[88vh] w-[94vw] max-w-5xl flex-col gap-0 overflow-hidden rounded-2xl p-0">
         {/* 头部 */}
         <DialogHeader className="shrink-0 border-b p-6 pb-4">
