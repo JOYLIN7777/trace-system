@@ -30,6 +30,24 @@ DialogOverlay.displayName = DialogPrimitive.Overlay.displayName;
  * - 点击遮罩或按 Esc 关闭（不再使用右侧抽屉，避免与右侧固定助手冲突）；
  * - 内容区自行设置 max-h + overflow-y-auto overscroll-contain，滚动不会穿透到页面。
  */
+/** 从 className 里提取弹框自身的最大宽度（Tailwind max-w-*），避免助手弹框把小组件弹框也撑大 */
+const MAX_W_MAP: Record<string, number> = {
+  'max-w-sm': 384,
+  'max-w-md': 448,
+  'max-w-lg': 512,
+  'max-w-xl': 576,
+  'max-w-2xl': 672,
+  'max-w-3xl': 768,
+  'max-w-4xl': 896,
+  'max-w-5xl': 1024,
+};
+function preferredMaxWidth(className?: string): number | undefined {
+  for (const token of (className ?? '').split(/\s+/)) {
+    if (MAX_W_MAP[token]) return MAX_W_MAP[token];
+  }
+  return undefined;
+}
+
 const DialogContent = React.forwardRef<
   React.ElementRef<typeof DialogPrimitive.Content>,
   React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content> & { assistantSafe?: boolean }
@@ -40,10 +58,12 @@ const DialogContent = React.forwardRef<
   const safe = assistantSafe || fromAssistantNav;
   const width = safe ? assistantPanelWidth() : 0;
   const geo = safe ? assistantDialogGeometry(width) : null;
+  const preferred = safe ? preferredMaxWidth(className) : undefined;
+  const safeMaxWidth = geo ? (preferred ? `min(${preferred}px, ${geo.maxWidth})` : geo.maxWidth) : undefined;
   return (
     <DialogPrimitive.Portal>
       <DialogOverlay
-        className={cn('z-[70]', safe && 'backdrop-blur-none')}
+        className="z-[70]"
         style={{ ...(safe ? assistantOverlayStyle(width) : {}), zIndex: layer }}
       />
       <DialogPrimitive.Content
@@ -52,7 +72,7 @@ const DialogContent = React.forwardRef<
           'fixed left-1/2 top-1/2 z-[70] w-full max-w-lg -translate-x-1/2 -translate-y-1/2 rounded-xl border bg-card p-6 shadow-popover focus:outline-none',
           className,
         )}
-        style={{ ...(style ?? {}), ...(geo ?? {}), zIndex: layer }}
+        style={{ ...(style ?? {}), ...(geo ?? {}), ...(safeMaxWidth ? { maxWidth: safeMaxWidth } : {}), zIndex: layer }}
         onInteractOutside={(e) => {
           // 助手发起的弹框：点击聊天面板或页面不关闭，只由关闭按钮 / 返回按钮关闭
           if (safe) e.preventDefault();

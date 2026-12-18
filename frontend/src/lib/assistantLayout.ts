@@ -1,5 +1,8 @@
 /** 助手展开时，详情弹框左移并让出右侧聊天区；助手每次进入都是默认宽度 420 */
 const DEFAULT_WIDTH = 420;
+/** 助手弹框最大宽度上限：按左侧内容区宽度的 72% 自适应，宽屏不超过 760px */
+const MAX_DIALOG_WIDTH = 760;
+const DIALOG_WIDTH_RATIO = 0.72;
 
 export function assistantPanelWidth(): number {
   return DEFAULT_WIDTH;
@@ -15,17 +18,25 @@ export function assistantDialogGeometry(width = assistantPanelWidth()): { left: 
   const vw = window.innerWidth;
   const gap = 16;
   const availW = Math.max(320, vw - width - gap); // 左侧内容区可用宽度
+  // 适当比例：内容区 72%，宽屏封顶 760px，避免弹框铺满整个左侧区域
+  const dialogW = Math.min(MAX_DIALOG_WIDTH, Math.max(360, Math.round(availW * DIALOG_WIDTH_RATIO)));
   // 弹框中心 = 内容区中心（从屏幕左边缘算），配合 tailwind 的 -translate-x-1/2
   const center = availW / 2 + gap / 2;
   return {
     left: `${Math.round(center)}px`,
-    maxWidth: `${Math.round(availW)}px`,
+    maxWidth: `${dialogW}px`,
   };
 }
 
-/** 遮罩只盖住左侧内容区，右侧聊天面板保持可点击 */
+/** 遮罩只盖住左侧内容区并做背景模糊，右侧聊天面板保持可点击可滚动 */
 export function assistantOverlayStyle(width = assistantPanelWidth()) {
-  return { right: `${width}px`, pointerEvents: 'none' as const, background: 'rgba(2, 6, 23, 0.25)' };
+  return {
+    right: `${width}px`,
+    pointerEvents: 'none' as const,
+    background: 'rgba(2, 6, 23, 0.28)',
+    backdropFilter: 'blur(4px)',
+    WebkitBackdropFilter: 'blur(4px)',
+  };
 }
 
 /**
