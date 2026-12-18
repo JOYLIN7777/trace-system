@@ -302,7 +302,7 @@ function allProjectNames(): string[] {
  * 覆盖带"好的/嗯"开头、以及"让我/为了/根据问题"等常见变体；流式输出中也实时拆分。
  */
 /** 多轮工具调用时模型会在每一轮前再写一段过程说明，不能只拆开头一段 */
-const THINKING_LINE = /^(好的[，,]?\s*)?(我需要|我要|让我|我先|我来|为了|根据问题|这个问题需要|我将|下面我|接下来我|首先我|嗯[，,]?\s*我|搜索|查找|尝试|继续|看看|查看|从项目|从接口|从概览|我看到|我发现|我找到|这表明|这说明|现在我|还没有|还没有找到|但还|目前还|对于这个问题|为了回答)/;
+const THINKING_LINE = /^(好的[，,]?\s*)?(我需要|我要|让我|我先|我来|为了|根据问题|这个问题需要|我将|我将使用|下面我|接下来我|首先我|首先[，,]|其次[，,]|然后[，,]|接下来[，,]|嗯[，,]?\s*我|搜索|查找|尝试|继续|看看|查看|从项目|从接口|从概览|我看到|我发现|我找到|这表明|这说明|现在我|还没有|还没有找到|但还|目前还|对于这个问题|为了回答)/;
 
 export function splitAssistantText(text: string): { thinking: string; answer: string } {
   const lines = text.split('\n');
@@ -1281,10 +1281,10 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
                           <button
                             onClick={() => setExpandedReasoning((prev) => ({ ...prev, [m.id]: !prev[m.id] }))}
                             className="inline-flex items-center gap-1 rounded-md px-1 py-0.5 text-[10px] text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground"
-                            title="模型推理过程（默认隐藏）"
+                            title="模型推理过程"
                           >
                             <Sparkles className="h-3 w-3" />
-                            {expandedReasoning[m.id] ? '收起推理过程' : '查看推理过程（默认隐藏）'}
+                            {expandedReasoning[m.id] ? '收起推理过程' : '查看推理过程'}
                           </button>
                           {expandedReasoning[m.id] && (
                             <div className="mt-1 rounded-lg border border-dashed border-muted-foreground/30 bg-muted/60 px-3 py-2.5">
@@ -1635,7 +1635,7 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
                       if (!thinking && !uploadingImages) void ask(input, { usePendingImages: true });
                     }
                   }}
-                  placeholder="问业务、接口或变更…（可附带图片）"
+                  placeholder="问业务、接口或变更…"
                   title="Enter 发送，Shift+Enter 换行"
                   className="max-h-[120px] min-h-[40px] flex-1 resize-none rounded-lg border border-input bg-card px-3 py-2 text-[13px] leading-6 shadow-soft placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1"
                 />
