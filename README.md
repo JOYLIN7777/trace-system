@@ -667,3 +667,4 @@ cd backend && mvn -DskipTests compile   # 已通过
 - 第四版"13 页"精简：`pages/ProjectAdr.tsx`、`pages/ProjectDeps.tsx`、`pages/ProjectSelfcheck.tsx`、`pages/ProjectSearch.tsx`（内容分别并入系统架构 / 本地启动 / 8步导读，搜索改为助手问答）；无用组件 `components/common/StateViews.tsx`、`components/common/Highlight.tsx`、`components/ui/skeleton.tsx`
 
 
+
