@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Github, RefreshCw, Save, Trash2, Loader2, CheckCircle2, AlertCircle } from 'lucide-react';
+import { Github, RefreshCw, Save, Trash2, Loader2, CheckCircle2, AlertCircle, Clock } from 'lucide-react';
 import { toast } from 'sonner';
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription,
@@ -124,6 +124,12 @@ export function GithubSyncDialog({ open, onOpenChange, projectCode, projectName,
       });
     } catch (e) {
       toast.error((e as Error).message || '同步失败');
+      const [cfg, history] = await Promise.all([
+        getGithubConfig(projectCode).catch(() => null),
+        listGithubLogs(projectCode, 10).catch(() => []),
+      ]);
+      if (cfg) setConfig(cfg);
+      setLogs(history);
     } finally {
       setSyncing(false);
     }
@@ -146,8 +152,21 @@ export function GithubSyncDialog({ open, onOpenChange, projectCode, projectName,
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-semibold">仓库配置</h3>
               {config?.lastSyncStatus && (
-                <Badge variant={config.lastSyncStatus === 'SUCCESS' ? 'success' : 'destructive'} className="text-[10px]">
-                  {config.lastSyncStatus === 'SUCCESS' ? '上次成功' : '上次失败'}
+                <Badge
+                  variant={
+                    config.lastSyncStatus === 'SUCCESS'
+                      ? 'success'
+                      : config.lastSyncStatus === 'LIMITED'
+                        ? 'warning'
+                        : 'destructive'
+                  }
+                  className="text-[10px]"
+                >
+                  {config.lastSyncStatus === 'SUCCESS'
+                    ? '上次成功'
+                    : config.lastSyncStatus === 'LIMITED'
+                      ? '限流等待中'
+                      : '上次失败'}
                 </Badge>
               )}
             </div>
@@ -190,7 +209,9 @@ export function GithubSyncDialog({ open, onOpenChange, projectCode, projectName,
                   <p className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
                     {config.lastSyncStatus === 'SUCCESS'
                       ? <CheckCircle2 className="h-3 w-3 text-emerald-600" />
-                      : <AlertCircle className="h-3 w-3 text-destructive" />}
+                      : config.lastSyncStatus === 'LIMITED'
+                        ? <Clock className="h-3 w-3 text-warning" />
+                        : <AlertCircle className="h-3 w-3 text-destructive" />}
                     最近同步：{config.lastSyncMessage}
                     {config.lastSyncAt ? ` · ${formatDateTime(new Date(config.lastSyncAt))}` : ''}
                   </p>
@@ -248,8 +269,8 @@ export function GithubSyncDialog({ open, onOpenChange, projectCode, projectName,
               <ul className="max-h-48 space-y-1.5 overflow-y-auto text-[11px]">
                 {logs.map((l, i) => (
                   <li key={`${l.createTime}-${i}`} className="flex items-start gap-2">
-                    <span className={l.status === 'SUCCESS' ? 'text-emerald-600' : 'text-destructive'}>
-                      {l.status === 'SUCCESS' ? '●' : '●'}
+                    <span className={l.status === 'SUCCESS' ? 'text-emerald-600' : l.status === 'LIMITED' ? 'text-warning' : 'text-destructive'}>
+                      ●
                     </span>
                     <span className="w-32 shrink-0 text-muted-foreground">{formatDateTime(new Date(l.createTime))}</span>
                     <span className="w-12 shrink-0">{l.triggerType === 'POLL' ? '定时' : '手动'}</span>

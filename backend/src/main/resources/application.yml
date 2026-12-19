@@ -42,7 +42,7 @@ trace:
     poll-delay-ms: ${GITHUB_POLL_DELAY_MS:120000}
     max-pages: ${GITHUB_MAX_PAGES:5}
     max-new-per-sync: ${GITHUB_MAX_NEW_PER_SYNC:20}
-    max-diff-per-sync: ${GITHUB_MAX_DIFF_PER_SYNC:10}
+    max-diff-per-sync: ${GITHUB_MAX_DIFF_PER_SYNC:3}
   # 登录鉴权：令牌签名密钥、有效期、首次初始化管理员密码
   auth:
     secret: ${AUTH_SECRET:trace-system-default-secret-change-me-in-prod-2026}

@@ -725,6 +725,14 @@ cd backend && mvn -DskipTests compile   # 已通过
 - 再次点击助手里同一个接口/变更链接时，关闭当前弹框（切换开关）。
 - 验证：`tsc --noEmit`、`npm run build`、`smoke38` 4/4、`smoke37` 3/3、`smoke36` 3/3；重建前端容器，8088 返回 200。
 
+## 第三十九轮：GitHub 轮询限流感知与退避
+
+- 问题：匿名访问 GitHub API 每小时仅 60 次配额，2 个项目每 2 分钟轮询叠加新提交 diff 请求后容易耗尽，连续返回 403，界面显示「上次失败」并每 2 分钟写一条失败日志。
+- **限流感知**：`GithubClient` 解析 `X-RateLimit-Remaining` / `X-RateLimit-Reset` / `Retry-After`，新增 `GithubRateLimitException` 携带配额恢复时间；进入限流窗口后所有请求直接短路，不再反复打 GitHub。
+- **状态区分**：限流时同步状态记为 `LIMITED`，弹框显示琥珀色「限流等待中」与「GitHub 接口限流，预计 HH:mm 自动恢复（匿名访问每小时 60 次，配置 Token 可提升至 5000 次）」；同一限流窗口内只写一次状态与日志，窗口结束自动恢复轮询。真正的网络/权限失败仍记为 `FAILURE`。
+- **配额保护**：单轮拉取 diff 默认上限由 10 降为 3（`GITHUB_MAX_DIFF_PER_SYNC`），并按剩余配额动态收缩，预留 4 次配额给后续轮询的提交列表请求；手动同步遇限流同样标记 `LIMITED` 并保留错误提示。
+- 验证：`mvn compile`、`tsc --noEmit`、`npm run build`、`smoke39` 13/13；重建前后端容器，8088 返回 200、后端启动正常（401 未登录为预期）。
+
 ## 已清理的旧文件
 
 当前架构为"项目列表 + 左侧页面树侧栏 + 9 个独立主题页（另加源码线索页）+ 右侧本页目录 + 右侧固定助手面板"。历次重构中删除的旧文件：

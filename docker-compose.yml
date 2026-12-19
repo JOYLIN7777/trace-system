@@ -54,6 +54,7 @@ services:
       GITHUB_API_BASE: ${GITHUB_API_BASE:-https://api.github.com}
       GITHUB_POLL_DELAY_MS: ${GITHUB_POLL_DELAY_MS:-120000}
       GITHUB_POLL_INITIAL_DELAY_MS: ${GITHUB_POLL_INITIAL_DELAY_MS:-60000}
+      GITHUB_MAX_DIFF_PER_SYNC: ${GITHUB_MAX_DIFF_PER_SYNC:-3}
     depends_on:
       trace-db:
         condition: service_healthy

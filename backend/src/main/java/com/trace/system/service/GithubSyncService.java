@@ -10,6 +10,7 @@ import com.trace.system.dto.sync.UserDataItem;
 import com.trace.system.dto.sync.UserDataSaveReq;
 import com.trace.system.entity.GithubSyncConfig;
 import com.trace.system.exception.BusinessException;
+import com.trace.system.exception.GithubRateLimitException;
 import com.trace.system.mapper.GithubSyncMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -66,11 +67,14 @@ public class GithubSyncService {
     @Value("${trace.github.max-new-per-sync:20}")
     private int maxNewPerSync;
 
-    @Value("${trace.github.max-diff-per-sync:10}")
+    @Value("${trace.github.max-diff-per-sync:3}")
     private int maxDiffPerSync;
 
     /** 同一项目同一时刻只允许一次同步（手动与定时可能撞车） */
     private final ConcurrentHashMap<String, Object> locks = new ConcurrentHashMap<>();
+
+    /** 记录每个项目已提示过的限流窗口截止时间，同一窗口内不重复写库与日志 */
+    private final ConcurrentHashMap<String, Long> limitedNotified = new ConcurrentHashMap<>();
 
     // ---------- 配置管理 ----------
 
@@ -158,23 +162,42 @@ public class GithubSyncService {
         GithubSyncConfig config = githubSyncMapper.selectByProject(projectCode);
         if (config == null) throw new BusinessException("该项目尚未配置 GitHub 同步");
         synchronized (locks.computeIfAbsent(projectCode, k -> new Object())) {
-            return doSync(config, "MANUAL");
+            try {
+                GithubSyncResult result = doSync(config, "MANUAL");
+                limitedNotified.remove(projectCode);
+                return result;
+            } catch (GithubRateLimitException e) {
+                markLimited(config, e.getRetryAt(), "MANUAL");
+                throw e;
+            }
         }
     }
 
-    /** 定时轮询：只处理 enabled = true 的配置，单个项目失败不影响其他项目 */
+    /** 定时轮询：只处理 enabled = true 的配置，单个项目失败不影响其他项目；
+     *  处于限流窗口时直接跳过并标记 LIMITED，不再反复请求 GitHub、也不刷失败日志。 */
     public void pollAll() {
         int projects = 0;
         int addedTotal = 0;
         for (GithubSyncConfig config : githubSyncMapper.listEnabled()) {
             projects++;
             try {
+                if (githubClient.isRateLimited()) {
+                    markLimited(config, githubClient.rateLimitedUntil(), "POLL");
+                    continue;
+                }
                 synchronized (locks.computeIfAbsent(config.getProjectCode(), k -> new Object())) {
                     GithubSyncResult r = doSync(config, "POLL");
                     addedTotal += r.getNewCommits();
+                    limitedNotified.remove(config.getProjectCode());
                     log.info("GitHub 轮询 project={}：{}", config.getProjectCode(), r.getMessage());
                 }
+            } catch (GithubRateLimitException e) {
+                markLimited(config, e.getRetryAt(), "POLL");
             } catch (Exception e) {
+                if (githubClient.isRateLimited()) {
+                    markLimited(config, githubClient.rateLimitedUntil(), "POLL");
+                    continue;
+                }
                 log.warn("GitHub 轮询失败 project={}：{}", config.getProjectCode(), e.getMessage());
                 try {
                     long now = System.currentTimeMillis();
@@ -188,6 +211,33 @@ public class GithubSyncService {
             }
         }
         log.info("GitHub 定时轮询完成：检查 {} 个项目，新增 {} 条提交", projects, addedTotal);
+    }
+
+    /** 记录限流状态：同一限流窗口内只写一次库与日志，窗口结束自动恢复轮询 */
+    private void markLimited(GithubSyncConfig config, long retryAt, String triggerType) {
+        String projectCode = config.getProjectCode();
+        long until = retryAt > 0 ? retryAt : (System.currentTimeMillis() / 60_000L + 1L) * 60_000L;
+        Long previous = limitedNotified.put(projectCode, until);
+        String message = limitedMessage(config, until);
+        if (previous != null && previous == until) {
+            log.debug("GitHub 轮询 project={} 仍在限流窗口内，等待 {} 自动恢复", projectCode, GithubClient.formatRetryAt(until));
+            return;
+        }
+        log.warn("GitHub {} project={}：{}", "MANUAL".equals(triggerType) ? "同步" : "轮询", projectCode, message);
+        try {
+            long now = System.currentTimeMillis();
+            long keepSyncAt = config.getLastSyncAt() == null ? now : config.getLastSyncAt();
+            githubSyncMapper.updateSyncResult(projectCode, "LIMITED", clip(message), 0, null, keepSyncAt);
+            githubSyncMapper.insertLog(projectCode, "LIMITED", clip(message), 0, triggerType, now);
+        } catch (Exception inner) {
+            log.warn("GitHub 限流状态落库失败：{}", inner.getMessage());
+        }
+    }
+
+    private String limitedMessage(GithubSyncConfig config, long retryAt) {
+        String plain = StringUtils.hasText(config.getTokenEnc()) ? secretCipher.decrypt(config.getTokenEnc()) : "";
+        String hint = githubClient.hasToken(plain) ? "Token 配额已用尽" : "匿名访问每小时 60 次，配置 Token 可提升至 5000 次";
+        return "GitHub 接口限流，预计 " + GithubClient.formatRetryAt(retryAt) + " 自动恢复（" + hint + "）";
     }
 
     private GithubSyncResult doSync(GithubSyncConfig config, String triggerType) {
@@ -234,10 +284,16 @@ public class GithubSyncService {
         List<Object> added = new ArrayList<>();
         List<Map<String, String>> addedView = new ArrayList<>();
         long nextId = maxId(existing) + 1;
+        // 拉取 diff 会逐条消耗配额：除单轮上限外，还给后续轮询的提交列表请求预留 4 次配额
+        int remainingQuota = githubClient.remainingQuota();
+        int diffLimit = Math.max(0, maxDiffPerSync);
+        if (remainingQuota >= 0) {
+            diffLimit = Math.min(diffLimit, Math.max(0, remainingQuota - 4));
+        }
         int idx = 0;
         for (JsonNode c : fresh) {
             String sha = c.path("sha").asText("");
-            Map<String, Object> change = buildChange(c, projectCode, repo, branch, sha, token, idx++ < Math.max(0, maxDiffPerSync));
+            Map<String, Object> change = buildChange(c, projectCode, repo, branch, sha, token, idx++ < diffLimit);
             change.put("id", nextId++);
             added.add(change);
             Map<String, String> view = new LinkedHashMap<>();
@@ -317,7 +373,7 @@ public class GithubSyncService {
         change.put("version", branch);
         change.put("createdAt", createdAt);
         change.put("publishedAt", createdAt);
-        if (withDiff) {
+        if (withDiff && !githubClient.isRateLimited()) {
             try {
                 JsonNode detail = githubClient.commitDetail(repo, sha, token);
                 List<String> files = new ArrayList<>();
@@ -338,6 +394,8 @@ public class GithubSyncService {
                 }
                 change.put("changedFiles", files);
                 if (diff.length() > 0) change.put("diff", diff.toString());
+            } catch (GithubRateLimitException e) {
+                log.info("GitHub 限流中，跳过本次提交 diff 拉取 sha={}", shortSha);
             } catch (Exception e) {
                 log.warn("拉取提交 diff 失败（不影响变更登记）sha={}：{}", shortSha, e.getMessage());
             }
