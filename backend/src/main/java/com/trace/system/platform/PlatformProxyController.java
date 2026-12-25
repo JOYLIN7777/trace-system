@@ -10,8 +10,11 @@ import org.springframework.http.CacheControl;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
@@ -105,6 +108,60 @@ public class PlatformProxyController {
                 .header(HttpHeaders.CONNECTION, "keep-alive")
                 .header("X-Accel-Buffering", "no")
                 .body(stream);
+    }
+
+    /**
+     * 历史会话列表透传（平台 /api/v1/agent/sessions）。
+     */
+    @GetMapping("/sessions")
+    public ResponseEntity<String> sessions(@RequestParam(required = false) String userId,
+                                           @RequestParam(defaultValue = "50") int limit) {
+        AuthContext.AuthUser user = AuthContext.get();
+        if (user == null) {
+            return ResponseEntity.status(HttpServletResponse.SC_UNAUTHORIZED).build();
+        }
+        String query = "?limit=" + Math.max(1, Math.min(limit, 200))
+                + (userId == null || userId.isBlank() ? "" : "&userId=" + userId);
+        return forwardGet("/api/v1/agent/sessions" + query, user);
+    }
+
+    /**
+     * 会话消息历史透传（平台 /api/v1/agent/sessions/{sessionId}/messages）。
+     */
+    @GetMapping("/sessions/{sessionId}/messages")
+    public ResponseEntity<String> sessionMessages(@PathVariable String sessionId,
+                                                  @RequestParam(defaultValue = "100") int limit) {
+        AuthContext.AuthUser user = AuthContext.get();
+        if (user == null) {
+            return ResponseEntity.status(HttpServletResponse.SC_UNAUTHORIZED).build();
+        }
+        return forwardGet("/api/v1/agent/sessions/" + sessionId + "/messages?limit="
+                + Math.max(1, Math.min(limit, 500)), user);
+    }
+
+    private ResponseEntity<String> forwardGet(String path, AuthContext.AuthUser user) {
+        try {
+            HttpURLConnection conn = (HttpURLConnection) URI.create(
+                    props.getBaseUrl().replaceAll("/$", "") + path).toURL().openConnection();
+            conn.setRequestMethod("GET");
+            conn.setConnectTimeout(props.getConnectTimeoutMs());
+            conn.setReadTimeout(props.getConnectTimeoutMs());
+            conn.setRequestProperty("Accept", "application/json");
+            conn.setRequestProperty("Authorization", "Bearer " + props.getApiKey());
+            conn.setRequestProperty("X-User-Token", signUserJwt(user));
+            conn.setRequestProperty("X-User-Id", String.valueOf(user.id()));
+            conn.setRequestProperty("X-Tenant-Id", props.getTenantId());
+            conn.setRequestProperty("X-App-Id", props.getAppId());
+            int status = conn.getResponseCode();
+            var in = status >= 400 ? conn.getErrorStream() : conn.getInputStream();
+            String body = in == null ? "" : new String(in.readAllBytes(), StandardCharsets.UTF_8);
+            conn.disconnect();
+            return ResponseEntity.status(status).contentType(MediaType.APPLICATION_JSON).body(body);
+        } catch (Exception e) {
+            log.warn("平台会话透传失败：path={} error={}", path, e.toString());
+            return ResponseEntity.status(502).contentType(MediaType.APPLICATION_JSON)
+                    .body("{\"status\":502,\"message\":\"通用Agent平台不可用\"}");
+        }
     }
 
     private String signUserJwt(AuthContext.AuthUser user) {
