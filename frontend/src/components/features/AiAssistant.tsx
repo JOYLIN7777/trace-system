@@ -93,6 +93,7 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [quickBatch, setQuickBatch] = useState(0);
   const abortRef = useRef<AbortController | null>(null);
+  const lastAskRef = useRef<{ q: string; at: number } | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
@@ -178,6 +179,10 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
     const q = text.trim();
     if (!q || thinking) return;
     if (q.length > 2000) { toast.warning('问题长度不能超过 2000 字'); return; }
+    // 1.5 秒内相同问题不重复发送（避免双击 / pendingQuestion 与输入框并发触发）
+    const now = Date.now();
+    if (lastAskRef.current && lastAskRef.current.q === q && now - lastAskRef.current.at < 1500) return;
+    lastAskRef.current = { q, at: now };
     const userMsgId = `u-${Date.now()}`;
     const assistantId = `a-${Date.now() + 1}`;
     setMessages((m) => [
@@ -211,7 +216,7 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
       if (timer != null) cancelAnimationFrame(timer);
       writeSession(projectCode, result.sessionId);
       updateMessage(assistantId, {
-        text: /\[\[client_action\]\]/ .test(streamText)
+        text: /\[\[client_action\]\]/.test(streamText)
           ? streamText.replace(/\[\[client_action\]\][\s\S]*?\[\[\/client_action\]\]/g, '').trim()
           : streamText,
         actions: result.actions,

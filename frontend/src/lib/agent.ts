@@ -97,53 +97,56 @@ export async function runPlatformChat(opts: PlatformChatOptions): Promise<Platfo
   const actions: PlatformAction[] = [];
 
   const handleEvent = (raw: string) => {
-    const payload = raw.trim();
-    if (!payload.startsWith('data:')) return;
-    const json = payload.slice(5).trim();
-    if (!json || json === '[DONE]') return;
-    let evt: { type?: string; runId?: string; data?: Record<string, unknown> } | null = null;
-    try { evt = JSON.parse(json); } catch { return; }
-    if (!evt) return;
-    const d = evt.data ?? {};
-    if (evt.runId) runId = evt.runId;
-    switch (evt.type) {
-      case 'run.started':
-        if (typeof d.sessionId === 'string') sessionId = d.sessionId;
-        break;
-      case 'message.delta':
-        if (typeof d.delta === 'string') {
-          text += d.delta;
-          opts.onDelta?.(d.delta);
+    // 平台 SSE 每个事件块含 id:/event:/data: 多行，必须逐行取 data: 而不能要求整块以 data: 开头
+    for (const line of raw.split('\n')) {
+      const payload = line.trim();
+      if (!payload.startsWith('data:')) continue;
+      const json = payload.slice(5).trim();
+      if (!json || json === '[DONE]') continue;
+      let evt: { type?: string; runId?: string; data?: Record<string, unknown> } | null = null;
+      try { evt = JSON.parse(json); } catch { continue; }
+      if (!evt) continue;
+      const d = evt.data ?? {};
+      if (evt.runId) runId = evt.runId;
+      switch (evt.type) {
+        case 'run.started':
+          if (typeof d.sessionId === 'string') sessionId = d.sessionId;
+          break;
+        case 'message.delta':
+          if (typeof d.delta === 'string') {
+            text += d.delta;
+            opts.onDelta?.(d.delta);
+          }
+          break;
+        case 'citation':
+          if (typeof d.citationId === 'string') {
+            const suffix = ` [${d.citationId}]`;
+            text += suffix;
+            opts.onDelta?.(suffix);
+          }
+          break;
+        case 'tool.started':
+          opts.onTool?.(String(d.toolName ?? ''), 'started');
+          break;
+        case 'tool.result':
+          opts.onTool?.(String(d.toolName ?? ''), 'ok');
+          break;
+        case 'tool.failed':
+          opts.onTool?.(String(d.toolName ?? ''), 'failed');
+          break;
+        case 'client.action': {
+          const action = d.action as PlatformAction | undefined;
+          if (action?.type && action?.target) {
+            actions.push(action);
+            opts.onAction?.(action);
+          }
+          break;
         }
-        break;
-      case 'citation':
-        if (typeof d.citationId === 'string') {
-          const suffix = ` [${d.citationId}]`;
-          text += suffix;
-          opts.onDelta?.(suffix);
-        }
-        break;
-      case 'tool.started':
-        opts.onTool?.(String(d.toolName ?? ''), 'started');
-        break;
-      case 'tool.result':
-        opts.onTool?.(String(d.toolName ?? ''), 'ok');
-        break;
-      case 'tool.failed':
-        opts.onTool?.(String(d.toolName ?? ''), 'failed');
-        break;
-      case 'client.action': {
-        const action = d.action as PlatformAction | undefined;
-        if (action?.type && action?.target) {
-          actions.push(action);
-          opts.onAction?.(action);
-        }
-        break;
+        case 'error':
+          throw new Error(String(d.message ?? '平台运行异常'));
+        default:
+          break;
       }
-      case 'error':
-        throw new Error(String(d.message ?? '平台运行异常'));
-      default:
-        break;
     }
   };
 
@@ -151,7 +154,7 @@ export async function runPlatformChat(opts: PlatformChatOptions): Promise<Platfo
     const { done, value } = await reader.read();
     if (done) break;
     buffer += decoder.decode(value, { stream: true });
-    const parts = buffer.split('\n\n');
+    const parts = buffer.split(/\r?\n\r?\n/);
     buffer = parts.pop() ?? '';
     for (const part of parts) handleEvent(part);
   }
