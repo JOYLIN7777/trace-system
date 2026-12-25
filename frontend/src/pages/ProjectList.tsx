@@ -14,7 +14,6 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { listProjectSummaries, type ProjectSummary } from '@/lib/project';
 import { deleteProject } from '@/lib/projectStore';
-import { deleteAgentSessionsByProject } from '@/lib/agentChat';
 import { invalidateKnowledgeIndex } from '@/lib/knowledge';
 import { removeProjectRag } from '@/lib/rag';
 import { CreateProjectDialog } from '@/components/features/CreateProjectDialog';
@@ -97,8 +96,6 @@ export default function ProjectList() {
     deleteProject(code);
     invalidateKnowledgeIndex();
     void removeProjectRag(code);
-    // 清理服务端该项目的助手会话与消息
-    void deleteAgentSessionsByProject(code).catch(() => { /* 清理失败不影响项目删除 */ });
     setDeleting(null);
     setVersion((v) => v + 1);
     toast.success(`已删除项目：${name}`, {

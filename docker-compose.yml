@@ -42,6 +42,8 @@ services:
       EMBEDDING_API_KEY: ${EMBEDDING_API_KEY:-}
       # 平台内部检索端点服务签名密钥（与通用Agent平台 AGENT_RAG_SERVICE_SECRET 一致）
       AGENT_INTERNAL_SERVICE_SECRET: ${AGENT_INTERNAL_SERVICE_SECRET:-}
+      # 平台回调本系统 /agent-tools/{toolName} 的 HMAC 签名密钥（须与平台 AGENT_CALLBACK_SECRET 一致）
+      AGENT_TOOL_CALLBACK_SECRET: ${AGENT_TOOL_CALLBACK_SECRET:-trace-platform-shared-secret-2026}
       # 上线规格：后端代理对接通用Agent平台（灰度开关，前端零改动）
       AGENT_PLATFORM_ENABLED: ${AGENT_PLATFORM_ENABLED:-false}
       AGENT_PLATFORM_URL: ${AGENT_PLATFORM_URL:-http://agent-platform:8090}

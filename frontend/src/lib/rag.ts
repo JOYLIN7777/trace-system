@@ -99,7 +99,7 @@ export function describeEmbeddingSource(): { configured: boolean; source: 'custo
     return { configured: false, source: 'none', label: 'DeepSeek 不支持向量化，请单独配置 Embedding' };
   }
   if (agent.provider === 'custom') {
-    const baseUrl = agent.baseUrl.trim();
+    const baseUrl = (agent.baseUrl ?? '').trim();
     if (!baseUrl) return { configured: false, source: 'none', label: '未配置' };
     return { configured: true, source: 'agent', label: `复用自定义服务商 · ${RAG_PROVIDERS.custom.model}` };
   }

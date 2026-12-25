@@ -8,11 +8,10 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * 智能体工具权限注册表：集中声明每个工具的用途、是否写入类以及允许使用的角色。
+ * 业务系统对外回调工具权限注册表：集中声明平台可通过 /agent-tools/{toolName} 调用的业务查询工具与允许角色。
  * <p>
- * 前端会按当前登录角色只把有权限的工具定义发给模型；后端代理在转发上游请求前再按本注册表
- * 过滤一次 tools（服务端兜底，防止绕过前端直接构造请求），未知工具默认拒绝。
- * 前端对应文件：frontend/src/lib/toolPermissions.ts（两边工具清单需保持一致）。
+ * 本系统不内置任何 Agent/LLM/会话逻辑；工具编排、记忆与规则全部在通用Agent平台完成。
+ * 这里只做业务回调接口的服务端角色兜底校验，未知工具默认拒绝。
  * </p>
  *
  * @author 追溯系统研发组
@@ -34,22 +33,9 @@ public final class ToolPermissionRegistry {
     }
 
     private static final List<ToolPermission> TOOLS = List.of(
-            new ToolPermission("list_projects", "列出项目", false, BOTH),
-            new ToolPermission("open_page", "打开页面", false, BOTH),
-            new ToolPermission("search_knowledge", "检索知识库", false, BOTH),
-            new ToolPermission("search_code", "检索源码线索", false, BOTH),
-            new ToolPermission("list_interfaces", "列出接口", false, BOTH),
-            new ToolPermission("get_interface_detail", "读取接口档案", false, BOTH),
-            new ToolPermission("get_change_detail", "读取变更档案", false, BOTH),
-            new ToolPermission("get_runbook", "读取运维手册", false, BOTH),
-            new ToolPermission("get_project_overview", "读取项目档案", false, BOTH),
-            new ToolPermission("trace_question", "问题追溯", false, BOTH),
-            new ToolPermission("inspect_archive", "档案巡检", false, BOTH),
-            new ToolPermission("save_project_analysis", "写入项目档案", true, ADMIN_ONLY),
-            new ToolPermission("compare_changes", "对比变更差异", false, BOTH),
-            new ToolPermission("timeline", "查看变更时间线", false, BOTH),
-            new ToolPermission("find_usage", "分析引用与影响范围", false, BOTH),
-            new ToolPermission("explain_error", "定位错误码", false, BOTH)
+            new ToolPermission("trace_get_interface_detail", "查询接口档案", false, BOTH),
+            new ToolPermission("trace_list_recent_changes", "查询最近变更记录", false, BOTH),
+            new ToolPermission("trace_get_runbook", "查询运维手册", false, BOTH)
     );
 
     private ToolPermissionRegistry() {

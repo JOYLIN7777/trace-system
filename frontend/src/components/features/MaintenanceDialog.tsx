@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import {
   KeyRound, Users, ServerCog, Loader2, Plus, Trash2, RefreshCw, ShieldCheck,
-  Database, RotateCcw, Save, UserCog, CheckCircle2, AlertTriangle, Bot, BarChart3,
+  Database, RotateCcw, Save, UserCog, CheckCircle2, AlertTriangle,
 } from 'lucide-react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
@@ -14,13 +14,9 @@ import {
 } from '@/lib/auth';
 import { getSyncState, hydrateFromServer } from '@/lib/sync';
 import { ragStats, syncAllRag, describeEmbeddingSource, type RagStats } from '@/lib/rag';
-import { loadAgentConfig } from '@/lib/agent';
-import { AgentSettingsForm } from '@/components/features/AgentSettingsDialog';
-import { AgentUsagePanel } from '@/components/features/AgentUsagePanel';
-import { ToolPermissionPanel } from '@/components/features/ToolPermissionPanel';
 import { cn } from '@/lib/utils';
 
-export type MaintenanceTab = 'account' | 'users' | 'agent' | 'perms' | 'usage' | 'system';
+export type MaintenanceTab = 'account' | 'users' | 'system';
 
 /** 系统维护与账号设置：修改密码、用户管理（管理员）、智能体设置（管理员）、权限管理（管理员）、用量统计（管理员）、系统状态（管理员） */
 export function MaintenanceDialog({
@@ -234,9 +230,6 @@ export function MaintenanceDialog({
   const tabs: Array<{ key: MaintenanceTab; label: string; icon: typeof KeyRound; hidden?: boolean }> = [
     { key: 'account', label: '账号安全', icon: KeyRound },
     { key: 'users', label: '用户管理', icon: Users, hidden: !isAdmin },
-    { key: 'agent', label: '智能体设置', icon: Bot, hidden: !isAdmin },
-    { key: 'perms', label: '权限管理', icon: ShieldCheck, hidden: !isAdmin },
-    { key: 'usage', label: '用量统计', icon: BarChart3, hidden: !isAdmin },
     { key: 'system', label: '系统状态', icon: ServerCog, hidden: !isAdmin },
   ];
 
@@ -491,33 +484,6 @@ export function MaintenanceDialog({
               </p>
             </div>
           )}
-
-          {/* 智能体设置（仅管理员） */}
-          {tab === 'agent' && isAdmin && (
-            <div className="space-y-3">
-              <div className="flex items-start gap-2 rounded-lg border border-primary/20 bg-primary/5 px-3 py-2.5 text-[11px] leading-5 text-muted-foreground">
-                <Bot className="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary" />
-                <span>
-                  模型配置（服务商、模型名称、API Key 加密保存）与向量检索（RAG）由管理员在此统一维护，保存在服务端数据库，所有登录用户共用；
-                  普通用户无法修改，助手回答与语义检索直接使用这里的配置，已启用的模型可在助手头部切换。
-                </span>
-              </div>
-              <AgentSettingsForm
-                config={loadAgentConfig()}
-                projectCode={null}
-                saveLabel="保存并生效"
-                onSaved={() => {
-                  toast.success('智能体设置已保存，所有用户立即生效');
-                }}
-              />
-            </div>
-          )}
-
-          {/* 权限管理（仅管理员） */}
-          {tab === 'perms' && isAdmin && <ToolPermissionPanel />}
-
-          {/* 用量统计（仅管理员） */}
-          {tab === 'usage' && isAdmin && <AgentUsagePanel />}
 
           {/* 系统状态 */}
           {tab === 'system' && isAdmin && (

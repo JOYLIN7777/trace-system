@@ -67,7 +67,6 @@ public class EmbeddingService {
 
     private final EmbeddingProperties properties;
     private final ObjectMapper objectMapper;
-    private final AgentModelService agentModelService;
 
     /**
      * 解析生效的向量模型配置（请求级覆盖 > 服务端默认），未配置 API Key 时抛出业务异常。
@@ -79,19 +78,6 @@ public class EmbeddingService {
         String apiKey = firstNonBlank(override != null ? override.getApiKey() : null, properties.getApiKey());
         String baseUrl = override != null ? override.getBaseUrl() : null;
         String model = override != null ? override.getModel() : null;
-        // 请求与服务端环境变量都没配 Key 时，回退复用智能体模型配置里的 Key（非 deepseek 服务商）
-        if (!StringUtils.hasText(apiKey)) {
-            AgentModelService.ResolvedModel fallback = agentModelService.fallbackForEmbedding();
-            if (fallback != null) {
-                apiKey = fallback.apiKey();
-                if (!StringUtils.hasText(baseUrl)) {
-                    baseUrl = AgentModelService.embeddingBaseUrl(fallback.provider(), fallback.baseUrl());
-                }
-                if (!StringUtils.hasText(model)) {
-                    model = AgentModelService.embeddingModel(fallback.provider());
-                }
-            }
-        }
         baseUrl = firstNonBlank(baseUrl, properties.getBaseUrl());
         model = firstNonBlank(model, properties.getModel());
         Integer dim = override != null && override.getDimensions() != null && override.getDimensions() > 0

@@ -46,19 +46,13 @@ public class TraceAgentTools {
     /** 工具名：查运维手册 */
     public static final String TOOL_GET_RUNBOOK = "trace_get_runbook";
 
-    /** 工具名 -> 站内智能体工具权限注册表里的同名工具（角色权限与其同口径；平台工具名带 trace_ 前缀） */
+    /** 工具名 -> 本系统对外回调工具权限声明（与平台 ag_tool 注册表同名同口径） */
     private static final Map<String, ToolPermissionRegistry.ToolPermission> PERMISSIONS = permissions();
 
     private static Map<String, ToolPermissionRegistry.ToolPermission> permissions() {
         Map<String, ToolPermissionRegistry.ToolPermission> map = new LinkedHashMap<>();
         for (ToolPermissionRegistry.ToolPermission p : ToolPermissionRegistry.all()) {
-            if ("list_interfaces".equals(p.name())) {
-                map.put(TOOL_GET_INTERFACE_DETAIL, p);
-            } else if ("get_interface_detail".equals(p.name())) {
-                map.put(TOOL_LIST_RECENT_CHANGES, p);
-            } else if ("get_runbook".equals(p.name())) {
-                map.put(TOOL_GET_RUNBOOK, p);
-            }
+            map.put(p.name(), p);
         }
         return Map.copyOf(map);
     }
@@ -118,12 +112,12 @@ public class TraceAgentTools {
             return Map.of("interface", toInterfaceView(interfaceArchiveService.getDetail(id)));
         }
         String keyword = textArg(args, "keyword");
-        if (!StringUtils.hasText(keyword)) {
-            throw new BusinessException(1001, "请至少提供 interfaceId 或 keyword 之一");
-        }
         InterfaceArchiveQueryReq query = new InterfaceArchiveQueryReq();
-        query.setInterfaceId(keyword);
-        query.setName(keyword);
+        // 不传关键字时返回接口清单（前 limit 条），便于"有哪些接口"这类总览提问拿到真实数据
+        if (StringUtils.hasText(keyword)) {
+            query.setInterfaceId(keyword);
+            query.setName(keyword);
+        }
         query.setPageNum(1);
         query.setPageSize(limitArg(args));
         List<InterfaceArchiveResp> records = interfaceArchiveService.pageList(query).getRecords();
@@ -134,7 +128,7 @@ public class TraceAgentTools {
         for (InterfaceArchiveResp record : records) {
             list.add(toInterfaceView(record));
         }
-        return Map.of("keyword", keyword, "items", list, "count", list.size());
+        return Map.of("keyword", keyword == null ? "" : keyword, "items", list, "count", list.size());
     }
 
     /**

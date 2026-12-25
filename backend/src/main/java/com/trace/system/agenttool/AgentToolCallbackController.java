@@ -86,7 +86,7 @@ public class AgentToolCallbackController {
                     toolName, caller.userId(), context.path("runId").asText(""), context.path("toolCallId").asText(""));
             return ResponseEntity.ok(result);
         } catch (Exception e) {
-            log.warn("Agent工具回调执行失败：tool={} userId={} error={}", toolName, caller.userId(), e.toString());
+            log.warn("Agent工具回调执行失败：tool={} userId={} error={}", toolName, caller.userId(), e.toString(), e);
             return ResponseEntity.badRequest().body(errorBody(toolName, e.getMessage() == null ? "执行失败" : e.getMessage()));
         }
     }
