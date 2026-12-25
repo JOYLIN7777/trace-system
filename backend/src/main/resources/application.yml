@@ -62,7 +62,7 @@ trace:
     user-jwt-secret: ${AGENT_PLATFORM_USER_JWT_SECRET:}
     tenant-id: ${AGENT_PLATFORM_TENANT_ID:default}
     app-id: ${AGENT_PLATFORM_APP_ID:trace-system}
-    agent-id: ${AGENT_PLATFORM_AGENT_ID:}
+    agent-id: ${AGENT_PLATFORM_AGENT_ID:trace-assistant}
 
 mybatis-plus:
   configuration:
