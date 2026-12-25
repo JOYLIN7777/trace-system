@@ -48,6 +48,21 @@ trace:
     secret: ${AUTH_SECRET:trace-system-default-secret-change-me-in-prod-2026}
     token-ttl-hours: ${AUTH_TOKEN_TTL_HOURS:72}
     default-admin-password: ${AUTH_DEFAULT_ADMIN_PASSWORD:admin123}
+  # 通用Agent平台业务工具回调：与平台 agent.callback.secret 保持一致；为空时回调端点拒绝全部请求
+  agent-tools:
+    callback-secret: ${AGENT_TOOL_CALLBACK_SECRET:}
+    timestamp-window-ms: ${AGENT_TOOL_TIMESTAMP_WINDOW_MS:300000}
+    # 平台内部检索端点服务签名密钥（与通用Agent平台 AGENT_RAG_SERVICE_SECRET 保持一致）
+    internal-secret: ${AGENT_INTERNAL_SERVICE_SECRET:agent-rag-shared-secret-2026}
+  # 上线规格：trace-system 作为业务系统接入通用Agent平台（后端代理，前端零改动）
+  agent-platform:
+    enabled: ${AGENT_PLATFORM_ENABLED:false}
+    base-url: ${AGENT_PLATFORM_URL:http://localhost:8090}
+    api-key: ${AGENT_PLATFORM_API_KEY:}
+    user-jwt-secret: ${AGENT_PLATFORM_USER_JWT_SECRET:}
+    tenant-id: ${AGENT_PLATFORM_TENANT_ID:default}
+    app-id: ${AGENT_PLATFORM_APP_ID:trace-system}
+    agent-id: ${AGENT_PLATFORM_AGENT_ID:}
 
 mybatis-plus:
   configuration:

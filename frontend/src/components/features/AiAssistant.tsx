@@ -22,12 +22,13 @@ import {
   refreshAgentModels, selectAgentModel, getCachedAgentModels, pickVisionModel,
   type AgentConfig, type AgentModelInfo, type ToolStep,
 } from '@/lib/agent';
+import { authHeaders } from '@/lib/auth';
 import {
   listAgentSessions, createAgentSession, renameAgentSession, deleteAgentSession,
   listAgentMessages, saveAgentMessage,
   type AgentChatSession, type AgentChatMessageRecord, type AgentMessageAttachment,
 } from '@/lib/agentChat';
-import { AGENT_PAGES } from '@/lib/agentTools';
+import { AGENT_PAGES, executeTool } from '@/lib/agentTools';
 import { refreshToolPermissions } from '@/lib/toolPermissions';
 import { openInterfaceDialog, parseInterfaceLink } from '@/lib/interfaceDialog';
 import { markAssistantNavigation } from '@/lib/assistantLayout';
@@ -904,6 +905,13 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
       setMessages((m) => m.map((msg) => (msg.id === assistantId ? { ...msg, text } : msg)));
     };
 
+    const platformToolCtx = {
+      currentProjectCode: projectCode,
+      currentPath: pathname,
+      navigate: (to: string) => navigate(to),
+      autoNavigate: cfg.autoNavigate,
+      allowWrite: opts.allowWrite === true && isAdmin(),
+    };
     try {
       const result = await runAgent({
         config: cfg,
@@ -912,12 +920,26 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
         userText,
         userAttachments: imgs.length ? imgs.map((a) => a.url) : undefined,
         projectCode: projectCode ?? '',
-        context: {
-          currentProjectCode: projectCode,
-          currentPath: pathname,
-          navigate: (to: string) => navigate(to),
-          autoNavigate: cfg.autoNavigate,
-          allowWrite: opts.allowWrite === true && isAdmin(),
+        context: platformToolCtx,
+        onClientTool: (runId, toolCallId, toolName, argumentsJson) => {
+          void (async () => {
+            try {
+              let args: Record<string, unknown> = {};
+              try { args = JSON.parse(argumentsJson || '{}'); } catch { /* ignore */ }
+              const res = await executeTool(toolName, args, platformToolCtx);
+              await fetch('/api/v1/agent/chat/tool-result', {
+                method: 'POST',
+                headers: authHeaders({ 'Content-Type': 'application/json' }),
+                body: JSON.stringify({ runId, toolCallId, result: res.content }),
+              });
+            } catch (e) {
+              await fetch('/api/v1/agent/chat/tool-result', {
+                method: 'POST',
+                headers: authHeaders({ 'Content-Type': 'application/json' }),
+                body: JSON.stringify({ runId, toolCallId, result: '工具执行失败：' + String((e as Error).message) }),
+              });
+            }
+          })();
         },
         signal: controller.signal,
         onEvent: (e) => {
@@ -932,6 +954,16 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
               if (rafRef.current == null) rafRef.current = requestAnimationFrame(flushStream);
             } else {
               flushStream();
+            }
+            return;
+          }
+          if (e.type === 'client_action') {
+            // 平台 client.action（client_action 标记）真实跳转主内容区
+            const target = e.action.target || '';
+            if (e.action.type === 'open_page' && target && cfg.autoNavigate) {
+              const to = target.includes('?') ? `${target}&fromAssistant=1` : `${target}?fromAssistant=1`;
+              navigate(to);
+              toast.success('已打开页面', { description: '助手面板保持打开，可继续追问' });
             }
             return;
           }
@@ -956,7 +988,9 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
       // 推荐追问：优先用模型标记块（【推荐追问】…），没有则用规则兜底；正文剥离标记块
       const rawText = result.text || streamTextRef.current;
       const modelFollowUps = parseFollowUps(rawText).map((s) => humanizeFollowUpText(s, projectCode ?? undefined));
-      const cleanText = stripFollowUpBlock(rawText);
+      const cleanText = stripFollowUpBlock(rawText)
+        .replace(/\[\[client_action\]\][\s\S]*?\[\[\/client_action\]\]/g, '')
+        .replace(/```client_action[\s\S]*?```/g, '');
       const finalFollowUps = modelFollowUps.length > 0
         ? modelFollowUps
         : suggestFollowUps({

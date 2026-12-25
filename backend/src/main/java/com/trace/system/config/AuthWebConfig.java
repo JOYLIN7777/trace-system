@@ -24,6 +24,8 @@ public class AuthWebConfig implements WebMvcConfigurer {
                 .addPathPatterns("/api/**")
                 .excludePathPatterns(
                         "/api/v1/auth/login",
-                        "/api/v1/auth/status");
+                        "/api/v1/auth/status",
+                        // 平台内部检索端点：改由服务间HMAC签名鉴权（InternalServiceSigner），不走用户登录令牌
+                        "/api/internal/**");
     }
 }

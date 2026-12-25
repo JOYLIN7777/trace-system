@@ -55,6 +55,10 @@ public class AgentChatController {
 
     private final ToolPermissionService toolPermissionService;
 
+    private final com.trace.system.service.AgentPlatformClient agentPlatformClient;
+
+    private final com.trace.system.config.AgentPlatformProperties agentPlatformProperties;
+
     /**
      * 当前用户在某项目下的会话列表。
      *
@@ -167,6 +171,16 @@ public class AgentChatController {
         AuthContext.AuthUser user = AuthContext.get();
         Long userId = user == null ? null : user.id();
         String role = user == null ? ToolPermissionRegistry.ROLE_USER : user.role();
+        // 上线规格：灰度开关启用时，对话代理到通用Agent平台（后端代理，前端零改动）
+        if (agentPlatformProperties.isEnabled()) {
+            StreamingResponseBody body = out -> agentPlatformClient.proxyStream(req, out, userId, role);
+            return ResponseEntity.ok()
+                    .contentType(MediaType.TEXT_EVENT_STREAM)
+                    .cacheControl(CacheControl.noCache())
+                    .header(HttpHeaders.CONNECTION, "keep-alive")
+                    .header("X-Accel-Buffering", "no")
+                    .body(body);
+        }
         AgentModelService.ResolvedModel cfg = agentChatService.resolveChatModel(req.getModelId());
         StreamingResponseBody body = out -> agentChatService.proxyStream(cfg, req, out, userId, role);
         return ResponseEntity.ok()
@@ -244,5 +258,22 @@ public class AgentChatController {
 
     private static String encodeHeader(String value) {
         return URLEncoder.encode(value == null ? "" : value, StandardCharsets.UTF_8).replace("+", "%20");
+    }
+
+    @PostMapping("/chat/tool-result")
+    @Operation(summary = "回传客户端工具执行结果到通用Agent平台")
+    public ResponseEntity<Map<String, Object>> submitToolResult(@RequestBody Map<String, Object> body) {
+        AuthContext.AuthUser user = AuthContext.get();
+        Long userId = user == null ? null : user.id();
+        String role = user == null ? ToolPermissionRegistry.ROLE_USER : user.role();
+        String runId = String.valueOf(body.getOrDefault("runId", ""));
+        String toolCallId = String.valueOf(body.getOrDefault("toolCallId", ""));
+        String result = body.get("result") == null ? "" : String.valueOf(body.get("result"));
+        try {
+            boolean ok = agentPlatformClient.submitToolResult(runId, toolCallId, result, userId, role);
+            return ResponseEntity.ok(Map.of("ok", ok));
+        } catch (Exception e) {
+            return ResponseEntity.status(502).body(Map.of("ok", false, "error", String.valueOf(e.getMessage())));
+        }
     }
 }

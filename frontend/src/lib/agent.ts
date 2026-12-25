@@ -63,7 +63,9 @@ export type AgentEvent =
   | { type: 'assistant_delta'; text: string }
   /** 推理模型返回的思考片段（reasoning_content） */
   | { type: 'assistant_reasoning'; text: string }
-  | { type: 'assistant_text'; text: string };
+  | { type: 'assistant_text'; text: string }
+  /** 平台 client.action 下发的客户端动作（如 open_page 跳转） */
+  | { type: 'client_action'; action: { type: string; target: string } };
 
 /** 工具名 → 中文名（展示在步骤条上） */
 export const TOOL_LABELS: Record<string, string> = {
@@ -130,6 +132,7 @@ interface ChatChoiceResult {
   tool_calls?: AgentToolCallMsg[];
   usage?: { promptTokens: number; completionTokens: number; totalTokens: number };
   model?: string;
+  agentAction?: { type: string; target: string };
 }
 
 /**
@@ -144,12 +147,14 @@ async function requestChatCompletion(opts: {
   signal?: AbortSignal;
   onDelta?: (text: string) => void;
   onReasoningDelta?: (text: string) => void;
+  /** A+ 客户端工具：收到平台 tool.started(clientInvoke=true) 时异步执行并回传结果 */
+  onClientTool?: (runId: string, toolCallId: string, toolName: string, argumentsJson: string) => void;
   /** 是否携带工具定义（默认携带；导入档案的 JSON 补全等单轮场景不携带） */
   withTools?: boolean;
   /** 当前项目编码（用于服务端按项目统计 token 用量） */
   projectCode?: string;
 }): Promise<ChatChoiceResult> {
-  const { modelId, messages, signal, onDelta, onReasoningDelta, withTools = true, projectCode } = opts;
+  const { modelId, messages, signal, onDelta, onReasoningDelta, onClientTool, withTools = true, projectCode } = opts;
   // 工具权限注册表：只把当前角色有权限的工具定义发给模型（后端代理还会再过滤一次兜底）
   const tools = withTools ? filterToolsByRole(AGENT_TOOLS, currentAgentRole()) : [];
   let res: Response;
@@ -205,6 +210,8 @@ async function requestChatCompletion(opts: {
   let reasoning = '';
   let finished = false;
   let usage: ChatChoiceResult['usage'];
+  let agentAction: ChatChoiceResult['agentAction'];
+  let activeRunId = '';
   const calls = new Map<number, AgentToolCallMsg>();
 
   // 流读取超时：服务端保持连接但长时间不发数据时，reader.read() 会永久挂起。
@@ -240,6 +247,9 @@ async function requestChatCompletion(opts: {
         let evt: {
           error?: { message?: string; status?: number };
           usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number };
+          agent_action?: { type?: string; target?: string };
+          run_id?: string;
+          tool_started?: { tool_call_id?: string; tool_name?: string; args_summary?: string; client_invoke?: boolean; arguments?: string };
           choices?: Array<{ delta?: { content?: string; reasoning_content?: string; reasoning?: string; tool_calls?: Array<{ index?: number; id?: string; type?: string; function?: { name?: string; arguments?: string } }> } }>;
         } | null = null;
         try {
@@ -250,6 +260,16 @@ async function requestChatCompletion(opts: {
         if (evt?.error) {
           try { void reader.cancel(); } catch { /* ignore */ }
           throw new Error(evt.error.message || `模型服务返回错误（${evt.error.status ?? '未知'}）`);
+        }
+        if (evt?.run_id) {
+          activeRunId = evt.run_id;
+        }
+        if (evt?.tool_started && evt.tool_started.client_invoke && onClientTool) {
+          const ts = evt.tool_started;
+          onClientTool(activeRunId, ts.tool_call_id ?? '', ts.tool_name ?? '', ts.arguments ?? '{}');
+        }
+        if (evt?.agent_action) {
+          agentAction = { type: evt.agent_action.type ?? '', target: evt.agent_action.target ?? '' };
         }
         if (evt?.usage) {
           usage = {
@@ -295,6 +315,7 @@ async function requestChatCompletion(opts: {
       : undefined,
     usage,
     model: respModel,
+    agentAction,
   };
 }
 
@@ -329,6 +350,8 @@ export interface RunAgentOptions {
   projectCode?: string;
   context: ToolContext;
   onEvent?: (e: AgentEvent) => void;
+  /** A+ 客户端工具执行器（平台编排模式下由前端执行本地工具并回传） */
+  onClientTool?: (runId: string, toolCallId: string, toolName: string, argumentsJson: string) => void;
   signal?: AbortSignal;
 }
 
@@ -353,7 +376,7 @@ export interface RunAgentResult {
 
 /** 运行智能体：工具调用循环，直到模型给出最终回答；不设固定轮数上限 */
 export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
-  const { config, history, contextSummary, userText, userAttachments, context, onEvent, signal } = opts;
+  const { config, history, contextSummary, userText, userAttachments, context, onEvent, onClientTool, signal } = opts;
   // 只保留防失控保护：连续多轮「调用与结果都完全相同」才判定循环，超时或用户主动停止才结束
   // 3 轮太短，模型分多步查同一主题（参数相近但结果不同）容易被误停，放宽到 5 轮且要求结果也无变化
   const MAX_AGENT_DURATION_MS = 10 * 60 * 1000;
@@ -420,6 +443,7 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
         reasoningAll += text;
         onEvent?.({ type: 'assistant_reasoning', text });
       },
+      onClientTool,
     });
     if (choice.usage) {
       promptTokens += choice.usage.promptTokens;
@@ -427,6 +451,9 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
       totalTokens += choice.usage.totalTokens;
     }
     if (choice.model) modelName = choice.model;
+    if (choice.agentAction) {
+      onEvent?.({ type: 'client_action', action: choice.agentAction });
+    }
 
     // 有工具调用：逐个真实执行，把结果回传给模型
     if (Array.isArray(choice.tool_calls) && choice.tool_calls.length > 0) {

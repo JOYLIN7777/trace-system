@@ -40,6 +40,15 @@ services:
       TZ: Asia/Shanghai
       # 向量 RAG：Embedding 模型（可选；不配时可在页面智能体设置的「向量检索」里填写）
       EMBEDDING_API_KEY: ${EMBEDDING_API_KEY:-}
+      # 平台内部检索端点服务签名密钥（与通用Agent平台 AGENT_RAG_SERVICE_SECRET 一致）
+      AGENT_INTERNAL_SERVICE_SECRET: ${AGENT_INTERNAL_SERVICE_SECRET:-}
+      # 上线规格：后端代理对接通用Agent平台（灰度开关，前端零改动）
+      AGENT_PLATFORM_ENABLED: ${AGENT_PLATFORM_ENABLED:-false}
+      AGENT_PLATFORM_URL: ${AGENT_PLATFORM_URL:-http://agent-platform:8090}
+      AGENT_PLATFORM_API_KEY: ${AGENT_PLATFORM_API_KEY:-}
+      AGENT_PLATFORM_USER_JWT_SECRET: ${AGENT_PLATFORM_USER_JWT_SECRET:-}
+      AGENT_PLATFORM_TENANT_ID: ${AGENT_PLATFORM_TENANT_ID:-default}
+      AGENT_PLATFORM_APP_ID: ${AGENT_PLATFORM_APP_ID:-trace-system}
       EMBEDDING_BASE_URL: ${EMBEDDING_BASE_URL:-https://dashscope.aliyuncs.com/compatible-mode/v1}
       EMBEDDING_MODEL: ${EMBEDDING_MODEL:-text-embedding-v3}
       EMBEDDING_DIMENSIONS: ${EMBEDDING_DIMENSIONS:-1024}

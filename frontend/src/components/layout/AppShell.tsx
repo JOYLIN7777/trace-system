@@ -7,7 +7,8 @@ import { InterfaceQuickView } from '@/components/features/InterfaceQuickView';
 import { ChangeQuickView } from '@/components/features/ChangeQuickView';
 import { DataTableManager } from '@/components/features/DataTableManager';
 import { parseProjectCodeFromPath } from '@/lib/project';
-import { getToken } from '@/lib/auth';
+import { getToken, fetchMe } from '@/lib/auth';
+import { toast } from 'sonner';
 import { pollServerUpdates } from '@/lib/sync';
 import { applyPolledArchives } from '@/lib/githubSync';
 import { useUIStore } from '@/stores/ui';
@@ -31,6 +32,19 @@ export function AppShell() {
   useEffect(() => {
     mainRef.current?.scrollTo({ top: 0 });
   }, [location.pathname]);
+
+  // 启动时主动校验令牌：过期则立即清理登录态并跳登录页，避免首页靠本地缓存看似正常、
+  // 点「进入」触发后端请求才被 401 踢出（用户感知为「按钮点不动」）。
+  useEffect(() => {
+    if (!getToken()) return;
+    let alive = true;
+    void fetchMe().catch(() => {
+      if (!alive || getToken()) return; // 网络错误时保留登录态，仅 401 已清空令牌才跳转
+      toast.warning('登录已过期，请重新登录');
+      window.dispatchEvent(new CustomEvent('trace-auth-expired'));
+    });
+    return () => { alive = false; };
+  }, []);
 
   // 低频检查服务端（后端 GitHub 定时轮询写入的新提交）：只拉变化键，本地有未落库修改时跳过
   useEffect(() => {
