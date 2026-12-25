@@ -25,24 +25,6 @@ function stripPartialMarker(s: string): string {
   return s;
 }
 
-/** 从标记块解析推荐追问（只认专用标记，不猜正文问句） */
-export function parseFollowUps(text: string): string[] {
-  const s = String(text || '');
-  const begin = s.lastIndexOf(FOLLOWUP_BEGIN);
-  if (begin < 0) return [];
-  const end = s.indexOf(FOLLOWUP_END, begin + FOLLOWUP_BEGIN.length);
-  if (end < 0) return [];
-  const out: string[] = [];
-  for (const line of s.slice(begin + FOLLOWUP_BEGIN.length, end).split(/\r?\n/)) {
-    let q = line.trim().replace(/^[-–—•*·\d一二三四五六七八九十、.\s]+/, '').trim();
-    if (!q || q.length > 60) continue;
-    if (!/[？?]$/.test(q)) q += '？';
-    if (!out.includes(q)) out.push(q);
-    if (out.length >= 3) break;
-  }
-  return out;
-}
-
 const PAGE_FOLLOWUPS: Record<string, string[]> = {
   接口档案: ['这些接口最近做过哪些变更？', '这些接口关联哪些业务链路？', '打开最近一次变更'],
   变更记录: ['这条变更影响了哪些接口？', '这条变更有对应的运维手册吗？', '看看相关接口的代码'],

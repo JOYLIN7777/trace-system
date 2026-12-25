@@ -45,6 +45,8 @@ export interface PlatformChatOptions {
   onDelta?: (text: string) => void;
   onTool?: (name: string, status: 'started' | 'ok' | 'failed') => void;
   onAction?: (action: PlatformAction) => void;
+  /** 平台 follow_ups 事件下发的推荐追问 */
+  onFollowUps?: (items: string[]) => void;
   signal?: AbortSignal;
 }
 
@@ -139,6 +141,13 @@ export async function runPlatformChat(opts: PlatformChatOptions): Promise<Platfo
           if (action?.type && action?.target) {
             actions.push(action);
             opts.onAction?.(action);
+          }
+          break;
+        }
+        case 'follow_ups': {
+          const items = d.items;
+          if (Array.isArray(items) && items.length > 0) {
+            opts.onFollowUps?.(items.map(String));
           }
           break;
         }

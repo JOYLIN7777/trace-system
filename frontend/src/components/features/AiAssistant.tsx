@@ -13,7 +13,7 @@ import { authHeaders } from '@/lib/auth';
 import { markAssistantNavigation } from '@/lib/assistantLayout';
 import { buildQuickQuestionPool, pickQuickQuestions } from '@/lib/quickQuestions';
 import { getProject } from '@/lib/project';
-import { parseFollowUps, stripFollowUpBlock, suggestFollowUps } from '@/lib/followUps';
+import { stripFollowUpBlock, suggestFollowUps } from '@/lib/followUps';
 import { MarkdownLite } from '@/components/features/MarkdownLite';
 import { cn } from '@/lib/utils';
 
@@ -96,14 +96,12 @@ function makeWelcome(code: string | null): UiMessage {
   };
 }
 
-/** 清理模型输出中的控制标记，并解析推荐追问 */
-function cleanAnswer(raw: string): { text: string; followUps: string[] } {
-  const followUps = parseFollowUps(raw);
-  const text = stripFollowUpBlock(raw)
+/** 清理模型输出中的控制标记（推荐追问由平台 follow_ups 事件下发，不在此解析） */
+function cleanAnswer(raw: string): string {
+  return stripFollowUpBlock(raw)
     .replace(/\[\[client_action\]\][\s\S]*?\[\[\/client_action\]\]/g, '')
     .replace(/```client_action[\s\S]*?```/g, '')
     .trim();
-  return { text, followUps };
 }
 
 export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
@@ -266,8 +264,8 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
       for (const r of rows) {
         if (r.input) ui.push({ id: `u-${r.runId}`, role: 'user', text: r.input });
         if (r.output) {
-          const { text, followUps } = cleanAnswer(r.output);
-          if (text) ui.push({ id: `a-${r.runId}`, role: 'assistant', text, followUps });
+          const text = cleanAnswer(r.output);
+          if (text) ui.push({ id: `a-${r.runId}`, role: 'assistant', text });
         }
       }
       setSessionId(id);
@@ -301,6 +299,7 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
     const controller = new AbortController();
     abortRef.current = controller;
     let streamText = '';
+    let followUpsFromEvent: string[] = [];
     let timer: number | null = null;
     const flush = () => { timer = null; updateMessage(assistantId, { text: stripFollowUpBlock(streamText) }); };
     try {
@@ -318,18 +317,18 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
         onAction: (a) => {
           if (a.type === 'open_page' && a.target) navigateTarget(a.target);
         },
+        onFollowUps: (items) => { followUpsFromEvent = items; },
       });
       if (timer != null) cancelAnimationFrame(timer);
       if (result.sessionId) {
         setSessionId(result.sessionId);
         writeSession(projectCode, result.sessionId);
       }
-      const raw = result.text || streamText;
-      const { text: cleanText, followUps } = cleanAnswer(raw);
+      const cleanText = cleanAnswer(result.text || streamText);
       updateMessage(assistantId, {
         text: cleanText || '（模型没有返回文字内容）',
         actions: result.actions,
-        followUps: followUps.length ? followUps : suggestFollowUps(pageLabel),
+        followUps: followUpsFromEvent.length ? followUpsFromEvent : suggestFollowUps(pageLabel),
         streaming: false,
       });
     } catch (e) {
