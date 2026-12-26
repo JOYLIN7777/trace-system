@@ -67,7 +67,7 @@ export function WikiPage({
   const aiOpen = useUIStore((s) => s.aiOpen);
 
   return (
-    <div>
+    <div data-agent-anchor="page-top">
       <header className="mb-8 border-b pb-6">
         {eyebrow && (
           <div className="mb-2 text-[11px] font-semibold uppercase tracking-[0.16em] text-primary">{eyebrow}</div>

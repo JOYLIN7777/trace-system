@@ -1,26 +1,21 @@
 package com.trace.system.agenttool;
 
-import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.trace.system.config.AgentToolProperties;
-import com.trace.system.dto.req.ChangeRecordQueryReq;
-import com.trace.system.dto.req.InterfaceArchiveQueryReq;
-import com.trace.system.dto.req.OpsRunbookQueryReq;
-import com.trace.system.dto.resp.ChangeRecordResp;
-import com.trace.system.dto.resp.InterfaceArchiveResp;
-import com.trace.system.dto.resp.OpsRunbookResp;
+import com.trace.system.dto.sync.UserDataItem;
 import com.trace.system.mapper.SystemUserMapper;
-import com.trace.system.service.ChangeRecordService;
-import com.trace.system.service.InterfaceArchiveService;
-import com.trace.system.service.OpsRunbookService;
+import com.trace.system.mapper.UserDataStoreMapper;
+import com.trace.system.service.ProjectArchiveStore;
 import com.trace.system.service.ToolPermissionRegistry;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.ResponseEntity;
 
 import java.nio.charset.StandardCharsets;
+import java.util.Base64;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -30,7 +25,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * 回调控制器单测：验签/真实用户/角色权限/工具路由，不依赖数据库与Spring容器。
+ * 回调控制器单测：验签/真实用户/角色权限/工具路由与 context 项目隔离透传，不依赖数据库与Spring容器。
  */
 class AgentToolCallbackControllerTest {
 
@@ -38,51 +33,62 @@ class AgentToolCallbackControllerTest {
 
     private AgentToolCallbackVerifier verifier;
     private SystemUserMapper userMapper;
-    private InterfaceArchiveService interfaceArchiveService;
-    private ChangeRecordService changeRecordService;
-    private OpsRunbookService opsRunbookService;
+    private UserDataStoreMapper userDataStoreMapper;
     private AgentToolCallbackController controller;
 
     @BeforeEach
     void setUp() {
         AgentToolProperties props = new AgentToolProperties();
         props.setCallbackSecret(SECRET);
-        verifier = new AgentToolCallbackVerifier(props, new ObjectMapper());
+        ObjectMapper objectMapper = new ObjectMapper();
+        verifier = new AgentToolCallbackVerifier(props, objectMapper);
         userMapper = mock(SystemUserMapper.class);
-        interfaceArchiveService = mock(InterfaceArchiveService.class);
-        changeRecordService = mock(ChangeRecordService.class);
-        opsRunbookService = mock(OpsRunbookService.class);
-        AgentToolUserResolver resolver = new AgentToolUserResolver(userMapper, new ObjectMapper());
-        TraceAgentTools tools = new TraceAgentTools(interfaceArchiveService, changeRecordService, opsRunbookService);
+        userDataStoreMapper = mock(UserDataStoreMapper.class);
+        when(userDataStoreMapper.selectByKey("trace-user-archives")).thenReturn(new UserDataItem(
+                "trace-user-archives", archivesJson(), System.currentTimeMillis()));
+        ProjectArchiveStore store = new ProjectArchiveStore(userDataStoreMapper, objectMapper);
+        TraceAgentTools tools = new TraceAgentTools(store);
+        AgentToolUserResolver resolver = new AgentToolUserResolver(userMapper, objectMapper);
         controller = new AgentToolCallbackController(verifier, resolver, tools);
     }
 
     @Test
     void should_return_interface_when_signature_and_user_valid() {
         when(userMapper.selectById(7L)).thenReturn(Map.of("id", 7L, "username", "dev", "role", "user", "status", "启用"));
-        InterfaceArchiveResp resp = new InterfaceArchiveResp();
-        resp.setId(11L);
-        resp.setInterfaceId("IF-012");
-        resp.setName("退款申请");
-        resp.setMethod("POST");
-        resp.setPath("/api/v1/refund/apply");
-        when(interfaceArchiveService.pageList(any(InterfaceArchiveQueryReq.class))).thenAnswer(inv -> {
-            InterfaceArchiveQueryReq q = inv.getArgument(0);
-            assertThat(q.getInterfaceId()).isEqualTo("退款");
-            assertThat(q.getPageSize()).isEqualTo(5);
-            Page<InterfaceArchiveResp> page = new Page<>(1, 5);
-            page.setRecords(List.of(resp));
-            return page;
-        });
 
         ResponseEntity<Map<String, Object>> response = invoke("trace_get_interface_detail",
-                "{\"arguments\":{\"keyword\":\"退款\"},\"context\":{\"userId\":\"7\",\"toolCallId\":\"call_1\"}}", null);
+                "{\"arguments\":{\"keyword\":\"退款\"},\"context\":{\"userId\":\"7\",\"toolCallId\":\"call_1\",\"projectCode\":\"agent-platform\"}}", null);
 
         assertThat(response.getStatusCode().value()).isEqualTo(200);
         assertThat(response.getBody().get("count")).isEqualTo(1);
+        assertThat(response.getBody().get("projectCode")).isEqualTo("agent-platform");
         @SuppressWarnings("unchecked")
         List<Map<String, Object>> items = (List<Map<String, Object>>) response.getBody().get("items");
         assertThat(items.get(0).get("interfaceId")).isEqualTo("IF-012");
+    }
+
+    @Test
+    void should_lock_project_from_callback_context_even_if_argument_spoofs_other_project() {
+        when(userMapper.selectById(7L)).thenReturn(Map.of("id", 7L, "username", "dev", "role", "user", "status", "启用"));
+
+        // context 携带 projectCode=agent-platform，模型 arguments 尝试指定 water-kb-rag 也不能越权
+        ResponseEntity<Map<String, Object>> response = invoke("trace_get_interface_detail",
+                "{\"arguments\":{\"projectCode\":\"water-kb-rag\",\"keyword\":\"退款\"},\"context\":{\"userId\":\"7\",\"projectCode\":\"agent-platform\",\"bizKey\":\"agent-platform\"}}", null);
+
+        assertThat(response.getStatusCode().value()).isEqualTo(200);
+        assertThat(response.getBody().get("projectCode")).isEqualTo("agent-platform");
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> items = (List<Map<String, Object>>) response.getBody().get("items");
+        assertThat(items).allMatch(i -> "agent-platform".equals(i.get("route").toString().split("/")[2]));
+
+        // 切到 water-kb-rag 上下文则只能查到 water-kb-rag 的退款接口
+        ResponseEntity<Map<String, Object>> water = invoke("trace_get_interface_detail",
+                "{\"arguments\":{\"keyword\":\"退款\"},\"context\":{\"userId\":\"7\",\"bizKey\":\"water-kb-rag\"}}", null);
+        assertThat(water.getStatusCode().value()).isEqualTo(200);
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> waterItems = (List<Map<String, Object>>) water.getBody().get("items");
+        assertThat(waterItems).hasSize(1);
+        assertThat(waterItems.get(0).get("interfaceId")).isEqualTo("W-REFUND");
     }
 
     @Test
@@ -92,6 +98,7 @@ class AgentToolCallbackControllerTest {
 
         assertThat(response.getStatusCode().value()).isEqualTo(401);
         verify(userMapper, never()).selectById(any());
+        verify(userDataStoreMapper, never()).selectByKey(any());
     }
 
     @Test
@@ -102,44 +109,40 @@ class AgentToolCallbackControllerTest {
                 "{\"arguments\":{\"keyword\":\"x\"},\"context\":{\"userId\":\"8\"}}", null);
 
         assertThat(response.getStatusCode().value()).isEqualTo(403);
-        verify(interfaceArchiveService, never()).pageList(any());
+        verify(userDataStoreMapper, never()).selectByKey(any());
     }
 
     @Test
     void should_deny_when_role_not_permitted() {
-        // 角色权限与站内智能体同一口径（ToolPermissionRegistry）：目前3个只读工具user/admin都可用；
-        // 这里用 spy 模拟注册表里出现一个仅admin可用的工具，验证角色校验分支生效
         when(userMapper.selectById(7L)).thenReturn(Map.of("id", 7L, "username", "dev", "role", "user", "status", "启用"));
-        TraceAgentTools restrictive = new TraceAgentTools(interfaceArchiveService, changeRecordService, opsRunbookService) {
+        TraceAgentTools baseTools = new TraceAgentTools(new ProjectArchiveStore(userDataStoreMapper, new ObjectMapper()));
+        TraceAgentTools restrictive = new TraceAgentTools(new ProjectArchiveStore(userDataStoreMapper, new ObjectMapper())) {
             @Override
             public ToolPermissionRegistry.ToolPermission permissionOf(String toolName) {
                 return new ToolPermissionRegistry.ToolPermission(toolName, "仅管理员", false, List.of("admin"));
             }
         };
+        assertThat(baseTools.supports("trace_get_runbook")).isTrue();
         AgentToolUserResolver resolver = new AgentToolUserResolver(userMapper, new ObjectMapper());
         AgentToolCallbackController strictController = new AgentToolCallbackController(verifier, resolver, restrictive);
 
-        String body = "{\"arguments\":{\"id\":1},\"context\":{\"userId\":\"7\"}}";
+        String body = "{\"arguments\":{\"id\":5},\"context\":{\"userId\":\"7\"}}";
         String ts = String.valueOf(System.currentTimeMillis());
-        String nonce = java.util.UUID.randomUUID().toString();
+        String nonce = UUID.randomUUID().toString();
         byte[] raw = body.getBytes(StandardCharsets.UTF_8);
         ResponseEntity<Map<String, Object>> response = strictController.invoke("trace_get_runbook", ts, nonce,
                 AgentToolCallbackVerifier.sign(SECRET, ts, nonce, raw), null, raw);
 
         assertThat(response.getStatusCode().value()).isEqualTo(403);
-        verify(opsRunbookService, never()).getDetail(any());
         // 同一工具管理员可以调用
         when(userMapper.selectById(1L)).thenReturn(Map.of("id", 1L, "username", "admin", "role", "admin", "status", "启用"));
-        OpsRunbookResp runbook = new OpsRunbookResp();
-        runbook.setId(1L);
-        runbook.setTitle("手册");
-        when(opsRunbookService.getDetail(1L)).thenReturn(runbook);
-        String adminBody = "{\"arguments\":{\"id\":1},\"context\":{\"userId\":\"1\"}}";
+        String adminBody = "{\"arguments\":{\"id\":5},\"context\":{\"userId\":\"1\"}}";
         byte[] adminRaw = adminBody.getBytes(StandardCharsets.UTF_8);
-        String adminNonce = java.util.UUID.randomUUID().toString();
+        String adminNonce = UUID.randomUUID().toString();
         ResponseEntity<Map<String, Object>> adminResponse = strictController.invoke("trace_get_runbook", ts, adminNonce,
                 AgentToolCallbackVerifier.sign(SECRET, ts, adminNonce, adminRaw), null, adminRaw);
         assertThat(adminResponse.getStatusCode().value()).isEqualTo(200);
+        assertThat(adminResponse.getBody().get("runbook")).isNotNull();
     }
 
     @Test
@@ -155,37 +158,21 @@ class AgentToolCallbackControllerTest {
     @Test
     void should_list_changes_using_keyword_and_limit() {
         when(userMapper.selectById(7L)).thenReturn(Map.of("id", 7L, "username", "dev", "role", "user", "status", "启用"));
-        ChangeRecordResp record = new ChangeRecordResp();
-        record.setChangeNo("CHG-2026-001");
-        record.setSummary("退款接口增加幂等校验");
-        record.setBreaking(Boolean.FALSE);
-        when(changeRecordService.pageList(any(ChangeRecordQueryReq.class))).thenAnswer(inv -> {
-            ChangeRecordQueryReq q = inv.getArgument(0);
-            assertThat(q.getChangeNo()).isEqualTo("IF-012");
-            assertThat(q.getPageSize()).isEqualTo(3);
-            Page<ChangeRecordResp> page = new Page<>(1, 3);
-            page.setRecords(List.of(record));
-            return page;
-        });
 
         ResponseEntity<Map<String, Object>> response = invoke("trace_list_recent_changes",
-                "{\"arguments\":{\"interfaceId\":\"IF-012\",\"limit\":3},\"context\":{\"userId\":\"7\"}}", null);
+                "{\"arguments\":{\"interfaceId\":\"IF-012\",\"limit\":3},\"context\":{\"userId\":\"7\",\"projectCode\":\"agent-platform\"}}", null);
 
         assertThat(response.getStatusCode().value()).isEqualTo(200);
         assertThat(response.getBody().get("count")).isEqualTo(1);
+        assertThat(response.getBody().get("filter")).isEqualTo("IF-012");
     }
 
     @Test
     void should_return_runbook_detail_with_content() {
         when(userMapper.selectById(1L)).thenReturn(Map.of("id", 1L, "username", "admin", "role", "admin", "status", "启用"));
-        OpsRunbookResp runbook = new OpsRunbookResp();
-        runbook.setId(5L);
-        runbook.setTitle("退款对账失败处理手册");
-        runbook.setContent("第一步：检查对账任务日志……");
-        when(opsRunbookService.getDetail(5L)).thenReturn(runbook);
 
         ResponseEntity<Map<String, Object>> response = invoke("trace_get_runbook",
-                "{\"arguments\":{\"id\":5},\"context\":{\"userId\":\"1\"}}", null);
+                "{\"arguments\":{\"id\":5},\"context\":{\"userId\":\"1\",\"projectCode\":\"agent-platform\"}}", null);
 
         assertThat(response.getStatusCode().value()).isEqualTo(200);
         @SuppressWarnings("unchecked")
@@ -196,29 +183,48 @@ class AgentToolCallbackControllerTest {
     @Test
     void should_resolve_user_from_token_when_context_user_id_missing() {
         when(userMapper.selectById(9L)).thenReturn(Map.of("id", 9L, "username", "u9", "role", "user", "status", "启用"));
-        ChangeRecordQueryReq[] captured = new ChangeRecordQueryReq[1];
-        when(changeRecordService.pageList(any(ChangeRecordQueryReq.class))).thenAnswer(inv -> {
-            captured[0] = inv.getArgument(0);
-            Page<ChangeRecordResp> page = new Page<>(1, 5);
-            page.setRecords(List.of());
-            return page;
-        });
-        String token = "eyJhbGciOiJIUzI1NiJ9." + java.util.Base64.getUrlEncoder().withoutPadding()
+        String token = "eyJhbGciOiJIUzI1NiJ9." + Base64.getUrlEncoder().withoutPadding()
                 .encodeToString("{\"sub\":\"9\",\"roles\":[\"DEV\"]}".getBytes(StandardCharsets.UTF_8)) + ".sig";
 
         ResponseEntity<Map<String, Object>> response = invoke("trace_list_recent_changes",
                 "{\"arguments\":{\"keyword\":\"退款\"},\"context\":{}}", token);
 
         assertThat(response.getStatusCode().value()).isEqualTo(200);
-        assertThat(captured[0]).isNotNull();
-        assertThat(captured[0].getChangeNo()).isEqualTo("退款");
+        assertThat(response.getBody().get("filter")).isEqualTo("退款");
+        assertThat(response.getBody().get("count")).isEqualTo(1);
     }
 
     private ResponseEntity<Map<String, Object>> invoke(String toolName, String body, String userToken) {
         String ts = String.valueOf(System.currentTimeMillis());
-        String nonce = java.util.UUID.randomUUID().toString();
+        String nonce = UUID.randomUUID().toString();
         byte[] raw = body.getBytes(StandardCharsets.UTF_8);
         String sig = AgentToolCallbackVerifier.sign(SECRET, ts, nonce, raw);
         return controller.invoke(toolName, ts, nonce, sig, userToken, raw);
+    }
+
+    private static String archivesJson() {
+        return """
+                {
+                  "agent-platform": {
+                    "interfaces": [
+                      {"id": 11, "interfaceId": "IF-012", "name": "退款申请", "path": "/api/v1/refund/apply", "method": "POST"}
+                    ],
+                    "changes": [
+                      {"id": 1, "projectCode": "agent-platform", "changeNo": "CHG-001", "summary": "退款接口增加幂等校验", "affectedApis": ["IF-012"], "createdAt": "2026-12-20T10:00:00"},
+                      {"id": 2, "projectCode": "agent-platform", "changeNo": "CHG-002", "summary": "无关改动", "affectedApis": ["OTHER"], "createdAt": "2026-12-19T10:00:00"}
+                    ],
+                    "runbooks": [
+                      {"id": 5, "title": "退款对账失败处理手册", "content": "第一步：检查对账任务日志……", "category": "故障"}
+                    ]
+                  },
+                  "water-kb-rag": {
+                    "interfaces": [
+                      {"id": 12, "interfaceId": "W-REFUND", "name": "水利退款接口", "path": "/kb/refund", "method": "POST"}
+                    ],
+                    "changes": [],
+                    "runbooks": []
+                  }
+                }
+                """;
     }
 }

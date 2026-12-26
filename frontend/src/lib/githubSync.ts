@@ -1,6 +1,6 @@
 import { apiRequest } from '@/lib/auth';
 import { invalidateKnowledgeIndex } from '@/lib/knowledge';
-import { resolveEmbeddingConfig, syncProjectRag } from '@/lib/rag';
+import { syncProjectToPlatformKb } from '@/lib/platformKb';
 import { flushNow, pullServerKey } from '@/lib/sync';
 import { PROJECTS_CHANGED_EVENT } from '@/lib/projectStore';
 
@@ -70,8 +70,8 @@ export function listGithubLogs(projectCode: string, limit = 20): Promise<GithubS
 }
 
 /**
- * 手动重新同步：后端追加新提交到档案 → 前端拉回最新档案 → 重建该项目向量索引。
- * 向量化失败不阻断同步结果（档案已经落库）。
+ * 手动重新同步：后端追加新提交到档案 → 前端拉回最新档案 → 同步该项目到平台知识库。
+ * 平台知识库同步失败不阻断同步结果（档案已经落库）。
  */
 export async function syncProjectGithub(projectCode: string): Promise<GithubSyncResult> {
   const result = await apiRequest<GithubSyncResult>(
@@ -81,11 +81,11 @@ export async function syncProjectGithub(projectCode: string): Promise<GithubSync
   );
   await pullServerKey('trace-user-archives', true);
   invalidateKnowledgeIndex();
-  if (result.newCommits > 0 && resolveEmbeddingConfig()) {
+  if (result.newCommits > 0) {
     try {
-      await syncProjectRag(projectCode);
+      await syncProjectToPlatformKb(projectCode);
     } catch {
-      // 向量索引重建失败不影响档案同步结果
+      // 平台知识库同步失败不影响档案同步结果
     }
   }
   window.dispatchEvent(new CustomEvent(GITHUB_SYNCED_EVENT, { detail: { projectCode } }));
@@ -93,7 +93,7 @@ export async function syncProjectGithub(projectCode: string): Promise<GithubSync
   return result;
 }
 
-/** 比较轮询前后档案 payload，找出新增了提交的项目（只对真正变化的项目重建向量） */
+/** 比较轮询前后档案 payload，找出新增了提交的项目（只对真正变化的项目同步平台知识库） */
 export function changedProjectCodes(before: string | null, after: string): string[] {
   const count = (raw: string | null): Record<string, number> => {
     if (!raw) return {};
@@ -113,18 +113,18 @@ export function changedProjectCodes(before: string | null, after: string): strin
   return Object.keys(next).filter((code) => (next[code] ?? 0) > (prev[code] ?? 0));
 }
 
-/** 轮询拉到新档案后的统一处理：刷新索引、重建向量、通知页面 */
+/** 轮询拉到新档案后的统一处理：刷新索引、同步平台知识库、通知页面 */
 export async function applyPolledArchives(previous: string | null, current: string): Promise<string[]> {
   const codes = changedProjectCodes(previous, current);
   invalidateKnowledgeIndex();
   window.dispatchEvent(new CustomEvent(GITHUB_SYNCED_EVENT, { detail: { projectCodes: codes, source: 'poll' } }));
   window.dispatchEvent(new CustomEvent(PROJECTS_CHANGED_EVENT));
-  if (codes.length > 0 && resolveEmbeddingConfig()) {
+  if (codes.length > 0) {
     for (const code of codes) {
       try {
-        await syncProjectRag(code);
+        await syncProjectToPlatformKb(code);
       } catch {
-        // 单个项目向量化失败不影响其他项目
+        // 单个项目平台知识库同步失败不影响其他项目
       }
     }
   }

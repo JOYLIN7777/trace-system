@@ -15,7 +15,7 @@ import { Input } from '@/components/ui/input';
 import { listProjectSummaries, type ProjectSummary } from '@/lib/project';
 import { deleteProject } from '@/lib/projectStore';
 import { invalidateKnowledgeIndex } from '@/lib/knowledge';
-import { removeProjectRag } from '@/lib/rag';
+import { clearLocalChatSession, clearProjectPlatformKb, clearProjectSessions } from '@/lib/platformKb';
 import { CreateProjectDialog } from '@/components/features/CreateProjectDialog';
 import { GithubSyncDialog } from '@/components/features/GithubSyncDialog';
 import { GITHUB_SYNCED_EVENT } from '@/lib/githubSync';
@@ -95,7 +95,9 @@ export default function ProjectList() {
     const name = deleting.project.projectName;
     deleteProject(code);
     invalidateKnowledgeIndex();
-    void removeProjectRag(code);
+    void clearProjectPlatformKb(code).catch(() => {});
+    void clearProjectSessions(code).catch(() => {});
+    clearLocalChatSession(code);
     setDeleting(null);
     setVersion((v) => v + 1);
     toast.success(`已删除项目：${name}`, {

@@ -81,7 +81,7 @@ public class AgentToolCallbackController {
         }
 
         try {
-            Map<String, Object> result = traceAgentTools.execute(toolName, body.path("arguments"), caller);
+            Map<String, Object> result = traceAgentTools.execute(toolName, body.path("arguments"), caller, context);
             log.info("Agent工具回调成功：tool={} userId={} runId={} toolCallId={}",
                     toolName, caller.userId(), context.path("runId").asText(""), context.path("toolCallId").asText(""));
             return ResponseEntity.ok(result);

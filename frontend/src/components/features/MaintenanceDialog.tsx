@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 import {
   KeyRound, Users, ServerCog, Loader2, Plus, Trash2, RefreshCw, ShieldCheck,
@@ -13,7 +13,8 @@ import {
   type AuthUser,
 } from '@/lib/auth';
 import { getSyncState, hydrateFromServer } from '@/lib/sync';
-import { ragStats, syncAllRag, describeEmbeddingSource, type RagStats } from '@/lib/rag';
+import { listProjectSummaries } from '@/lib/project';
+import { syncAllToPlatformKb, syncProjectToPlatformKb } from '@/lib/platformKb';
 import { cn } from '@/lib/utils';
 
 export type MaintenanceTab = 'account' | 'users' | 'system';
@@ -50,12 +51,17 @@ export function MaintenanceDialog({
   const [resetPwd, setResetPwd] = useState('');
   const [deleteFor, setDeleteFor] = useState<number | null>(null);
 
-  // 系统状态
-  const [stats, setStats] = useState<RagStats | null>(null);
-  const [statsLoading, setStatsLoading] = useState(false);
+  // 系统状态 / 平台知识库同步
   const [syncingAll, setSyncingAll] = useState(false);
   const [syncProgress, setSyncProgress] = useState('');
   const [syncBusy, setSyncBusy] = useState(false);
+  const [kbSyncSummary, setKbSyncSummary] = useState<{ ok: number; total: number; errors: string[] } | null>(null);
+  const [selectedKbProject, setSelectedKbProject] = useState('');
+  const [syncingProjectKb, setSyncingProjectKb] = useState(false);
+  const projectOptions = useMemo(() => (open ? listProjectSummaries() : []), [open, tab]);
+  const activeKbProjectCode = projectOptions.some((s) => s.project.projectCode === selectedKbProject)
+    ? selectedKbProject
+    : (projectOptions[0]?.project.projectCode ?? '');
 
   const isAdmin = me?.role === 'admin';
 
@@ -87,22 +93,10 @@ export function MaintenanceDialog({
     }
   }, []);
 
-  const loadStats = useCallback(async () => {
-    setStatsLoading(true);
-    try {
-      setStats(await ragStats());
-    } catch {
-      setStats(null);
-    } finally {
-      setStatsLoading(false);
-    }
-  }, []);
-
   useEffect(() => {
     if (!open) return;
     if (tab === 'users' && isAdmin) void loadUsers();
-    if (tab === 'system') void loadStats();
-  }, [open, tab, isAdmin, loadUsers, loadStats]);
+  }, [open, tab, isAdmin, loadUsers]);
 
   async function submitPassword(e: React.FormEvent) {
     e.preventDefault();
@@ -198,19 +192,47 @@ export function MaintenanceDialog({
 
   async function runSyncAll() {
     setSyncingAll(true);
-    setSyncProgress('准备同步…');
+    setSyncProgress('正在全量同步所有项目到平台知识库（项目较多时可能需要几分钟）…');
+    setKbSyncSummary(null);
     try {
-      const r = await syncAllRag((done, total, name, detail) =>
-        setSyncProgress(detail ? `正在同步 ${done + 1}/${total}：${name} · ${detail}` : `正在同步 ${done + 1}/${total}：${name}`));
-      toast.success(`向量索引同步完成：${r.projects} 个项目 / ${r.chunks} 个分块`, {
-        description: r.failed.length > 0 ? `${r.failed.length} 个项目失败（可能未配置 Embedding 或后端不可用）` : '全部成功',
+      const r = await syncAllToPlatformKb();
+      const total = typeof r.totalProjects === 'number' ? r.totalProjects : 0;
+      const ok = typeof r.succeeded === 'number' ? r.succeeded : 0;
+      const errObj = r.errors && typeof r.errors === 'object' ? r.errors : {};
+      const errEntries = Object.entries(errObj);
+      setKbSyncSummary({
+        ok,
+        total,
+        errors: errEntries.map(([code, msg]) => `${code}：${String(msg)}`),
       });
-      await loadStats();
+      if (errEntries.length > 0) {
+        toast.warning(`平台知识库全量同步完成：成功 ${ok}/${total} 个项目`, {
+          description: `${errEntries.length} 个项目同步失败（${errEntries.slice(0, 3).map(([k]) => k).join('、')}${errEntries.length > 3 ? ' 等' : ''}）`,
+        });
+      } else {
+        toast.success(`平台知识库全量同步完成：${ok}/${total} 个项目成功`);
+      }
     } catch (e) {
-      toast.error(`同步失败：${(e as Error).message}`);
+      setKbSyncSummary(null);
+      toast.error(`平台知识库同步失败：${(e as Error).message}`);
     } finally {
       setSyncingAll(false);
       setSyncProgress('');
+    }
+  }
+
+  async function runSyncSingleProject() {
+    if (!activeKbProjectCode || syncingProjectKb) return;
+    setSyncingProjectKb(true);
+    try {
+      const r = await syncProjectToPlatformKb(activeKbProjectCode);
+      toast.success(`已同步项目 ${activeKbProjectCode} 到平台知识库`, {
+        description: typeof r.chunks === 'number' ? `共同步 ${r.chunks} 个分片` : undefined,
+      });
+    } catch (e) {
+      toast.error(`项目知识库同步失败：${(e as Error).message}`);
+    } finally {
+      setSyncingProjectKb(false);
     }
   }
 
@@ -224,7 +246,6 @@ export function MaintenanceDialog({
     }
   }
 
-  const embeddingInfo = describeEmbeddingSource();
   const syncState = getSyncState();
 
   const tabs: Array<{ key: MaintenanceTab; label: string; icon: typeof KeyRound; hidden?: boolean }> = [
@@ -242,7 +263,7 @@ export function MaintenanceDialog({
             <UserCog className="h-4 w-4 text-primary" /> 系统维护
           </DialogTitle>
           <DialogDescription className="text-xs leading-5">
-            管理登录账号、修改密码，查看数据同步与向量库状态。当前登录：{me?.displayName || me?.username || '—'}
+            管理登录账号、修改密码，查看数据同步与平台知识库状态。当前登录：{me?.displayName || me?.username || '—'}
             {me && (
               <Badge variant={isAdmin ? 'default' : 'secondary'} className="ml-2 px-1.5 py-0 text-[10px]">
                 {isAdmin ? '管理员' : '普通用户'}
@@ -505,34 +526,68 @@ export function MaintenanceDialog({
                   </Button>
                 </div>
 
-                <div className="rounded-xl border p-4">
+                <div className="rounded-xl border p-4 sm:col-span-2">
                   <div className="flex items-center gap-2 text-[13px] font-semibold">
-                    <Database className="h-3.5 w-3.5 text-primary" /> 向量检索（RAG）
+                    <Database className="h-3.5 w-3.5 text-primary" /> 知识库与向量检索（通用Agent平台托管）
                   </div>
                   <div className="mt-2 space-y-1 text-[12px] leading-5 text-muted-foreground">
-                    <div>
-                      Embedding：{embeddingInfo.configured ? <span className="text-foreground">{embeddingInfo.label}</span> : '未配置（请管理员在「智能体设置 → 向量检索」中填写）'}
-                    </div>
-                    <div>
-                      向量库：{statsLoading ? '加载中…' : stats ? `${stats.total} 个分块，覆盖 ${stats.projects.length} 个项目` : '后端不可用'}
-                    </div>
+                    <div>知识库与向量检索由通用Agent平台统一托管（按项目隔离），前端不再触发本地向量化，也无需本地 Embedding 配置。</div>
+                    <div>导入项目或同步 GitHub 新提交后会自动同步到平台知识库；也可在下方手动全量同步或按项目同步。</div>
                   </div>
-                  <div className="mt-3 flex flex-wrap gap-2">
-                    <Button variant="outline" size="sm" className="h-8 gap-1.5" disabled={statsLoading} onClick={() => void loadStats()}>
-                      <RefreshCw className={cn('h-3.5 w-3.5', statsLoading && 'animate-spin')} /> 刷新统计
+                  <div className="mt-3 flex flex-wrap items-center gap-2">
+                    <Button size="sm" className="h-8 gap-1.5" disabled={syncingAll || syncingProjectKb} onClick={() => void runSyncAll()}>
+                      {syncingAll ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ShieldCheck className="h-3.5 w-3.5" />} 全量同步到平台知识库
                     </Button>
-                    <Button size="sm" className="h-8 gap-1.5" disabled={syncingAll} onClick={() => void runSyncAll()}>
-                      {syncingAll ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ShieldCheck className="h-3.5 w-3.5" />} 同步全部项目向量
-                    </Button>
+                    {projectOptions.length > 0 && (
+                      <div className="flex items-center gap-1.5">
+                        <select
+                          value={activeKbProjectCode}
+                          disabled={syncingAll || syncingProjectKb}
+                          onChange={(e) => setSelectedKbProject(e.target.value)}
+                          className="h-8 max-w-[220px] rounded-md border border-input bg-card px-2 text-[12px]"
+                          title="选择要单独同步的项目"
+                        >
+                          {projectOptions.map((s) => (
+                            <option key={s.project.projectCode} value={s.project.projectCode}>
+                              {s.project.projectName}（{s.project.projectCode}）
+                            </option>
+                          ))}
+                        </select>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          className="h-8 gap-1.5"
+                          disabled={!activeKbProjectCode || syncingAll || syncingProjectKb}
+                          onClick={() => void runSyncSingleProject()}
+                        >
+                          {syncingProjectKb ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />} 同步该项目
+                        </Button>
+                      </div>
+                    )}
                   </div>
-                  {syncProgress && <div className="mt-2 text-[11px] text-muted-foreground">{syncProgress}</div>}
+                  {syncProgress && <div className="mt-2 text-[11px] text-primary">{syncProgress}</div>}
+                  {kbSyncSummary && (
+                    <div className="mt-3 rounded-lg border bg-muted/30 p-2.5 text-[11px] leading-5">
+                      <div className="font-medium text-foreground">
+                        最近全量同步结果：成功 {kbSyncSummary.ok} / {kbSyncSummary.total} 个项目
+                        {kbSyncSummary.errors.length > 0 ? `，失败 ${kbSyncSummary.errors.length} 个` : '，全部成功'}
+                      </div>
+                      {kbSyncSummary.errors.length > 0 && (
+                        <ul className="mt-1 max-h-28 list-disc space-y-0.5 overflow-y-auto pl-4 text-destructive">
+                          {kbSyncSummary.errors.map((line, idx) => (
+                            <li key={idx} className="break-all">{line}</li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  )}
                 </div>
               </div>
 
               <div className="rounded-xl border border-dashed bg-muted/20 p-4 text-[11px] leading-5 text-muted-foreground">
                 维护提示：
-                <br />1. 项目、档案、模型配置与助手对话保存在服务端数据库（user_data_store 表），登录同一账号的不同端口/浏览器自动共享；本机浏览器仅作离线缓存，导入/创建项目时会立即写入数据库并提示结果；
-                <br />2. 向量索引需要先在「智能体设置 → 向量检索」配置 Embedding 模型，再点「同步全部项目向量」；同步为增量模式，内容未变化的分块会复用已有向量；
+                <br />1. 项目、档案与助手会话数据保存在服务端数据库（user_data_store 表），登录同一账号的不同端口/浏览器自动共享；本机浏览器仅作离线缓存，导入/创建项目时会立即写入数据库并提示结果；
+                <br />2. 知识库与向量检索由通用Agent平台统一托管（按项目隔离），模型与向量配置均在平台侧维护，无需在本地配置 Embedding；
                 <br />3. 默认管理员账号 admin 的初始密码由部署时的环境变量 AUTH_DEFAULT_ADMIN_PASSWORD 决定（见 docker-compose.yml / 部署文档），请登录后尽快在「账号安全」中修改。
               </div>
             </div>

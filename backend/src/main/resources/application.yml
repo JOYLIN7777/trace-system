@@ -8,6 +8,10 @@ spring:
     name: trace-system-backend
   profiles:
     active: ${SPRING_PROFILES_ACTIVE:dev}
+  # 流式代理异步超时：须大于平台运行超时（120s），避免慢请求被 30s 提前中断
+  mvc:
+    async:
+      request-timeout: ${SPRING_MVC_ASYNC_TIMEOUT_MS:180000}
   jackson:
     time-zone: GMT+8
     date-format: yyyy-MM-dd HH:mm:ss

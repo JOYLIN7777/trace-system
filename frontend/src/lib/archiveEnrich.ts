@@ -1,9 +1,9 @@
 /**
- * 智能体辅助分析补全：把导入解析出的项目摘要交给已配置的大模型，
+ * 智能体辅助分析补全：把导入解析出的项目摘要交给通用Agent平台的结构化任务（archive-structurer），
  * 让它补全项目描述、术语表、依赖、启动步骤、架构决策、业务链路与运维手册。
  * 输出严格 JSON；解析失败或字段类型不对时忽略对应字段，不覆盖已有解析结果（除非模型给出更完整内容）。
  */
-import { completeChatOnce, isAgentConfigured, type AgentConfig } from '@/lib/agent';
+import { runPlatformTask } from '@/lib/agent';
 import type { AdrItem, BusinessFlow, OpsRunbook } from '@/types';
 import type { ImportPreview } from '@/lib/projectImport';
 
@@ -19,55 +19,154 @@ export interface EnrichPatch {
   runbooks?: OpsRunbook[];
 }
 
-function buildProjectDigest(p: ImportPreview): string {
-  const ifaceLines = p.interfaces.slice(0, 60).map((a) => `- ${a.interfaceId} ${a.method} ${a.path} | ${a.name} | ${a.module} | ${a.summary.slice(0, 80)}`);
-  const pageLines = p.frontendPages.slice(0, 30).map(
-    (pg) => `- ${pg.path}（${pg.name}，${pg.sourceFile}）→ ${pg.apis.slice(0, 6).map((a) => `${a.method} ${a.path}`).join('；') || '无调用'}`,
+function clipLine(s: string, max: number): string {
+  const t = String(s ?? '').replace(/\s+/g, ' ').trim();
+  return t.length > max ? `${t.slice(0, max)}…` : t;
+}
+
+/** 按整行装入预算，避免把接口编号或指引从中间截断 */
+function takeWholeLines(lines: string[], budget: number, unitLabel: string): string {
+  if (lines.length === 0) return '无';
+  if (budget <= 0) return `（共 ${lines.length} 条，因篇幅所限省略）`;
+  const picked: string[] = [];
+  let used = 0;
+  for (const line of lines) {
+    const next = used + line.length + (picked.length > 0 ? 1 : 0);
+    if (next > budget) break;
+    picked.push(line);
+    used = next;
+  }
+  const omitted = lines.length - picked.length;
+  const suffix = omitted > 0 ? `\n（其余 ${omitted} ${unitLabel}因篇幅省略）` : '';
+  return (picked.join('\n') || '（无完整条目可列）') + suffix;
+}
+
+/** 构造项目摘要并限制在 maxChars 内，优先保留基础信息、模块、技术栈、数据表与前若干关键接口 */
+function buildProjectDigest(p: ImportPreview, maxChars = 5800): string {
+  const evidence = Array.from(new Set(p.codeEvidence.map((e) => `${e.topic}(${e.term})`))).slice(0, 24);
+  const coreLines = [
+    `项目名称：${clipLine(p.projectName, 100)}`,
+    `项目编码：${clipLine(p.projectCode, 60)}`,
+    `来源：${clipLine(p.sourceType === 'github' ? 'GitHub ' + p.sourceUrl : p.sourceUrl, 180)}`,
+    `描述（解析）：${clipLine(p.description, 300)}`,
+    `技术栈：${p.techStack.slice(0, 20).map((t) => clipLine(t, 40)).join(' / ') || '未识别'}`,
+    `模块：${p.modules.slice(0, 20).map((m) => `${clipLine(m.name, 40)}（${clipLine(m.desc, 50)}）`).join('；') || '无'}`,
+    `依赖（解析）：${p.dependencies.slice(0, 20).map((d) => clipLine(d, 50)).join('、') || '无'}`,
+    `启动步骤（解析）：${p.setupSteps.slice(0, 8).map((s) => clipLine(s, 90)).join(' || ') || '无'}`,
+    `访问入口（解析）：${clipLine(p.accessEntry ?? '未识别', 120)}`,
+    `术语（解析）：${p.glossary.slice(0, 15).map((g) => `${clipLine(g.term, 30)}：${clipLine(g.meaning, 60)}`).join('；') || '无'}`,
+    `数据表（源码识别，共 ${p.dataTables.length} 张）：${p.dataTables.slice(0, 80).map((t) => clipLine(t.name, 50)).join('、') || '无'}`,
+    `源码线索：${evidence.join('、') || '无'}`,
+    `已有业务链路（共 ${p.flows.length} 条）：${p.flows.slice(0, 16).map((f) => clipLine(f.name, 40)).join('；') || '无'}`,
+    `已有运维手册：${p.runbooks.slice(0, 12).map((r) => clipLine(r.title, 40)).join('；') || '无'}`,
+    `已有架构决策：${p.adrs.slice(0, 12).map((a) => `${clipLine(a.code, 20)} ${clipLine(a.title, 40)}`).join('；') || '无'}`,
+    `近期提交：${p.changes.slice(0, 8).map((c) => `${clipLine(c.changeNo, 30)} ${clipLine(c.summary, 60)}`).join('；') || '无'}`,
+  ];
+  let coreText = coreLines.join('\n');
+  if (coreText.length > 3000) {
+    const cut = coreText.lastIndexOf('\n', 3000);
+    coreText = coreText.slice(0, cut > 0 ? cut : 3000) + '\n（基础信息部分过长，已截断）';
+  }
+
+  const ifaceHeader = `后端接口（共 ${p.interfaces.length} 个，列出前若干条；interfaceId 只能引用下列编号）：\n`;
+  const pageHeader = `\n前端页面（共 ${p.frontendPages.length} 个）：\n`;
+  const remain = Math.max(0, maxChars - coreText.length - ifaceHeader.length - pageHeader.length);
+  const ifaceBudget = Math.floor(remain * 0.65);
+  const pageBudget = remain - ifaceBudget;
+
+  const ifaceLines = p.interfaces.slice(0, 80).map(
+    (a) => `- ${clipLine(a.interfaceId, 40)} ${a.method} ${clipLine(a.path, 80)} | ${clipLine(a.name, 40)} | ${clipLine(a.module, 30)} | ${clipLine(a.summary, 50)}`,
   );
-  return [
-    `项目名称：${p.projectName}`,
-    `项目编码：${p.projectCode}`,
-    `来源：${p.sourceType === 'github' ? 'GitHub ' + p.sourceUrl : p.sourceUrl}`,
-    `描述（解析）：${p.description}`,
-    `技术栈：${p.techStack.join(' / ')}`,
-    `模块：${p.modules.map((m) => `${m.name}（${m.desc}）`).join('；')}`,
-    `依赖（解析）：${p.dependencies.slice(0, 20).join('、')}`,
-    `启动步骤（解析）：${p.setupSteps.join(' || ')}`,
-    `访问入口（解析）：${p.accessEntry ?? '未识别'}`,
-    `术语（解析）：${p.glossary.map((g) => `${g.term}：${g.meaning}`).join('；') || '无'}`,
-    `后端接口（共 ${p.interfaces.length} 个，最多列 60 个）：\n${ifaceLines.join('\n') || '无'}`,
-    `前端页面（共 ${p.frontendPages.length} 个，最多列 30 个）：\n${pageLines.join('\n') || '无'}`,
-    `源码线索（导入时扫描命中）：${p.codeEvidence.length > 0 ? Array.from(new Set(p.codeEvidence.map((e) => `${e.topic}(${e.term})`))).slice(0, 24).join('、') : '无'}`,
-    `数据表（源码识别）：${p.dataTables.map((t) => t.name).join('、') || '无'}`,
-    `已有业务链路（共 ${p.flows.length} 条）：${p.flows.map((f) => f.name).join('；') || '无'}`,
-    `已有运维手册：${p.runbooks.map((r) => r.title).join('；') || '无'}`,
-    `已有架构决策：${p.adrs.map((a) => `${a.code} ${a.title}`).join('；') || '无'}`,
-    `近期提交（最多 10 条）：${p.changes.slice(0, 10).map((c) => `${c.changeNo} ${c.summary}`).join('；') || '无'}`,
-  ].join('\n');
+  const pageLines = p.frontendPages.slice(0, 40).map(
+    (pg) => `- ${clipLine(pg.path, 60)}（${clipLine(pg.name, 30)}）→ ${pg.apis.slice(0, 5).map((a) => `${a.method} ${clipLine(a.path, 60)}`).join('；') || '无调用'}`,
+  );
+
+  return `${coreText}\n${ifaceHeader}${takeWholeLines(ifaceLines, ifaceBudget, '条接口')}${pageHeader}${takeWholeLines(pageLines, pageBudget, '个页面')}`;
 }
 
-const SYSTEM_PROMPT = `你是一位资深架构师，正在帮助团队把导入的代码仓库整理成结构化项目档案。
-请根据用户提供的项目解析摘要，补全以下字段，并只输出一个 JSON 对象（不要 Markdown 代码块、不要解释文字）。
-
-JSON 结构：
-{
-  "description": "项目一句话描述（80字以内，说明解决什么问题、服务谁）",
-  "glossary": [{"term": "术语", "meaning": "含义"}],
-  "dependencies": ["依赖名 版本或用途"],
-  "setupSteps": ["一步一条可执行的启动/部署步骤"],
-  "accessEntry": "访问入口地址（没有就留空字符串）",
-  "architecture": "架构说明（分层与调用关系，150字以内）",
-  "adrs": [{"code": "ADR-001", "title": "决策标题", "decision": "决策内容", "reason": "原因"}],
-  "flows": [{"id": "flow-1", "name": "链路名", "summary": "一句话说明", "steps": [{"label": "环节", "desc": "做什么", "interfaceId": "对应接口编号（没有就省略）"}]}],
-  "runbooks": [{"id": 1, "title": "手册标题", "category": "部署|监控|故障|备份", "content": "Markdown 正文", "severity": "高|中|低", "owner": "负责人/待确认"}]
-}
-
+/** 核心规则合并进 input（平台 archive-structurer 仅有简短 JSON 系统提示），总长控制在 1200 字内 */
+const ENRICH_INSTRUCTION = `你是资深架构师，请根据下方「项目解析摘要」补全项目档案。只输出一个 JSON 对象，不要 Markdown 代码块或解释文字。
+字段要求：
+- description：字符串，项目一句话描述（80字内，说明解决什么问题、服务谁）。
+- glossary：数组 [{term, meaning}]，至少3条从接口/模块/技术栈/源码线索提炼的术语。
+- dependencies：字符串数组，「依赖名 版本或用途」。
+- setupSteps：字符串数组，一步一条可执行的启动/部署步骤（最多8条）。
+- accessEntry：字符串，访问入口地址（没有则留空字符串）。
+- architecture：字符串，分层与调用关系说明（150字内）。
+- adrs：数组 [{code, title, decision, reason}]，2~4条架构决策（code 形如 ADR-001）。
+- flows：数组 [{id, name, summary, steps:[{label, desc, interfaceId}]}]，4~8条业务链路，按业务域/前端路由或后端模块组织，覆盖主要业务；已有自动生成链路可作参考，不要丢弃。
+- runbooks：数组 [{id(数字), title, category, content, severity, owner}]，至少2条（本地启动/部署、故障排查或发布回滚）；category 只能是「部署」「监控」「故障」「备份」之一，severity 只能是「高」「中」「低」之一，content 为 Markdown 正文。
 硬性要求：
-1. 只能基于摘要中出现的事实推断，禁止编造不存在的接口、命令、端口、人名；不确定的内容标注「待确认」。
-2. interfaceId 必须来自摘要里真实存在的接口编号，不要新造。
-3. glossary 至少 3 条（从接口/模块/技术栈/源码线索里提炼的业务或技术名词）；flows 给出 4~8 条，按业务域/前端路由分组或后端模块组织，覆盖项目主要业务，不要只写 2 条；已有的自动生成链路可作为参考，不要丢弃。
-4. runbooks 至少 2 条（部署/本地启动、故障排查或发布回滚）。
-5. adrs 2~4 条。`;
+1. 只能基于摘要事实合理推断，禁止编造不存在的接口、命令、端口、人名；不确定的内容标注「待确认」。
+2. steps.interfaceId 必须来自摘要中真实存在的接口编号，没有对应接口就省略 interfaceId 字段，不要新造。
+3. 已有的术语、链路、手册内容可保留并补充；owner 不确定时填「待确认」或「AI 分析」。`;
+
+/** 仅使用平台支持的安全 JSON Schema 子集（type / properties / items），与 sanitize 字段一致 */
+const ENRICH_OUTPUT_SCHEMA: Record<string, unknown> = {
+  type: 'object',
+  properties: {
+    description: { type: 'string' },
+    glossary: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: { term: { type: 'string' }, meaning: { type: 'string' } },
+      },
+    },
+    dependencies: { type: 'array', items: { type: 'string' } },
+    setupSteps: { type: 'array', items: { type: 'string' } },
+    accessEntry: { type: 'string' },
+    architecture: { type: 'string' },
+    adrs: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          code: { type: 'string' },
+          title: { type: 'string' },
+          decision: { type: 'string' },
+          reason: { type: 'string' },
+        },
+      },
+    },
+    flows: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          id: { type: 'string' },
+          name: { type: 'string' },
+          summary: { type: 'string' },
+          steps: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                label: { type: 'string' },
+                desc: { type: 'string' },
+                interfaceId: { type: 'string' },
+              },
+            },
+          },
+        },
+      },
+    },
+    runbooks: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          id: { type: 'number' },
+          title: { type: 'string' },
+          category: { type: 'string' },
+          content: { type: 'string' },
+          severity: { type: 'string' },
+          owner: { type: 'string' },
+        },
+      },
+    },
+  },
+};
 
 /**
  * 从模型输出里提取 JSON 对象，带多级容错：
@@ -264,25 +363,21 @@ function sanitize(raw: unknown, preview: ImportPreview): EnrichPatch {
   return patch;
 }
 
-/** 调用大模型对导入预览做一次分析补全（不使用工具，单轮 JSON 输出；经后端代理，Key 不出服务端） */
+/** 调用通用Agent平台结构化任务对导入预览做一次分析补全（agentId=archive-structurer，独立运行、纯 JSON 输出） */
 export async function analyzeProjectWithAgent(
-  cfg: AgentConfig,
   preview: ImportPreview,
   signal?: AbortSignal,
 ): Promise<EnrichPatch> {
-  if (!isAgentConfigured(cfg)) {
-    throw new Error('尚未配置可用的大模型，请联系管理员在「系统维护 → 智能体设置」中添加模型');
-  }
-  const { text: content } = await completeChatOnce({
-    config: cfg,
-    messages: [
-      { role: 'system', content: SYSTEM_PROMPT },
-      { role: 'user', content: buildProjectDigest(preview) },
-    ],
+  const rawInput = `${ENRICH_INSTRUCTION}\n\n=== 项目解析摘要 ===\n${buildProjectDigest(preview, 5800)}`;
+  const input = rawInput.length > 7600 ? rawInput.slice(0, 7600) : rawInput;
+  const { result } = await runPlatformTask({
+    input,
+    outputSchema: ENRICH_OUTPUT_SCHEMA,
+    taskType: 'archive-enrich',
     signal,
   });
-  if (!content.trim()) throw new Error('模型没有返回内容');
-  const parsed = extractJsonObject(content);
+  if (result === undefined || result === null || result === '') throw new Error('模型没有返回内容');
+  const parsed = typeof result === 'string' ? extractJsonObject(result) : result;
   const patch = sanitize(parsed, preview);
   if (Object.keys(patch).length === 0) throw new Error('模型返回的 JSON 中没有可用的档案字段');
   return patch;

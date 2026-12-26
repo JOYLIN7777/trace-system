@@ -20,10 +20,9 @@ import {
 } from '@/lib/projectImport';
 import { apiRequest } from '@/lib/auth';
 import { analyzeProjectWithAgent } from '@/lib/archiveEnrich';
-import { isAgentConfigured, loadAgentConfig } from '@/lib/agent';
 import { dataTablesFromInspect, inspectDatabase } from '@/lib/dbInspect';
 import { invalidateKnowledgeIndex } from '@/lib/knowledge';
-import { resolveEmbeddingConfig, syncProjectRag } from '@/lib/rag';
+import { syncProjectToPlatformKb } from '@/lib/platformKb';
 import { flushNow } from '@/lib/sync';
 import { useImportTaskStore } from '@/stores/importTask';
 import type { ArchiveStatus, ProjectDbEnv } from '@/types';
@@ -346,7 +345,7 @@ function ImportPreviewPanel({
         <span className="flex items-center gap-1 text-[11px] leading-5 text-muted-foreground">
           {enriching ? '分析较慢可转后台，不影响导入' : '基于解析结果补全，不编造'}
           <InfoHint label="AI 补全范围">
-            用已配置的大模型补全项目描述、术语、业务链路、运维手册与架构决策，只基于本次解析结果推断，不编造接口或命令。分析较慢时可点「后台导入」，关闭弹框后在右下角查看进度。
+            由通用Agent平台模型补全项目描述、术语、业务链路、运维手册与架构决策，只基于本次解析结果推断，不编造接口或命令。分析较慢时可点「后台导入」，关闭弹框后在右下角查看进度。
           </InfoHint>
         </span>
       </div>
@@ -537,7 +536,7 @@ export function CreateProjectDialog({
       if (!background) onCreated(created.projectCode);
       setSaving(false);
 
-      // 异步任务链：写服务端 → 向量化；不 await，弹框关闭后继续
+      // 异步任务链：写服务端 → 同步平台知识库；不 await，弹框关闭后继续
       void (async () => {
         try {
           const saved = await flushNow(['trace-user-projects', 'trace-user-archives']);
@@ -546,21 +545,22 @@ export function CreateProjectDialog({
             finishImportTask(false, `数据已存本机，服务端同步失败：${saved.error ?? '未知原因'}；可在「系统维护 → 系统状态」手动同步`);
             return;
           }
-          updateImportTask({ progress: 55, message: '服务端已保存，正在建立向量索引…' });
+          updateImportTask({ progress: 55, message: '服务端已保存，正在同步平台知识库…' });
 
-          if (resolveEmbeddingConfig()) {
-            try {
-              const r = await syncProjectRag(created.projectCode);
-              updateImportTask({
-                progress: 90,
-                message: `向量索引已同步（${r.chunks} 个分块）`,
-              });
-            } catch {
-              // 向量化失败不影响导入完成
-              updateImportTask({ message: '向量索引暂未建立，稍后可在设置里手动同步' });
-            }
+          let kbStatusText = '';
+          try {
+            const r = await syncProjectToPlatformKb(created.projectCode);
+            kbStatusText = typeof r.chunks === 'number'
+              ? `平台知识库已同步（${r.chunks} 个分片）`
+              : '平台知识库已同步';
+          } catch {
+            // 平台知识库同步失败不影响导入完成
+            kbStatusText = '档案已导入，平台知识库同步未完成，可在「系统维护」中手动同步';
           }
-          finishImportTask(true, `接口 ${p.interfaces.length} · 页面 ${p.frontendPages.length} · 链路 ${p.flows.length} · 变更 ${p.changes.length}`);
+          finishImportTask(
+            true,
+            `${kbStatusText}｜接口 ${p.interfaces.length} · 页面 ${p.frontendPages.length} · 链路 ${p.flows.length} · 变更 ${p.changes.length}`,
+          );
         } catch (e) {
           finishImportTask(false, (e as Error).message || '后台同步失败');
         }
@@ -573,22 +573,15 @@ export function CreateProjectDialog({
     }
   }
 
-  /** 调大模型分析解析结果并合并进预览（不编造，只补全可推断的档案） */
+  /** 调平台结构化任务分析解析结果并合并进预览（不编造，只补全可推断的档案） */
   async function enrichPreview(target?: ImportPreview, auto = false) {
     const base = target ?? preview;
     if (!base || enriching) return;
-    const cfg = loadAgentConfig();
-    if (!isAgentConfigured(cfg)) {
-      if (!auto) toast.error('还没有配置大模型', {
-        description: '请管理员先在「系统维护 → 智能体设置」中配置大模型，再回来点「AI 分析补全档案」。',
-      });
-      return;
-    }
     setEnriching(true);
     const controller = new AbortController();
     enrichAbortRef.current = controller;
     try {
-      const patch = await analyzeProjectWithAgent(cfg, base, controller.signal);
+      const patch = await analyzeProjectWithAgent(base, controller.signal);
       setPreview((cur) => {
         if (!cur) return cur;
         return {
@@ -613,7 +606,9 @@ export function CreateProjectDialog({
       if (err.name !== 'AbortError') {
         // AI 补全只是锦上添花，失败不应阻塞导入；提示简化，避免把模型原始报错甩给用户
         toast.warning('AI 补全未完成，不影响导入', {
-          description: '可直接导入解析结果，或稍后重试 AI 补全。若反复失败请检查「系统维护 → 智能体设置」的模型配置。',
+          description: auto
+            ? '可直接导入解析结果，或稍后手动点击「AI 分析补全档案」重试。模型由通用Agent平台统一配置，请稍后重试。'
+            : '可直接导入解析结果。模型由通用Agent平台统一配置，请稍后重试。',
         });
       }
     } finally {

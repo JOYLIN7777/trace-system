@@ -2,33 +2,29 @@ package com.trace.system.agenttool;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.trace.system.agenttool.AgentToolUserResolver.Caller;
-import com.trace.system.dto.req.ChangeRecordQueryReq;
-import com.trace.system.dto.req.InterfaceArchiveQueryReq;
-import com.trace.system.dto.req.OpsRunbookQueryReq;
-import com.trace.system.dto.resp.ChangeRecordResp;
-import com.trace.system.dto.resp.InterfaceArchiveResp;
-import com.trace.system.dto.resp.OpsRunbookResp;
 import com.trace.system.exception.BusinessException;
-import com.trace.system.service.ChangeRecordService;
-import com.trace.system.service.InterfaceArchiveService;
-import com.trace.system.service.OpsRunbookService;
+import com.trace.system.service.ProjectArchiveStore;
 import com.trace.system.service.ToolPermissionRegistry;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
-import java.util.Set;
 
 /**
- * 通用Agent平台可调用的业务工具实现（目前只有只读工具）。
+ * 通用Agent平台可调用的业务工具实现（只读）。
  * <p>
- * 工具名与平台 agent.tools.remote 配置里的 name 一一对应；这里只负责「按参数查现有业务服务 + 裁剪输出字段」，
- * 鉴权、验签、真实用户识别在 controller 完成。新增业务工具：在此加一个 case，并在平台工具注册表登记同名定义。
+ * 数据来自 user_data_store 的真实项目档案（ProjectArchiveStore），不再查询旧关系表。
+ * 项目范围由回调 context（projectCode 优先、bizKey 兜底）锁定；context 未传项目编码时才跨桶聚合。
  * </p>
  *
  * @author 追溯系统研发组
@@ -49,6 +45,11 @@ public class TraceAgentTools {
     /** 工具名 -> 本系统对外回调工具权限声明（与平台 ag_tool 注册表同名同口径） */
     private static final Map<String, ToolPermissionRegistry.ToolPermission> PERMISSIONS = permissions();
 
+    private static final int DEFAULT_LIMIT = 5;
+    private static final int MAX_LIMIT = 20;
+    private static final int MAX_CHANGED_FILES = 10;
+    private static final int RUNBOOK_SUMMARY_CHARS = 400;
+
     private static Map<String, ToolPermissionRegistry.ToolPermission> permissions() {
         Map<String, ToolPermissionRegistry.ToolPermission> map = new LinkedHashMap<>();
         for (ToolPermissionRegistry.ToolPermission p : ToolPermissionRegistry.all()) {
@@ -57,12 +58,7 @@ public class TraceAgentTools {
         return Map.copyOf(map);
     }
 
-    private static final int DEFAULT_LIMIT = 5;
-    private static final int MAX_LIMIT = 20;
-
-    private final InterfaceArchiveService interfaceArchiveService;
-    private final ChangeRecordService changeRecordService;
-    private final OpsRunbookService opsRunbookService;
+    private final ProjectArchiveStore projectArchiveStore;
 
     /**
      * 是否为本系统承接的工具。
@@ -87,162 +83,348 @@ public class TraceAgentTools {
     }
 
     /**
-     * 执行工具，返回给模型的结果对象（会被序列化为工具回调响应体）。
+     * 兼容旧三参调用（无 context 时不锁定单一项目）。
      */
     public Map<String, Object> execute(String toolName, JsonNode arguments, Caller caller) {
+        return execute(toolName, arguments, caller, null);
+    }
+
+    /**
+     * 执行工具：项目范围只取 context 的 projectCode / bizKey，忽略模型在 arguments 里传入的 projectCode。
+     */
+    public Map<String, Object> execute(String toolName, JsonNode arguments, Caller caller, JsonNode context) {
         JsonNode args = arguments == null || arguments.isNull() ? null : arguments;
+        String projectCode = projectCodeOf(context);
         switch (toolName) {
             case TOOL_GET_INTERFACE_DETAIL:
-                return getInterfaceDetail(args);
+                return getInterfaceDetail(args, projectCode);
             case TOOL_LIST_RECENT_CHANGES:
-                return listRecentChanges(args);
+                return listRecentChanges(args, projectCode);
             case TOOL_GET_RUNBOOK:
-                return getRunbook(args);
+                return getRunbook(args, projectCode);
             default:
                 throw new BusinessException(1002, "不支持的工具：" + toolName);
         }
     }
 
-    /**
-     * 查接口档案：有 interfaceId（主键）则查详情；否则按接口标识/名称关键字分页查询，最多返回 limit 条。
-     */
-    private Map<String, Object> getInterfaceDetail(JsonNode args) {
-        Long id = longArg(args, "interfaceId");
-        if (id != null) {
-            return Map.of("interface", toInterfaceView(interfaceArchiveService.getDetail(id)));
+    private static String projectCodeOf(JsonNode context) {
+        if (context == null || context.isNull()) {
+            return null;
         }
-        String keyword = textArg(args, "keyword");
-        InterfaceArchiveQueryReq query = new InterfaceArchiveQueryReq();
-        // 不传关键字时返回接口清单（前 limit 条），便于"有哪些接口"这类总览提问拿到真实数据
-        if (StringUtils.hasText(keyword)) {
-            query.setInterfaceId(keyword);
-            query.setName(keyword);
-        }
-        query.setPageNum(1);
-        query.setPageSize(limitArg(args));
-        List<InterfaceArchiveResp> records = interfaceArchiveService.pageList(query).getRecords();
-        if (records == null) {
-            records = List.of();
-        }
-        List<Map<String, Object>> list = new ArrayList<>();
-        for (InterfaceArchiveResp record : records) {
-            list.add(toInterfaceView(record));
-        }
-        return Map.of("keyword", keyword == null ? "" : keyword, "items", list, "count", list.size());
+        String pc = textArg(context, "projectCode");
+        return StringUtils.hasText(pc) ? pc : textArg(context, "bizKey");
     }
 
-    /**
-     * 查最近变更：按变更编号关键字（缺省用 interfaceId 作为关键字）分页查，按创建时间倒序取前 limit 条。
-     */
-    private Map<String, Object> listRecentChanges(JsonNode args) {
+    private Map<String, Object> getInterfaceDetail(JsonNode args, String projectCode) {
+        List<JsonNode> all = projectArchiveStore.interfaces(projectCode);
         String interfaceId = textArg(args, "interfaceId");
         String keyword = textArg(args, "keyword");
-        ChangeRecordQueryReq query = new ChangeRecordQueryReq();
-        String filter = StringUtils.hasText(keyword) ? keyword : interfaceId;
-        query.setChangeNo(filter);
-        query.setPageNum(1);
-        query.setPageSize(limitArg(args));
-        List<ChangeRecordResp> records = changeRecordService.pageList(query).getRecords();
-        if (records == null) {
-            records = List.of();
+        int limit = limitArg(args);
+
+        if (StringUtils.hasText(interfaceId)) {
+            JsonNode exact = findExactInterface(all, interfaceId);
+            if (exact != null) {
+                String pc = effectivePc(projectCode, exact);
+                Map<String, Object> result = new LinkedHashMap<>();
+                result.put("projectCode", pc);
+                result.put("interface", toInterfaceView(exact, pc));
+                return result;
+            }
         }
-        List<Map<String, Object>> list = new ArrayList<>();
-        for (ChangeRecordResp record : records) {
-            Map<String, Object> view = new LinkedHashMap<>();
-            view.put("id", record.getId());
-            view.put("changeNo", record.getChangeNo());
-            view.put("summary", record.getSummary());
-            view.put("changeType", record.getChangeType());
-            view.put("breaking", record.getBreaking());
-            view.put("status", record.getStatus());
-            view.put("affectedApis", record.getAffectedApis());
-            view.put("deployTime", record.getDeployTime());
-            list.add(view);
+
+        String kw = StringUtils.hasText(keyword) ? keyword : interfaceId;
+        List<Map<String, Object>> items = new ArrayList<>();
+        for (JsonNode item : all) {
+            if (StringUtils.hasText(kw) && !containsIgnoreCase(joinText(item,
+                    "interfaceId", "name", "path", "summary", "detailRules", "module", "sourceFile"), kw)) {
+                continue;
+            }
+            items.add(toInterfaceView(item, effectivePc(projectCode, item)));
+            if (items.size() >= limit) {
+                break;
+            }
         }
-        return Map.of("filter", filter == null ? "" : filter, "items", list, "count", list.size());
+
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("keyword", kw == null ? "" : kw);
+        result.put("projectCode", projectCode == null ? "" : projectCode);
+        result.put("items", items);
+        result.put("count", items.size());
+        if (items.isEmpty()) {
+            result.put("message", "当前项目档案中未收录匹配的接口");
+        }
+        return result;
     }
 
-    /**
-     * 查运维手册：有 id 则查详情（含全文）；否则按标题关键字分页查摘要。
-     */
-    private Map<String, Object> getRunbook(JsonNode args) {
-        Long id = longArg(args, "id");
-        if (id != null) {
-            return Map.of("runbook", toRunbookView(opsRunbookService.getDetail(id), true));
+    private static JsonNode findExactInterface(List<JsonNode> all, String interfaceId) {
+        for (JsonNode item : all) {
+            String code = item.path("interfaceId").asText("");
+            if (StringUtils.hasText(code) && code.equalsIgnoreCase(interfaceId)) {
+                return item;
+            }
         }
+        if (interfaceId.matches("\\d+")) {
+            try {
+                long targetId = Long.parseLong(interfaceId);
+                for (JsonNode item : all) {
+                    JsonNode idNode = item.path("id");
+                    if (idNode.isNumber() && idNode.asLong() == targetId) {
+                        return item;
+                    }
+                }
+            } catch (NumberFormatException e) {
+                log.debug("interfaceId 超出长整型范围，忽略按 id 匹配：{}", interfaceId);
+            }
+        }
+        return null;
+    }
+
+    private Map<String, Object> listRecentChanges(JsonNode args, String projectCode) {
         String keyword = textArg(args, "keyword");
-        if (!StringUtils.hasText(keyword)) {
-            throw new BusinessException(1001, "请至少提供 id 或 keyword 之一");
+        String interfaceId = textArg(args, "interfaceId");
+        String filter = StringUtils.hasText(keyword) ? keyword : interfaceId;
+        int limit = limitArg(args);
+
+        List<JsonNode> matched = new ArrayList<>();
+        for (JsonNode item : projectArchiveStore.changes(projectCode)) {
+            if (StringUtils.hasText(filter) && !containsIgnoreCase(joinText(item,
+                    "changeNo", "summary", "reason", "author", "commitHash", "affectedApis"), filter)) {
+                continue;
+            }
+            matched.add(item);
         }
-        OpsRunbookQueryReq query = new OpsRunbookQueryReq();
-        query.setTitle(keyword);
-        query.setPageNum(1);
-        query.setPageSize(limitArg(args));
-        List<OpsRunbookResp> records = opsRunbookService.pageList(query).getRecords();
-        if (records == null) {
-            records = List.of();
+        matched.sort(Comparator.comparing((JsonNode c) -> c.path("createdAt").asText("")).reversed());
+
+        List<Map<String, Object>> items = new ArrayList<>();
+        for (JsonNode item : matched) {
+            if (items.size() >= limit) {
+                break;
+            }
+            String pc = effectivePc(projectCode, item);
+            String changeNo = item.path("changeNo").asText("");
+            List<Object> files = listValue(item.get("changedFiles"));
+            List<Object> topFiles = new ArrayList<>(files.subList(0, Math.min(MAX_CHANGED_FILES, files.size())));
+
+            Map<String, Object> view = new LinkedHashMap<>();
+            view.put("id", toJavaValue(item.get("id")));
+            view.put("changeNo", changeNo);
+            view.put("summary", text(item, "summary"));
+            view.put("changeType", text(item, "changeType"));
+            view.put("breaking", item.path("breaking").asBoolean(false));
+            view.put("status", text(item, "status"));
+            view.put("affectedApis", listValue(item.get("affectedApis")));
+            view.put("reason", text(item, "reason"));
+            view.put("author", text(item, "author"));
+            view.put("branch", text(item, "branch"));
+            view.put("commitHash", text(item, "commitHash"));
+            view.put("notes", text(item, "notes"));
+            view.put("createdAt", text(item, "createdAt"));
+            view.put("changedFiles", topFiles);
+            view.put("route", "/projects/" + pc + "/changes?open=" + urlEncode(changeNo));
+            items.add(view);
         }
-        List<Map<String, Object>> list = new ArrayList<>();
-        for (OpsRunbookResp record : records) {
-            list.add(toRunbookView(record, false));
+
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("filter", filter == null ? "" : filter);
+        result.put("projectCode", projectCode == null ? "" : projectCode);
+        result.put("items", items);
+        result.put("count", items.size());
+        if (items.isEmpty()) {
+            result.put("message", "当前项目档案中未收录相关变更记录");
         }
-        return Map.of("keyword", keyword, "items", list, "count", list.size());
+        return result;
     }
 
-    private Map<String, Object> toInterfaceView(InterfaceArchiveResp r) {
+    private Map<String, Object> getRunbook(JsonNode args, String projectCode) {
+        String idText = textArg(args, "id");
+        List<JsonNode> all = projectArchiveStore.runbooks(projectCode);
+
+        if (StringUtils.hasText(idText)) {
+            JsonNode hit = null;
+            for (JsonNode item : all) {
+                if (idMatches(item.path("id"), idText)) {
+                    hit = item;
+                    break;
+                }
+            }
+            Map<String, Object> result = new LinkedHashMap<>();
+            if (hit != null) {
+                String pc = effectivePc(projectCode, hit);
+                result.put("projectCode", pc);
+                result.put("runbook", toRunbookView(hit, pc, true));
+            } else {
+                result.put("projectCode", projectCode == null ? "" : projectCode);
+                result.put("runbook", null);
+                result.put("message", "当前项目未找到该运维手册");
+            }
+            return result;
+        }
+
+        String keyword = textArg(args, "keyword");
+        int limit = limitArg(args);
+        List<Map<String, Object>> items = new ArrayList<>();
+        for (JsonNode item : all) {
+            if (StringUtils.hasText(keyword) && !containsIgnoreCase(
+                    joinText(item, "title", "category", "content"), keyword)) {
+                continue;
+            }
+            items.add(toRunbookView(item, effectivePc(projectCode, item), false));
+            if (items.size() >= limit) {
+                break;
+            }
+        }
+
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("keyword", keyword == null ? "" : keyword);
+        result.put("projectCode", projectCode == null ? "" : projectCode);
+        result.put("items", items);
+        result.put("count", items.size());
+        return result;
+    }
+
+    private static boolean idMatches(JsonNode idNode, String idText) {
+        if (idNode == null || idNode.isNull() || idNode.isMissingNode()) {
+            return false;
+        }
+        if (idNode.asText("").equals(idText)) {
+            return true;
+        }
+        if (idText.matches("\\d+")) {
+            try {
+                long target = Long.parseLong(idText);
+                return idNode.isNumber() && idNode.asLong() == target;
+            } catch (NumberFormatException ignored) {
+                return false;
+            }
+        }
+        return false;
+    }
+
+    private Map<String, Object> toInterfaceView(JsonNode r, String pc) {
+        String interfaceId = text(r, "interfaceId");
         Map<String, Object> view = new LinkedHashMap<>();
-        view.put("id", r.getId());
-        view.put("interfaceId", r.getInterfaceId());
-        view.put("name", r.getName());
-        view.put("method", r.getMethod());
-        view.put("path", r.getPath());
-        view.put("module", r.getModule());
-        view.put("summary", r.getSummary());
-        view.put("detailRules", r.getDetailRules());
-        view.put("relatedTables", r.getRelatedTables());
-        view.put("owner", r.getOwner());
-        view.put("status", r.getStatus());
+        view.put("id", toJavaValue(r.get("id")));
+        view.put("interfaceId", interfaceId);
+        view.put("name", text(r, "name"));
+        view.put("method", text(r, "method"));
+        view.put("path", text(r, "path"));
+        view.put("module", text(r, "module"));
+        view.put("summary", text(r, "summary"));
+        view.put("detailRules", text(r, "detailRules"));
+        view.put("fields", listValue(r.get("fields")));
+        view.put("calls", listValue(r.get("calls")));
+        view.put("calledBy", listValue(r.get("calledBy")));
+        view.put("relatedTables", listValue(r.get("relatedTables")));
+        view.put("owner", text(r, "owner"));
+        view.put("status", text(r, "status"));
+        view.put("sourceFile", text(r, "sourceFile"));
+        view.put("route", "/projects/" + pc + "/interfaces?open=" + urlEncode(interfaceId));
         return view;
     }
 
-    private Map<String, Object> toRunbookView(OpsRunbookResp r, boolean withContent) {
-        Map<String, Object> view = new LinkedHashMap<>();
-        view.put("id", r.getId());
-        view.put("title", r.getTitle());
-        view.put("category", r.getCategory());
-        view.put("severity", r.getSeverity());
-        view.put("owner", r.getOwner());
-        if (withContent) {
-            view.put("content", r.getContent());
+    private Map<String, Object> toRunbookView(JsonNode r, String pc, boolean fullContent) {
+        String idText = r.path("id").asText("");
+        String content = text(r, "content");
+        if (!fullContent && content.length() > RUNBOOK_SUMMARY_CHARS) {
+            content = content.substring(0, RUNBOOK_SUMMARY_CHARS);
         }
+        Map<String, Object> view = new LinkedHashMap<>();
+        view.put("id", toJavaValue(r.get("id")));
+        view.put("title", text(r, "title"));
+        view.put("category", text(r, "category"));
+        view.put("severity", text(r, "severity"));
+        view.put("owner", text(r, "owner"));
+        view.put("content", content);
+        view.put("route", "/projects/" + pc + "/ops?open=" + urlEncode(idText));
         return view;
+    }
+
+    private static String effectivePc(String contextPc, JsonNode item) {
+        if (StringUtils.hasText(contextPc)) {
+            return contextPc;
+        }
+        return item == null ? "" : item.path("projectCode").asText("");
+    }
+
+    private static String urlEncode(String s) {
+        return URLEncoder.encode(s == null ? "" : s, StandardCharsets.UTF_8);
+    }
+
+    private static String text(JsonNode node, String field) {
+        if (node == null) {
+            return "";
+        }
+        JsonNode v = node.path(field);
+        return v.isMissingNode() || v.isNull() || v.isContainerNode() ? "" : v.asText("");
+    }
+
+    private static String joinText(JsonNode item, String... fields) {
+        StringBuilder sb = new StringBuilder();
+        for (String field : fields) {
+            JsonNode v = item.path(field);
+            if (v.isArray()) {
+                for (JsonNode el : v) {
+                    if (!el.isContainerNode()) {
+                        sb.append(el.asText("")).append(' ');
+                    }
+                }
+            } else if (!v.isMissingNode() && !v.isNull() && !v.isObject()) {
+                sb.append(v.asText("")).append(' ');
+            }
+            sb.append(' ');
+        }
+        return sb.toString();
+    }
+
+    private static List<Object> listValue(JsonNode node) {
+        List<Object> list = new ArrayList<>();
+        if (node != null && node.isArray()) {
+            for (JsonNode el : node) {
+                list.add(toJavaValue(el));
+            }
+        }
+        return list;
+    }
+
+    private static Object toJavaValue(JsonNode node) {
+        if (node == null || node.isNull() || node.isMissingNode()) {
+            return "";
+        }
+        if (node.isNumber()) {
+            return node.numberValue();
+        }
+        if (node.isBoolean()) {
+            return node.booleanValue();
+        }
+        if (node.isArray()) {
+            return listValue(node);
+        }
+        if (node.isObject()) {
+            Map<String, Object> map = new LinkedHashMap<>();
+            Iterator<Map.Entry<String, JsonNode>> it = node.fields();
+            while (it.hasNext()) {
+                Map.Entry<String, JsonNode> e = it.next();
+                map.put(e.getKey(), toJavaValue(e.getValue()));
+            }
+            return map;
+        }
+        return node.asText("");
+    }
+
+    private static boolean containsIgnoreCase(String source, String keyword) {
+        return source.toLowerCase(Locale.ROOT).contains(keyword.toLowerCase(Locale.ROOT));
     }
 
     private static String textArg(JsonNode args, String name) {
         if (args == null || !args.hasNonNull(name)) {
             return null;
         }
-        String value = args.get(name).asText();
-        return StringUtils.hasText(value) ? value.trim() : null;
-    }
-
-    private static Long longArg(JsonNode args, String name) {
-        if (args == null || !args.hasNonNull(name)) {
-            return null;
-        }
         JsonNode node = args.get(name);
-        if (node.isIntegralNumber()) {
-            return node.asLong();
-        }
-        String text = node.asText();
-        if (!StringUtils.hasText(text)) {
+        if (node.isContainerNode()) {
             return null;
         }
-        try {
-            return Long.parseLong(text.trim());
-        } catch (NumberFormatException e) {
-            throw new BusinessException(1001, "参数 " + name + " 必须是数字：" + text);
-        }
+        String value = node.asText();
+        return StringUtils.hasText(value) ? value.trim() : null;
     }
 
     private static int limitArg(JsonNode args) {

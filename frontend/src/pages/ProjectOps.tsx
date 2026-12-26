@@ -14,6 +14,7 @@ import { WikiPage } from '@/components/wiki/WikiPage';
 import { getProjectScope } from '@/lib/project';
 import { canEdit, editBucket } from '@/lib/archiveEdit';
 import { PROJECTS_CHANGED_EVENT } from '@/lib/projectStore';
+import { useAgentAction } from '@/lib/agentActions';
 import { cn, relativeTime } from '@/lib/utils';
 import type { OpsRunbook } from '@/types';
 
@@ -35,6 +36,30 @@ export default function ProjectOps() {
   const [editing, setEditing] = useState<OpsRunbook | 'new' | null>(null);
   const [saving, setSaving] = useState(false);
   const [draft, setDraft] = useState({ title: '', category: '部署' as OpsRunbook['category'], severity: '中' as OpsRunbook['severity'], owner: '', content: '' });
+
+  // 只读页面精细动作：打开运维手册详情 / 切换分类页签 / 关闭弹框
+  const runbookAction = (target?: string): boolean => {
+    const t = String(target || '').trim();
+    if (!t || !scope) return false;
+    const hit = scope.runbooks.find((r) => String(r.id) === t || r.title === t || `runbook:${r.id}` === t);
+    if (!hit) return false;
+    setCat('all');
+    setSearchParams({ open: String(hit.id), fromAssistant: '1' });
+    return true;
+  };
+  useAgentAction('open_detail', (a) => runbookAction(a.target));
+  useAgentAction('open_modal', (a) => runbookAction(a.target));
+  useAgentAction('close_modal', () => {
+    if (!searchParams.get('open')) return false;
+    setSearchParams({});
+    return true;
+  });
+  useAgentAction('switch_tab', (a) => {
+    const target = String(a.target || '').trim();
+    if (!['all', ...CATEGORIES].includes(target)) return false;
+    setCat(target);
+    return true;
+  });
 
   useEffect(() => {
     const refresh = () => setVersion((v) => v + 1);
@@ -128,7 +153,7 @@ export default function ProjectOps() {
       {list.length === 0 ? (
         <Card className="p-10 text-center text-sm text-muted-foreground">该分类下暂无手册</Card>
       ) : (
-        <div className="space-y-3">
+        <div className="space-y-3" data-agent-anchor="ops-list">
           {list.map((r) => {
             const Icon = categoryIcon[r.category];
             return (
@@ -136,6 +161,8 @@ export default function ProjectOps() {
                 key={r.id}
                 role="button"
                 tabIndex={0}
+                data-agent-highlight={String(r.id)}
+                data-agent-target={`runbook:${r.id}`}
                 onClick={() => setSearchParams({ open: String(r.id) })}
                 onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') setSearchParams({ open: String(r.id) }); }}
                 className="group block w-full cursor-pointer rounded-xl border bg-card p-4 text-left transition-all hover:border-primary/40 hover:shadow-card sm:p-5"

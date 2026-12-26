@@ -35,13 +35,24 @@ function MdLink({ href, children }: { href: string; children: ReactNode }) {
   );
 }
 
-/** 行内格式：`code`、**加粗**、*斜体*、~~删除线~~、[文字](链接)、<br> 换行 */
-function inline(text: string, keyPrefix: string, depth = 0): ReactNode[] {
+export interface PlatformCitationLike {
+  title?: string;
+  url?: string;
+  snippet?: string;
+}
+
+interface CitationRenderOptions {
+  citations?: Record<string, PlatformCitationLike>;
+  onCitationClick?: (citationId: string) => void;
+}
+
+/** 行内格式：`code`、**加粗**、*斜体*、~~删除线~~、[文字](链接)、[cN] 引用角标、<br> 换行 */
+function inline(text: string, keyPrefix: string, depth = 0, cite?: CitationRenderOptions): ReactNode[] {
   const out: ReactNode[] = [];
   // 先统一换行标签，便于后面按行拆分
   const normalized = text.replace(/<br\s*\/?>/gi, '\n');
-  // 链接同时支持 http(s) 外链与站内相对路径（/projects/...、/api/... 等）
-  const re = /(`[^`]+`|\*\*[^*]+\*\*|__[^_]+__|~~[^~]+~~|\[[^\]]+\]\([^)\s]+\))/g;
+  // 链接与行内代码排在引用角标前面：确保 `[c1]` 行内代码与 [c1](url) 链接不被误判为角标
+  const re = /(`[^`]+`|\*\*[^*]+\*\*|__[^_]+__|~~[^~]+~~|\[[^\]]+\]\([^)\s]+\)|\[([cC]\d+)\])/g;
   let last = 0;
   let m: RegExpExecArray | null;
   let k = 0;
@@ -68,7 +79,7 @@ function inline(text: string, keyPrefix: string, depth = 0): ReactNode[] {
       const inner = tok.slice(2, -2);
       out.push(
         <strong key={`${keyPrefix}-b${k++}`} className="font-semibold text-foreground">
-          {depth < 2 ? inline(inner, `${keyPrefix}-bi${k}`, depth + 1) : inner}
+          {depth < 2 ? inline(inner, `${keyPrefix}-bi${k}`, depth + 1, cite) : inner}
         </strong>,
       );
     } else if (tok.startsWith('~~')) {
@@ -77,13 +88,37 @@ function inline(text: string, keyPrefix: string, depth = 0): ReactNode[] {
           {tok.slice(2, -2)}
         </del>,
       );
+    } else if (/^\[[cC]\d+\]$/.test(tok)) {
+      const cid = tok.slice(1, -1).toLowerCase();
+      const citation = cite?.citations?.[cid];
+      const onCitationClick = cite?.onCitationClick;
+      if (citation && onCitationClick) {
+        out.push(
+          <button
+            key={`${keyPrefix}-cite${k++}`}
+            type="button"
+            className="mx-0.5 inline-flex items-center rounded-md bg-primary/10 px-1 py-0.5 text-[10.5px] font-semibold leading-none text-primary hover:bg-primary/20 align-baseline"
+            title={`参考来源：${citation.title || cid}`}
+            onClick={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              onCitationClick(cid);
+            }}
+          >
+            {`[${cid.slice(1)}]`}
+          </button>,
+        );
+      } else {
+        // 未命中真实引用（如历史脏数据里的假 [c1]）时保持原样纯文本
+        out.push(tok);
+      }
     } else {
       // 链接 [文字](url)：外链新窗口，站内相对路径走应用内路由
       const lm = /^\[([^\]]+)\]\(([^)\s]+)\)$/.exec(tok);
       if (lm) {
         out.push(
           <MdLink key={`${keyPrefix}-a${k++}`} href={lm[2]}>
-            {depth < 2 ? inline(lm[1], `${keyPrefix}-li${k}`, depth + 1) : lm[1]}
+            {depth < 2 ? inline(lm[1], `${keyPrefix}-li${k}`, depth + 1, cite) : lm[1]}
           </MdLink>,
         );
       } else {
@@ -143,6 +178,7 @@ function parseList(
   start: number,
   keyBase: string,
   depth: number,
+  cite?: CitationRenderOptions,
 ): { node: ReactNode; next: number } {
   const first = lines[start];
   const indentOf = (s: string) => s.match(/^\s*/)?.[0].length ?? 0;
@@ -182,7 +218,7 @@ function parseList(
       if (!l2.trim()) break;
       const l2Indent = indentOf(l2);
       if (l2Indent > baseIndent && /^\s*([-*•]|\d+[.、)])\s+/.test(l2)) {
-        const sub = parseList(lines, i, `${keyBase}-${idx}-`, depth + 1);
+        const sub = parseList(lines, i, `${keyBase}-${idx}-`, depth + 1, cite);
         children.push(sub.node);
         i = sub.next;
       } else if (l2Indent > baseIndent && !/^\s*([-*•]|\d+[.、)])\s+/.test(l2)) {
@@ -205,7 +241,7 @@ function parseList(
             {j + 1}
           </span>
           <span className="min-w-0 flex-1 leading-6">
-            {inline(it.text, `${keyBase}-o${j}`)}
+            {inline(it.text, `${keyBase}-o${j}`, 0, cite)}
             {it.children}
           </span>
         </li>
@@ -217,7 +253,7 @@ function parseList(
         <li key={j} className="flex gap-2.5">
           <span className="mt-[9px] h-1.5 w-1.5 shrink-0 rounded-full bg-primary/70" />
           <span className="min-w-0 flex-1 leading-6">
-            {inline(it.text, `${keyBase}-u${j}`)}
+            {inline(it.text, `${keyBase}-u${j}`, 0, cite)}
             {it.children}
           </span>
         </li>
@@ -227,7 +263,7 @@ function parseList(
   return { node, next: i };
 }
 
-function renderBlocks(lines: string[], keyPrefix: string, depth = 0): ReactNode[] {
+function renderBlocks(lines: string[], keyPrefix: string, depth = 0, cite?: CitationRenderOptions): ReactNode[] {
   const blocks: ReactNode[] = [];
   let i = 0;
   let key = 0;
@@ -276,7 +312,7 @@ function renderBlocks(lines: string[], keyPrefix: string, depth = 0): ReactNode[
               : 'mt-2.5 mb-1 text-[13px] font-semibold leading-6 first:mt-0'
           }
         >
-          {inline(h[2].replace(/\s*#+\s*$/, ''), `h${key}`)}
+          {inline(h[2].replace(/\s*#+\s*$/, ''), `h${key}`, 0, cite)}
         </div>,
       );
       i++;
@@ -299,7 +335,7 @@ function renderBlocks(lines: string[], keyPrefix: string, depth = 0): ReactNode[
               <tr>
                 {header.map((c, ci) => (
                   <th key={ci} className="border-b border-r px-2.5 py-2 font-semibold text-foreground last:border-r-0">
-                    {inline(c, `th${key}-${ci}`)}
+                    {inline(c, `th${key}-${ci}`, 0, cite)}
                   </th>
                 ))}
               </tr>
@@ -309,7 +345,7 @@ function renderBlocks(lines: string[], keyPrefix: string, depth = 0): ReactNode[
                 <tr key={ri} className="align-top">
                   {header.map((_, ci) => (
                     <td key={ci} className="border-r px-2.5 py-2 leading-5 last:border-r-0">
-                      {inline(r[ci] ?? '', `td${key}-${ri}-${ci}`)}
+                      {inline(r[ci] ?? '', `td${key}-${ri}-${ci}`, 0, cite)}
                     </td>
                   ))}
                 </tr>
@@ -333,7 +369,7 @@ function renderBlocks(lines: string[], keyPrefix: string, depth = 0): ReactNode[
           key={nextKey()}
           className="my-1.5 rounded-r-lg border-l-[3px] border-primary/50 bg-primary/[0.04] px-3.5 py-2.5 text-foreground/90"
         >
-          {depth < 2 ? renderBlocks(buf, `${keyPrefix}-q${key}`, depth + 1) : <span>{buf.join('\n')}</span>}
+          {depth < 2 ? renderBlocks(buf, `${keyPrefix}-q${key}`, depth + 1, cite) : <span>{buf.join('\n')}</span>}
         </blockquote>,
       );
       continue;
@@ -341,7 +377,7 @@ function renderBlocks(lines: string[], keyPrefix: string, depth = 0): ReactNode[
 
     // 列表（无序 / 有序，支持嵌套）
     if (/^\s*([-*•]|\d+[.、)])\s+/.test(line)) {
-      const res = parseList(lines, i, nextKey(), depth);
+      const res = parseList(lines, i, nextKey(), depth, cite);
       blocks.push(res.node);
       i = res.next;
       continue;
@@ -362,7 +398,7 @@ function renderBlocks(lines: string[], keyPrefix: string, depth = 0): ReactNode[
     }
     blocks.push(
       <p key={nextKey()} className="my-1 leading-6 break-words">
-        {inline(buf.join('\n'), `p${key}`)}
+        {inline(buf.join('\n'), `p${key}`, 0, cite)}
       </p>,
     );
   }
@@ -373,10 +409,21 @@ function renderBlocks(lines: string[], keyPrefix: string, depth = 0): ReactNode[
  * 轻量 Markdown 渲染组件。
  * 默认字号 13px、行高 1.65；外层间距统一由 space-y 控制，列表项之间留足间距避免挤在一起。
  */
-export function MarkdownLite({ text, className }: { text: string; className?: string }) {
+export function MarkdownLite({
+  text,
+  className,
+  citations,
+  onCitationClick,
+}: {
+  text: string;
+  className?: string;
+  citations?: Record<string, PlatformCitationLike>;
+  onCitationClick?: (citationId: string) => void;
+}) {
   if (!text) return null;
   const lines = text.replace(/\r\n?/g, '\n').split('\n');
-  const blocks = renderBlocks(lines, 'md');
+  const cite = citations || onCitationClick ? { citations, onCitationClick } : undefined;
+  const blocks = renderBlocks(lines, 'md', 0, cite);
   return (
     <div className={className ?? 'space-y-1.5 text-[13px] leading-[1.65]'}>
       {blocks.length > 0 ? blocks : text}

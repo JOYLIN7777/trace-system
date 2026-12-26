@@ -14,6 +14,7 @@ import { WikiPage } from '@/components/wiki/WikiPage';
 import { getProjectScope } from '@/lib/project';
 import { canEdit, editBucket } from '@/lib/archiveEdit';
 import { PROJECTS_CHANGED_EVENT } from '@/lib/projectStore';
+import { flashHighlightElement, useAgentAction } from '@/lib/agentActions';
 import { cn } from '@/lib/utils';
 import type { InterfaceArchive, ArchiveStatus } from '@/types';
 
@@ -49,6 +50,61 @@ export default function ProjectInterfaces() {
     return [...m.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
   }, [scope]);
   const modules = useMemo(() => moduleCounts.map(([name]) => name), [moduleCounts]);
+
+  // 只读页面精细动作：打开接口详情弹框 / 切换详情页签 / 关闭弹框（其他滚动、高亮走通用兜底）
+  const interfaceAction = (target?: string): boolean => {
+    const t = String(target || '').trim();
+    if (!t || !scope) return false;
+    const hit = scope.interfaces.find((a) => a.interfaceId === t || String(a.id) === t || a.name === t);
+    if (!hit) return false;
+    setMod('all');
+    setKw('');
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      next.set('open', hit.interfaceId);
+      next.delete('tab');
+      next.set('fromAssistant', '1');
+      return next;
+    });
+    return true;
+  };
+  useAgentAction('open_detail', (a) => interfaceAction(a.target));
+  useAgentAction('open_modal', (a) => interfaceAction(a.target));
+  useAgentAction('close_modal', () => {
+    if (!searchParams.get('open')) return false;
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      next.delete('open');
+      next.delete('tab');
+      return next;
+    });
+    return true;
+  });
+  useAgentAction('switch_tab', (a) => {
+    const tab = String(a.target || '').trim();
+    const currentOpen = searchParams.get('open') || new URLSearchParams(window.location.search).get('open');
+    if (!currentOpen || !['business', 'relation', 'fields', 'changes'].includes(tab)) return false;
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      if (tab === 'business') next.delete('tab');
+      else next.set('tab', tab);
+      return next;
+    });
+    return true;
+  });
+  useAgentAction('highlight', (a) => {
+    const target = String(a.target || '').trim();
+    if (!target || !scope) return false;
+    const hit = scope.interfaces.find((x) => x.interfaceId === target || String(x.id) === target || x.name === target);
+    if (!hit) return false;
+    setMod('all');
+    setKw(hit.interfaceId);
+    window.setTimeout(() => {
+      const el = document.querySelector<HTMLElement>(`[data-agent-highlight="${hit.interfaceId}"]`);
+      if (el) flashHighlightElement(el);
+    }, 180);
+    return true;
+  });
 
   useEffect(() => {
     const m = searchParams.get('module');
@@ -189,12 +245,14 @@ export default function ProjectInterfaces() {
       {list.length === 0 ? (
         <Card className="p-10 text-center text-sm text-muted-foreground">没有匹配的接口，换个关键词试试</Card>
       ) : (
-        <Card className="divide-y overflow-hidden rounded-xl p-0">
+        <Card className="divide-y overflow-hidden rounded-xl p-0" data-agent-anchor="interfaces-list">
           {list.slice(0, limit).map((a) => (
             <div
               key={a.id}
               role="button"
               tabIndex={0}
+              data-agent-highlight={a.interfaceId}
+              data-agent-target={`interface:${a.interfaceId}`}
               onClick={() =>
                 setSearchParams((prev) => {
                   const next = new URLSearchParams(prev);
