@@ -244,6 +244,30 @@ public class PlatformProxyController {
     }
 
     /**
+     * 写工具运行中审批决策透传（平台 POST /api/v1/agent/approvals/{id}/decide?approve=...）：
+     * 聊天流收到 approval.required 后由管理员在确认卡片中通过/拒绝。
+     */
+    @PostMapping("/approvals/{approvalId}/decide")
+    public ResponseEntity<String> decideApproval(@PathVariable String approvalId,
+                                                 @RequestParam boolean approve,
+                                                 @RequestParam(required = false) String note) {
+        AuthContext.AuthUser user = AuthContext.get();
+        if (user == null) {
+            return ResponseEntity.status(HttpServletResponse.SC_UNAUTHORIZED).build();
+        }
+        return forwardJson("POST", buildApprovalDecidePath(approvalId, approve, note), null, user);
+    }
+
+    static String buildApprovalDecidePath(String approvalId, boolean approve, String note) {
+        String path = "/api/v1/agent/approvals/" + URLEncoder.encode(approvalId == null ? "" : approvalId, StandardCharsets.UTF_8)
+                + "/decide?approve=" + approve;
+        if (note != null && !note.isBlank()) {
+            path += "&note=" + URLEncoder.encode(note.trim(), StandardCharsets.UTF_8);
+        }
+        return path;
+    }
+
+    /**
      * 平台结构化任务 JSON 透传（平台 /api/v1/agent/tasks），同步返回平台 JSON 或错误响应。
      */
     @PostMapping(value = "/tasks", produces = MediaType.APPLICATION_JSON_VALUE)

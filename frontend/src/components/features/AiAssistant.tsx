@@ -8,11 +8,13 @@ import { toast } from 'sonner';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { useUIStore } from '@/stores/ui';
-import { regeneratePlatformRun, runPlatformChat, subscribePlatformPush, submitPlatformFeedback, uploadPlatformAttachment, type PlatformAction, type PlatformCitation } from '@/lib/agent';
+import { regeneratePlatformRun, runPlatformChat, subscribePlatformPush, submitPlatformFeedback, uploadPlatformAttachment, decidePlatformApproval, type PlatformAction, type PlatformApprovalRequest, type PlatformCitation } from '@/lib/agent';
 import { authHeaders } from '@/lib/auth';
 import { markAssistantNavigation } from '@/lib/assistantLayout';
 import { buildQuickQuestionPool, pickQuickQuestions } from '@/lib/quickQuestions';
 import { getProject } from '@/lib/project';
+import { PROJECTS_CHANGED_EVENT } from '@/lib/projectStore';
+import { pullServerKey } from '@/lib/sync';
 import { cleanAnswerText, cleanStreamPreview, resolveProjectPath, targetPageLabel } from '@/lib/assistantText';
 import { executeAgentAction } from '@/lib/agentActions';
 import { clearProjectSessions } from '@/lib/platformKb';
@@ -33,6 +35,11 @@ function filterFollowUpsForProject(items: string[], projectCode: string | null):
  * 通过后端纯透传代理消费通用Agent平台 SSE，渲染文本与引用，
  * 收到 client.action 时跳转到当前项目对应页面；会话历史与推荐追问来自平台。
  */
+interface UiApprovalState extends PlatformApprovalRequest {
+  status: 'pending' | 'submitting' | 'approved' | 'rejected' | 'error';
+  error?: string;
+}
+
 interface UiMessage {
   id: string;
   role: 'user' | 'assistant';
@@ -43,6 +50,7 @@ interface UiMessage {
   followUps?: string[];
   citations?: Record<string, PlatformCitation>;
   statusText?: string;
+  approvals?: UiApprovalState[];
   images?: Array<{ data: string; mediaType: string }>;
   runId?: string;
   feedback?: 'up' | 'down';
@@ -266,9 +274,20 @@ function makeWelcome(code: string | null): UiMessage {
 
 function toolStatusText(name: string): string {
   if (name === 'kb_search') return '正在检索项目知识库…';
+  if (name === 'trace_get_commit_detail') return '正在查询提交修改行…';
+  if (name === 'trace_add_glossary_term') return '正在新增项目术语…';
+  if (name === 'trace_update_glossary_term') return '正在修改项目术语…';
   if (name.startsWith('trace_')) return '正在查询业务档案…';
   return '正在调用工具…';
 }
+
+function approvalToolLabel(name: string): string {
+  if (name === 'trace_add_glossary_term') return '新增项目术语';
+  if (name === 'trace_update_glossary_term') return '修改项目术语';
+  return name;
+}
+
+const WRITE_TOOL_NAMES = new Set(['trace_add_glossary_term', 'trace_update_glossary_term']);
 
 /** 参考来源列表：优先按正文实际出现的 [cN] 顺序取真实引用；正文未标注时取前 5 条 */
 function collectMessageCitations(text: string, citations?: Record<string, PlatformCitation>): PlatformCitation[] {
@@ -573,11 +592,11 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
         },
         onTool: (name, status) => {
           if (runSeqRef.current !== runSeq) return;
-          if (status === 'started') {
-            if (!streamText) updateMessage(m.id, { statusText: toolStatusText(name) });
-          } else {
-            updateMessage(m.id, { statusText: undefined });
-          }
+          handleToolEvent(m.id, name, status, streamText);
+        },
+        onApprovalRequired: (req) => {
+          if (runSeqRef.current !== runSeq) return;
+          appendApproval(m.id, req);
         },
         onFollowUps: (items) => { followUpsFromEvent = items; },
       });
@@ -718,6 +737,53 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
 
   function updateMessage(id: string, patch: Partial<UiMessage>) {
     setMessages((m) => m.map((msg) => (msg.id === id ? { ...msg, ...patch } : msg)));
+  }
+
+  function appendApproval(messageId: string, req: PlatformApprovalRequest) {
+    setMessages((prev) => prev.map((msg) => {
+      if (msg.id !== messageId) return msg;
+      const cur = (msg.approvals ?? []).filter((a) => a.approvalId !== req.approvalId);
+      return { ...msg, approvals: [...cur, { ...req, status: 'pending' as const }] };
+    }));
+  }
+
+  function updateApproval(messageId: string, approvalId: string, patch: Partial<UiApprovalState>) {
+    setMessages((prev) => prev.map((msg) => msg.id !== messageId ? msg : {
+      ...msg,
+      approvals: (msg.approvals ?? []).map((a) => a.approvalId === approvalId ? { ...a, ...patch } : a),
+    }));
+  }
+
+  async function decideApproval(messageId: string, approvalId: string, approve: boolean) {
+    updateApproval(messageId, approvalId, { status: 'submitting', error: undefined });
+    try {
+      await decidePlatformApproval(approvalId, approve);
+      updateApproval(messageId, approvalId, { status: approve ? 'approved' : 'rejected' });
+      toast.success(approve ? '已通过审批，操作继续执行…' : '已拒绝本次写操作');
+    } catch (e) {
+      const err = (e as Error).message || '审批操作失败';
+      updateApproval(messageId, approvalId, { status: 'error', error: err });
+      toast.error(err);
+    }
+  }
+
+  function refreshProjectsAfterWrite() {
+    void pullServerKey('trace-user-projects', true)
+      .then((changed) => {
+        if (changed) window.dispatchEvent(new CustomEvent(PROJECTS_CHANGED_EVENT));
+      })
+      .catch(() => { /* 拉取失败时由 AppShell 定时轮询兜底 */ });
+  }
+
+  function handleToolEvent(messageId: string, name: string, status: 'started' | 'ok' | 'failed', streamText: string) {
+    if (status === 'started') {
+      if (!streamText) updateMessage(messageId, { statusText: toolStatusText(name) });
+      return;
+    }
+    updateMessage(messageId, { statusText: undefined });
+    if (status === 'ok' && WRITE_TOOL_NAMES.has(name)) {
+      refreshProjectsAfterWrite();
+    }
   }
 
   async function loadSessions() {
@@ -977,11 +1043,11 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
             },
             onTool: (name, status) => {
               if (runSeqRef.current !== runSeq) return;
-              if (status === 'started') {
-                if (!streamText) updateMessage(assistantId, { statusText: toolStatusText(name) });
-              } else {
-                updateMessage(assistantId, { statusText: undefined });
-              }
+              handleToolEvent(assistantId, name, status, streamText);
+            },
+            onApprovalRequired: (req) => {
+              if (runSeqRef.current !== runSeq) return;
+              appendApproval(assistantId, req);
             },
             onPlanStep: (p) => {
               if (runSeqRef.current !== runSeq || !p.title) return;
@@ -1276,6 +1342,38 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
                         )}
                       </>
                     )}
+                  </div>
+                )}
+                {m.role === 'assistant' && (m.approvals?.length ?? 0) > 0 && (
+                  <div className="mt-2 w-full space-y-2">
+                    {(m.approvals ?? []).map((a) => (
+                      <div key={a.approvalId} className="rounded-xl border border-amber-300/70 bg-amber-50/70 p-3 text-xs text-amber-950">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-semibold">写操作待确认：{approvalToolLabel(a.toolName)}</span>
+                          {a.status === 'pending' && <span className="shrink-0 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium text-amber-800">等待审批</span>}
+                          {a.status === 'submitting' && <span className="inline-flex shrink-0 items-center gap-1 text-[10px] text-amber-800"><Loader2 className="h-3 w-3 animate-spin" /> 提交中</span>}
+                          {a.status === 'approved' && <span className="shrink-0 rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700">已通过</span>}
+                          {a.status === 'rejected' && <span className="shrink-0 rounded bg-rose-100 px-1.5 py-0.5 text-[10px] font-medium text-rose-700">已拒绝</span>}
+                          {a.status === 'error' && <span className="shrink-0 rounded bg-rose-100 px-1.5 py-0.5 text-[10px] font-medium text-rose-700">审批失败</span>}
+                        </div>
+                        {a.argsPreview && (
+                          <pre className="mt-1.5 max-h-32 overflow-auto whitespace-pre-wrap break-all rounded-md bg-white/80 px-2 py-1.5 text-[11px] leading-5 text-slate-700">{a.argsPreview}</pre>
+                        )}
+                        {a.status === 'pending' && (
+                          <div className="mt-2 flex items-center gap-2">
+                            <Button size="sm" className="h-7 text-[11px]"
+                              onClick={() => void decideApproval(m.id, a.approvalId, true)}>
+                              <Check className="mr-1 h-3 w-3" /> 通过并执行
+                            </Button>
+                            <Button size="sm" variant="outline" className="h-7 text-[11px]"
+                              onClick={() => void decideApproval(m.id, a.approvalId, false)}>
+                              <X className="mr-1 h-3 w-3" /> 拒绝
+                            </Button>
+                          </div>
+                        )}
+                        {a.status === 'error' && a.error && <div className="mt-1.5 text-[11px] text-rose-700">{a.error}</div>}
+                      </div>
+                    ))}
                   </div>
                 )}
                 {m.error && (

@@ -36,7 +36,7 @@ import java.util.Map;
 @RestController
 @RequestMapping("/agent-tools")
 @RequiredArgsConstructor
-@Tag(name = "通用Agent业务工具回调", description = "供通用Agent平台按工具名回调的只读业务工具")
+@Tag(name = "通用Agent业务工具回调", description = "供通用Agent平台按工具名回调的业务工具（只读查询与受控写入，写入仅管理员角色）")
 public class AgentToolCallbackController {
 
     private final AgentToolCallbackVerifier verifier;

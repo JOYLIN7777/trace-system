@@ -8,10 +8,10 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * 业务系统对外回调工具权限注册表：集中声明平台可通过 /agent-tools/{toolName} 调用的业务查询工具与允许角色。
+ * 业务系统对外回调工具权限注册表：集中声明平台可通过 /agent-tools/{toolName} 调用的业务查询与写入工具及允许角色。
  * <p>
- * 本系统不内置任何 Agent/LLM/会话逻辑；工具编排、记忆与规则全部在通用Agent平台完成。
- * 这里只做业务回调接口的服务端角色兜底校验，未知工具默认拒绝。
+ * 本系统不内置任何 Agent/LLM/会话逻辑；工具编排、记忆、审批与规则全部在通用Agent平台完成。
+ * 这里只做业务回调接口的服务端角色兜底校验（查询类用户/管理员可用，术语写入仅管理员），未知工具默认拒绝。
  * </p>
  *
  * @author 追溯系统研发组
@@ -35,7 +35,10 @@ public final class ToolPermissionRegistry {
     private static final List<ToolPermission> TOOLS = List.of(
             new ToolPermission("trace_get_interface_detail", "查询接口档案", false, BOTH),
             new ToolPermission("trace_list_recent_changes", "查询最近变更记录", false, BOTH),
-            new ToolPermission("trace_get_runbook", "查询运维手册", false, BOTH)
+            new ToolPermission("trace_get_runbook", "查询运维手册", false, BOTH),
+            new ToolPermission("trace_get_commit_detail", "查询提交详情与文件修改行", false, BOTH),
+            new ToolPermission("trace_add_glossary_term", "新增项目术语", true, ADMIN_ONLY),
+            new ToolPermission("trace_update_glossary_term", "修改项目术语", true, ADMIN_ONLY)
     );
 
     private ToolPermissionRegistry() {

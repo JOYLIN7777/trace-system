@@ -56,6 +56,15 @@ export interface PlatformImageInput {
   mediaType?: string;
 }
 
+/** 平台写工具运行中审批请求（approval.required 事件） */
+export interface PlatformApprovalRequest {
+  approvalId: string;
+  toolName: string;
+  argsPreview?: string;
+  riskLevel?: string;
+  expiresAt?: string;
+}
+
 export interface PlatformStreamOptions {
   sessionId?: string;
   projectCode?: string;
@@ -68,6 +77,8 @@ export interface PlatformStreamOptions {
   onFollowUps?: (items: string[]) => void;
   /** 平台 citation 事件下发的引用出处 */
   onCitation?: (citation: PlatformCitation) => void;
+  /** 写工具等待人工审批：前端展示确认卡片，由管理员通过/拒绝 */
+  onApprovalRequired?: (req: PlatformApprovalRequest) => void;
   /** run.started 下发 sessionId 时立即回调，便于前端在失败/超时/刷新前持久化会话 */
   onSession?: (sessionId: string) => void;
   signal?: AbortSignal;
@@ -197,6 +208,25 @@ export async function runPlatformChat(opts: PlatformChatOptions): Promise<Platfo
     });
   }
   return consumePlatformSse('/api/v1/platform/runs', body, opts);
+}
+
+/** 管理员决策写工具审批：经 trace 代理转发平台 /api/v1/agent/approvals/{id}/decide */
+export async function decidePlatformApproval(approvalId: string, approve: boolean, note?: string): Promise<void> {
+  const qs = new URLSearchParams({ approve: String(approve) });
+  if (note && note.trim()) qs.set('note', note.trim());
+  const res = await fetch(`/api/v1/platform/approvals/${encodeURIComponent(approvalId)}/decide?${qs.toString()}`, {
+    method: 'POST',
+    headers: authHeaders({ Accept: 'application/json' }),
+  });
+  const text = await res.text().catch(() => '');
+  let message = '';
+  try {
+    const json = JSON.parse(text) as { message?: string; status?: number };
+    message = typeof json.message === 'string' ? json.message : '';
+  } catch { /* ignore */ }
+  if (!res.ok) {
+    throw new Error(message || `审批操作失败（${res.status}）`);
+  }
 }
 
 /**
@@ -332,6 +362,20 @@ async function consumePlatformSse(
             .filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
             .map((x) => x.trim());
           if (cleanItems.length > 0) opts.onFollowUps?.(cleanItems);
+        }
+        break;
+      }
+      case 'approval.required': {
+        const approvalId = typeof d.approvalId === 'string' ? d.approvalId : '';
+        const toolName = typeof d.toolName === 'string' ? d.toolName : '';
+        if (approvalId && toolName) {
+          opts.onApprovalRequired?.({
+            approvalId,
+            toolName,
+            argsPreview: typeof d.argsPreview === 'string' ? d.argsPreview : undefined,
+            riskLevel: typeof d.riskLevel === 'string' ? d.riskLevel : undefined,
+            expiresAt: typeof d.expiresAt === 'string' ? d.expiresAt : undefined,
+          });
         }
         break;
       }

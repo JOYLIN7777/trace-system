@@ -73,6 +73,17 @@ class PlatformProxyControllerTest {
     }
 
     @Test
+    void should_build_approval_decide_path_and_guard_auth_without_network() {
+        assertThat(PlatformProxyController.buildApprovalDecidePath("appr_1", true, null))
+                .isEqualTo("/api/v1/agent/approvals/appr_1/decide?approve=true");
+        assertThat(PlatformProxyController.buildApprovalDecidePath("appr_1", false, "参数不对"))
+                .contains("/decide?approve=false&note=");
+        PlatformProxyController controller = new PlatformProxyController(new AgentPlatformProperties(), new ObjectMapper());
+        ResponseEntity<String> resp = controller.decideApproval("appr_1", true, null);
+        assertThat(resp.getStatusCode().value()).isEqualTo(401);
+    }
+
+    @Test
     void should_reject_unauthenticated_requests_without_network_call() {
         PlatformProxyController controller = new PlatformProxyController(new AgentPlatformProperties(), new ObjectMapper());
         ResponseEntity<String> resp = controller.sessionMessages("s-1", 100, "agent-platform");

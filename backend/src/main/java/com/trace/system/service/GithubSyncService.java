@@ -24,6 +24,7 @@ import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -153,6 +154,234 @@ public class GithubSyncService {
             return s.replaceAll("/$", "").replaceAll("\\.git$", "");
         }
         return s.replaceAll("\\.git$", "");
+    }
+
+    // ---------- 提交详情查询 ----------
+
+    /**
+     * 查询当前项目 GitHub 仓库某次提交的提交说明与文件修改行（patch），可按文件路径/文件名过滤。
+     * <p>
+     * 供平台只读工具 trace_get_commit_detail 使用：返回真实 GitHub diff，不依赖本地档案是否已同步该提交。
+     * </p>
+     */
+    public Map<String, Object> commitDetail(String projectCode, String commit, String file) {
+        if (!StringUtils.hasText(projectCode)) {
+            throw new BusinessException("缺少项目上下文，无法查询提交详情");
+        }
+        if (!StringUtils.hasText(commit)) {
+            throw new BusinessException("commit 不能为空（如 3a4e1cb）");
+        }
+        GithubSyncConfig config = githubSyncMapper.selectByProject(projectCode.trim());
+        if (config == null || !StringUtils.hasText(config.getRepo())) {
+            throw new BusinessException("当前项目尚未配置 GitHub 仓库同步，无法查询提交详情");
+        }
+        String repo = config.getRepo();
+        String token = StringUtils.hasText(config.getTokenEnc()) ? secretCipher.decrypt(config.getTokenEnc()) : "";
+        String filter = StringUtils.hasText(file) ? file.trim() : "";
+        JsonNode detail;
+        try {
+            detail = githubClient.commitDetail(repo, commit.trim(), token);
+        } catch (BusinessException e) {
+            Map<String, Object> fallback = commitDetailFromArchive(projectCode.trim(), commit.trim(), repo, filter);
+            if (fallback != null) {
+                log.info("GitHub 提交详情暂不可用，使用本地同步的真实 diff 兜底：project={} commit={} reason={}",
+                        projectCode.trim(), commit.trim(), e.getMessage());
+                return fallback;
+            }
+            throw e;
+        }
+        String sha = detail.path("sha").asText(commit.trim());
+        JsonNode commitNode = detail.path("commit");
+
+        List<String> availableFiles = new ArrayList<>();
+        List<Map<String, Object>> files = new ArrayList<>();
+        boolean truncated = false;
+        int maxFiles = filter.isEmpty() ? 10 : 20;
+        JsonNode fileNodes = detail.path("files");
+        if (fileNodes.isArray()) {
+            for (JsonNode f : fileNodes) {
+                String name = f.path("filename").asText("");
+                if (!StringUtils.hasText(name)) {
+                    continue;
+                }
+                if (availableFiles.size() < 80) {
+                    availableFiles.add(name);
+                }
+                if (!matchesPath(name, filter)) {
+                    continue;
+                }
+                if (files.size() >= maxFiles) {
+                    truncated = true;
+                    continue;
+                }
+                Map<String, Object> view = new LinkedHashMap<>();
+                view.put("filename", name);
+                view.put("status", f.path("status").asText(""));
+                view.put("additions", f.path("additions").asInt(0));
+                view.put("deletions", f.path("deletions").asInt(0));
+                view.put("changes", f.path("changes").asInt(0));
+                String patch = f.path("patch").asText("");
+                if (StringUtils.hasText(patch)) {
+                    if (patch.length() > 6000) {
+                        patch = patch.substring(0, 6000) + "\n…（patch 过长已截断）";
+                        truncated = true;
+                    }
+                    view.put("patch", patch);
+                } else {
+                    view.put("patch", "");
+                    view.put("note", "该文件没有文本 diff（可能为二进制、大文件或纯重命名）");
+                }
+                files.add(view);
+            }
+        }
+
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("projectCode", projectCode.trim());
+        result.put("repo", repo);
+        result.put("commit", shortSha(sha));
+        result.put("sha", sha);
+        result.put("htmlUrl", detail.path("html_url").asText(""));
+        result.put("message", commitNode.path("message").asText(""));
+        result.put("author", defaultAuthor(detail, commitNode));
+        result.put("date", commitNode.path("author").path("date").asText(""));
+        JsonNode stats = detail.path("stats");
+        result.put("stats", Map.of(
+                "additions", stats.path("additions").asInt(0),
+                "deletions", stats.path("deletions").asInt(0),
+                "total", stats.path("total").asInt(0)));
+        result.put("fileFilter", filter);
+        result.put("files", files);
+        result.put("fileCount", files.size());
+        result.put("totalFiles", fileNodes.isArray() ? fileNodes.size() : 0);
+        result.put("truncated", truncated);
+        if (!filter.isEmpty() && files.isEmpty()) {
+            result.put("message", "提交 " + shortSha(sha) + " 中未找到匹配文件：" + filter);
+            result.put("availableFiles", availableFiles);
+        }
+        return result;
+    }
+
+    private static String defaultAuthor(JsonNode detail, JsonNode commitNode) {
+        String login = detail.path("author").path("login").asText("");
+        return StringUtils.hasText(login) ? login : commitNode.path("author").path("name").asText("");
+    }
+
+    private static boolean matchesPath(String filename, String filter) {
+        if (!StringUtils.hasText(filter)) {
+            return true;
+        }
+        String n = filename.replace('\\', '/').toLowerCase(Locale.ROOT);
+        String f = filter.trim().replace('\\', '/').toLowerCase(Locale.ROOT);
+        return n.equals(f) || n.endsWith("/" + f) || n.contains(f);
+    }
+
+    /**
+     * GitHub 限流/暂不可用时的兜底：从 trace-user-archives 已同步的真实提交 diff 中读取并过滤文件。
+     */
+    private Map<String, Object> commitDetailFromArchive(String projectCode, String commit, String repo, String filter) {
+        UserDataItem item = userDataService.get(ARCHIVES_KEY);
+        if (item == null || !StringUtils.hasText(item.getPayload())) {
+            return null;
+        }
+        Map<String, Object> archives;
+        try {
+            archives = parseObject(item.getPayload());
+        } catch (Exception e) {
+            return null;
+        }
+        Object bucketObj = archives.get(projectCode);
+        if (!(bucketObj instanceof Map<?, ?> bucket)) {
+            return null;
+        }
+        Object rawChanges = bucket.get("changes");
+        if (!(rawChanges instanceof List<?> changes)) {
+            return null;
+        }
+        String key = commit.toLowerCase(Locale.ROOT);
+        Map<?, ?> hit = null;
+        for (Object o : changes) {
+            if (!(o instanceof Map<?, ?> m)) {
+                continue;
+            }
+            String hash = str(m.get("commitHash")).toLowerCase(Locale.ROOT);
+            if (StringUtils.hasText(hash) && (hash.equals(key) || key.startsWith(hash) || hash.startsWith(key))) {
+                hit = m;
+                break;
+            }
+        }
+        if (hit == null) {
+            return null;
+        }
+        String diff = str(hit.get("diff"));
+        List<String> availableFiles = new ArrayList<>();
+        Object rawFiles = hit.get("changedFiles");
+        if (rawFiles instanceof List<?> fileList) {
+            for (Object f : fileList) {
+                String name = str(f);
+                if (StringUtils.hasText(name)) {
+                    availableFiles.add(name);
+                }
+            }
+        }
+        List<Map<String, Object>> files = new ArrayList<>();
+        if (StringUtils.hasText(diff)) {
+            for (String chunk : diff.split("(?=diff --git a/)")) {
+                String name = filenameFromDiffChunk(chunk);
+                if (!StringUtils.hasText(name)) {
+                    continue;
+                }
+                if (!availableFiles.contains(name)) {
+                    availableFiles.add(name);
+                }
+                if (!matchesPath(name, filter)) {
+                    continue;
+                }
+                if (files.size() >= 20) {
+                    break;
+                }
+                String[] lines = chunk.split("\\R", 4);
+                String patch = lines.length >= 4 ? lines[3] : chunk;
+                if (patch.length() > 6000) {
+                    patch = patch.substring(0, 6000) + "\n…（patch 过长已截断）";
+                }
+                Map<String, Object> view = new LinkedHashMap<>();
+                view.put("filename", name);
+                view.put("patch", patch);
+                files.add(view);
+            }
+        }
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("projectCode", projectCode);
+        result.put("repo", repo);
+        result.put("commit", str(hit.get("commitHash")));
+        result.put("sha", str(hit.get("commitHash")));
+        result.put("message", str(hit.get("summary")));
+        result.put("author", str(hit.get("author")));
+        result.put("date", str(hit.get("createdAt")));
+        result.put("fileFilter", filter);
+        result.put("files", files);
+        result.put("fileCount", files.size());
+        result.put("totalFiles", availableFiles.size());
+        result.put("degraded", true);
+        result.put("degradedReason", "GitHub 接口限流或暂不可用，已使用本地同步的真实提交 diff");
+        if (!filter.isEmpty() && files.isEmpty()) {
+            result.put("message", "提交 " + str(hit.get("commitHash")) + " 中未找到匹配文件：" + filter);
+            result.put("availableFiles", availableFiles);
+        }
+        return result;
+    }
+
+    private static String filenameFromDiffChunk(String chunk) {
+        if (chunk == null) {
+            return "";
+        }
+        String first = chunk.split("\\R", 2)[0];
+        if (!first.startsWith("diff --git a/")) {
+            return "";
+        }
+        String rest = first.substring("diff --git a/".length());
+        int sep = rest.indexOf(" b/");
+        return sep > 0 ? rest.substring(0, sep).trim() : "";
     }
 
     // ---------- 增量同步 ----------

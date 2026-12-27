@@ -3,10 +3,11 @@ package com.trace.system.agenttool;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.trace.system.agenttool.AgentToolUserResolver.Caller;
 import com.trace.system.exception.BusinessException;
+import com.trace.system.service.GithubSyncService;
 import com.trace.system.service.ProjectArchiveStore;
 import com.trace.system.service.ToolPermissionRegistry;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 
@@ -21,10 +22,11 @@ import java.util.Locale;
 import java.util.Map;
 
 /**
- * 通用Agent平台可调用的业务工具实现（只读）。
+ * 通用Agent平台可调用的业务工具实现：只读查询（接口/变更/运维手册/GitHub 提交修改行）与受控写入（项目术语新增/修改）。
  * <p>
  * 数据来自 user_data_store 的真实项目档案（ProjectArchiveStore），不再查询旧关系表。
- * 项目范围由回调 context（projectCode 优先、bizKey 兜底）锁定；context 未传项目编码时才跨桶聚合。
+ * 项目范围由回调 context（projectCode 优先、bizKey 兜底）锁定；context 未传项目编码时只读查询才跨桶聚合。
+ * 写入类工具的角色权限与平台审批由回调链路前置校验，写入后同步失效档案缓存与平台知识库。
  * </p>
  *
  * @author 追溯系统研发组
@@ -32,7 +34,6 @@ import java.util.Map;
  */
 @Slf4j
 @Component
-@RequiredArgsConstructor
 public class TraceAgentTools {
 
     /** 工具名：按接口编号/名称查接口档案 */
@@ -41,6 +42,12 @@ public class TraceAgentTools {
     public static final String TOOL_LIST_RECENT_CHANGES = "trace_list_recent_changes";
     /** 工具名：查运维手册 */
     public static final String TOOL_GET_RUNBOOK = "trace_get_runbook";
+    /** 工具名：查 GitHub 提交详情与文件逐行 diff */
+    public static final String TOOL_GET_COMMIT_DETAIL = "trace_get_commit_detail";
+    /** 工具名：新增项目术语 */
+    public static final String TOOL_ADD_GLOSSARY_TERM = "trace_add_glossary_term";
+    /** 工具名：修改项目术语 */
+    public static final String TOOL_UPDATE_GLOSSARY_TERM = "trace_update_glossary_term";
 
     /** 工具名 -> 本系统对外回调工具权限声明（与平台 ag_tool 注册表同名同口径） */
     private static final Map<String, ToolPermissionRegistry.ToolPermission> PERMISSIONS = permissions();
@@ -59,6 +66,23 @@ public class TraceAgentTools {
     }
 
     private final ProjectArchiveStore projectArchiveStore;
+    private final TraceGlossaryWriter glossaryWriter;
+    private final GithubSyncService githubSyncService;
+
+    @Autowired
+    public TraceAgentTools(ProjectArchiveStore projectArchiveStore, TraceGlossaryWriter glossaryWriter,
+                           GithubSyncService githubSyncService) {
+        this.projectArchiveStore = projectArchiveStore;
+        this.glossaryWriter = glossaryWriter;
+        this.githubSyncService = githubSyncService;
+    }
+
+    /**
+     * 兼容只读工具单测（无写入/提交查询依赖）。
+     */
+    public TraceAgentTools(ProjectArchiveStore projectArchiveStore) {
+        this(projectArchiveStore, null, null);
+    }
 
     /**
      * 是否为本系统承接的工具。
@@ -102,9 +126,40 @@ public class TraceAgentTools {
                 return listRecentChanges(args, projectCode);
             case TOOL_GET_RUNBOOK:
                 return getRunbook(args, projectCode);
+            case TOOL_GET_COMMIT_DETAIL:
+                return getCommitDetail(args, projectCode);
+            case TOOL_ADD_GLOSSARY_TERM:
+                return addGlossaryTerm(args, projectCode, caller);
+            case TOOL_UPDATE_GLOSSARY_TERM:
+                return updateGlossaryTerm(args, projectCode, caller);
             default:
                 throw new BusinessException(1002, "不支持的工具：" + toolName);
         }
+    }
+
+    private Map<String, Object> getCommitDetail(JsonNode args, String projectCode) {
+        if (githubSyncService == null) {
+            throw new BusinessException("提交详情查询未配置");
+        }
+        String commit = textArg(args, "commit");
+        if (!StringUtils.hasText(commit)) {
+            throw new BusinessException("commit 不能为空（如 3a4e1cb）");
+        }
+        return githubSyncService.commitDetail(projectCode, commit, textArg(args, "file"));
+    }
+
+    private Map<String, Object> addGlossaryTerm(JsonNode args, String projectCode, Caller caller) {
+        if (glossaryWriter == null) {
+            throw new BusinessException("术语写入能力未配置");
+        }
+        return glossaryWriter.addTerm(args, projectCode, caller);
+    }
+
+    private Map<String, Object> updateGlossaryTerm(JsonNode args, String projectCode, Caller caller) {
+        if (glossaryWriter == null) {
+            throw new BusinessException("术语写入能力未配置");
+        }
+        return glossaryWriter.updateTerm(args, projectCode, caller);
     }
 
     private static String projectCodeOf(JsonNode context) {
