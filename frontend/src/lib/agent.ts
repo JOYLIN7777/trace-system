@@ -483,8 +483,8 @@ export async function uploadPlatformAttachment(
   };
 }
 
-/** 提交某次平台运行的反馈（1=好评，-1=差评），经 trace 后端代理落平台 ag_run_feedback */
-export async function submitPlatformFeedback(runId: string, rating: 1 | -1, comment?: string): Promise<void> {
+/** 提交某次平台运行的反馈（1=好评，-1=差评，0=取消评价），经 trace 后端代理落平台 ag_run_feedback */
+export async function submitPlatformFeedback(runId: string, rating: 1 | -1 | 0, comment?: string): Promise<void> {
   const res = await fetch(`/api/v1/platform/runs/${encodeURIComponent(runId)}/feedback`, {
     method: 'POST',
     headers: authHeaders({ 'Content-Type': 'application/json' }),

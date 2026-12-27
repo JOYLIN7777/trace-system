@@ -487,10 +487,11 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
 
   async function submitFeedback(m: UiMessage, rating: 'up' | 'down') {
     if (!m.runId) return;
+    const cancel = m.feedback === rating;
     try {
-      await submitPlatformFeedback(m.runId, rating === 'up' ? 1 : -1);
-      setMessages((prev) => prev.map((x) => (x.id === m.id ? { ...x, feedback: rating } : x)));
-      toast.success('感谢反馈，已记录用于回答质量改进');
+      await submitPlatformFeedback(m.runId, cancel ? 0 : rating === 'up' ? 1 : -1);
+      setMessages((prev) => prev.map((x) => (x.id === m.id ? { ...x, feedback: cancel ? undefined : rating } : x)));
+      toast.success(cancel ? '已取消评价' : '感谢反馈，已记录用于回答质量改进');
     } catch (e) {
       toast.error((e as Error).message || '提交反馈失败');
     }
