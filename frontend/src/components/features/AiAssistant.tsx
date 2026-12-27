@@ -19,6 +19,15 @@ import { clearProjectSessions } from '@/lib/platformKb';
 import { MarkdownLite } from '@/components/features/MarkdownLite';
 import { cn } from '@/lib/utils';
 
+/** 推荐追问只保留与当前项目相关的条目，避免串到其他项目。 */
+function filterFollowUpsForProject(items: string[], projectCode: string | null): string[] {
+  const cur = (projectCode || '').toLowerCase();
+  return items.filter((s) => {
+    const refs = s.match(/\b[a-z0-9]+(?:-[a-z0-9]+)+\b/g) || [];
+    return refs.every((r) => !cur || r.toLowerCase() === cur || r.toLowerCase().startsWith(cur + '-'));
+  }).slice(0, 3);
+}
+
 /**
  * 知识助手薄壳：本系统不内置 Agent/LLM/会话编排/工具执行器。
  * 通过后端纯透传代理消费通用Agent平台 SSE，渲染文本与引用，
@@ -574,7 +583,8 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
       });
       cancelTimer();
       const cleanText = cleanAnswerText(result.text);
-      const uniqueFollowUps = Array.from(new Set(followUpsFromEvent.map((s) => s.trim()).filter(Boolean))).slice(0, 3);
+      const uniqueFollowUps = filterFollowUpsForProject(
+        Array.from(new Set(followUpsFromEvent.map((s) => s.trim()).filter(Boolean))), projectCode);
       if (runSeqRef.current === runSeq) {
         updateMessage(m.id, {
           text: cleanText || '这次没有生成有效回答，请稍后重试。',
@@ -1012,7 +1022,8 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
               finalText = '这次没有生成有效回答，可能是模型服务繁忙，请稍后重试。';
             }
           }
-          const uniqueFollowUps = Array.from(new Set(followUpsFromEvent.map((s) => s.trim()).filter(Boolean))).slice(0, 3);
+          const uniqueFollowUps = filterFollowUpsForProject(
+        Array.from(new Set(followUpsFromEvent.map((s) => s.trim()).filter(Boolean))), projectCode);
           if (runSeqRef.current === runSeq) {
             updateMessage(assistantId, {
               text: finalText,
@@ -1293,15 +1304,6 @@ export function AiAssistant({ code: layoutCode }: { code?: string | null }) {
                           className={cn('inline-flex items-center gap-1 transition-colors hover:text-destructive', m.feedback === 'down' && 'text-destructive')}>
                           <ThumbsDown className="h-3 w-3" /> {m.feedback === 'down' ? '已差评' : '没用'}
                         </button>
-                        {m.abstained ? (
-                          <span className="rounded border border-amber-300/70 bg-amber-50 px-1.5 py-0.5 text-[10px] font-medium text-amber-700">
-                            证据不足已拒答
-                          </span>
-                        ) : m.confidenceLevel === 'LOW' || m.confidenceLevel === 'MEDIUM' ? (
-                          <span className="rounded border px-1.5 py-0.5 text-[10px]">
-                            {m.confidenceLevel === 'LOW' ? '置信度较低' : '置信度中等'}
-                          </span>
-                        ) : null}
                       </>
                     )}
                   </div>
